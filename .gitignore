@@ -3,5 +3,8 @@
 # Generated Word docs
 *.docx
 
+# Large media (seminar recordings, etc.) — over GitHub's 100MB file limit
+*.mp4
+
 # DOCX build pipeline (regenerable from markdown-to-docx skill)
 build/
