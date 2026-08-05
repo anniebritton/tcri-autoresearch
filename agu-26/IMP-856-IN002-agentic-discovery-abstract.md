@@ -38,7 +38,7 @@ Testing Autoresearch in Earth Science: Potential Benefits, Failure Modes, and Re
 
 Autoresearch places an AI agent in a loop: the agent changes ML model code, a fixed non-AI evaluator returns a
 validation loss, and the process repeats. Unlike fixed-space hyperparameter optimization, the agent can change
-features, preprocessing, model structure, etc., expanding discovery but also expanding the risk of validation
+features, preprocessing, and model structure, expanding discovery but also expanding the risk of validation
 overfitting and scientific error.
 
 To test whether autoresearch can result in improvements beyond a fixed optimizer while avoiding error, we model
@@ -55,10 +55,7 @@ then evaluate each frozen model once on a 2021–2023 historical test set and a 
 2026 storms. Separately, we insert known errors, including future information, incorrect sources or units, faulty
 calculations, and duplicated cases, and log whether checks detect them.
 
-The work demonstrates how autoresearch may broaden model optimization possibilities while keeping data controls,
-test-set evaluation, and scientific interpretation in expert hands. The work aims to demonstrate the use of
-autoresearch in Earth science, assessing whether lower validation loss translates to new data and identifying the
-safeguards needed for auditable, scientifically defensible results.
+The work demonstrates the fundamentals of autoresearch in Earth science while keeping data controls, test-set evaluation, and scientific interpretation in expert hands. It also assesses whether lower validation loss transfers to unseen data and identifies the safeguards needed for auditable, scientifically defensible results.
 
 ## Plain-Language Summary
 
