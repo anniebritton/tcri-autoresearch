@@ -1,7 +1,8 @@
 # Research Plan: Testing An Agent-Run Prediction Loop On Rapid Intensification
 
-This plan is written for an Earth scientist with applied machine-learning experience. The related AGU abstract
-is [IMP-856](IMP-856-IN002-agentic-discovery-abstract.md).
+This plan is written for an Earth scientist with applied machine-learning experience. The related
+[AGU IN002 abstract](IN002-abstract.md) has been submitted and is frozen. This working plan may evolve, but changes
+to it must not be back-propagated into the submitted abstract unless the submission is formally reopened.
 
 ## Research Question
 
