@@ -8,3 +8,7 @@
 
 # DOCX build pipeline (regenerable from markdown-to-docx skill)
 build/
+
+# 2026 real-time SHIPS capture payload (see agu-26/data/rt2026/README.md);
+# the README and files.sha256 manifest stay tracked
+agu-26/data/rt2026/*/

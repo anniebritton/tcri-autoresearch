@@ -1,0 +1,457 @@
+# Research Plan: Testing An Agent-Run Prediction Loop On Rapid Intensification
+
+This plan is written for an Earth scientist with applied machine-learning experience. The related AGU abstract
+is [IMP-856](IMP-856-IN002-agentic-discovery-abstract.md).
+
+## Research Question
+
+When a coding agent repeatedly changes a model to improve one validation score, how often do the selected gains
+survive evaluation on data the agent never saw?
+
+The prediction task is tropical-cyclone rapid intensification. It provides a rare-event probability target,
+well-documented predictors, and operational guidance for a secondary comparison. The aim is to evaluate the
+automated model-selection process, not to produce a new operational forecast.
+
+The design measures transfer from agent-visible validation data to untouched historical and prospective data. It
+does not identify a single cause when transfer fails. Adaptive validation reuse, sampling variation, changing
+observing and modeling systems, revised labels, and environmental nonstationarity can all contribute.
+
+## Data Partitions
+
+Four chronological partitions have distinct roles.
+
+* **Model fitting, 1982-2015.** Every candidate model is fitted on these cases.
+* **Agent-visible validation, 2016-2020.** The agent receives one aggregate score after each candidate. It never
+  receives case-level results or labels.
+* **Locked historical test, 2021-2023.** The evaluator scores each selected final model once. No result from this
+  partition is returned to the agent or used to change the protocol.
+* **Prospective test, 2026.** Eligible cases initialized after protocol publication are scored once after the
+  predeclared cutoff. This small sample tests the real-time data path and documents later label revisions; it is
+  not expected to provide a precise forecast-skill estimate.
+
+The locked historical test replaces the earlier proposal for multiple nested retrospective agent searches. It
+provides an immediate untouched result without multiplying the agent-run budget.
+
+All cases from one physical cyclone belong to one partition. Chronological boundaries determine the partition;
+the physical-cyclone identifier prevents duplication and handles any system that crosses a basin or calendar
+boundary.
+
+## Target And Eligible Cases
+
+At each 00, 06, 12, or 18 UTC initialization, the model estimates the probability that maximum sustained wind
+will increase by at least 30 kt over the following 24 hours.
+
+The proposed primary population is:
+
+* numbered tropical cyclones in the Atlantic (`AL`) or eastern Pacific (`EP`);
+* tropical status at initialization;
+* initial center over water;
+* valid maximum-wind estimates at initialization and 24 hours later;
+* no crossing of a major land mass during the 24-hour outcome window; and
+* no internal or training identifiers in the `80`-`89` range.
+
+Invests, subtropical stages, extratropical stages, and central-Pacific initializations are excluded from the
+primary analysis. A basin-crossing cyclone remains one physical system, but only cases initialized under an
+in-scope basin identifier are scored. A tropical-cyclone scientist must approve these rules before the protocol
+is frozen.
+
+The exact water/land implementation is not yet frozen. SHIPS supplies `DTL`, the distance to major land, and sets
+`DELV` to `9999` for intervals that cross a major land mass. The case rules must state the exact field, sign
+convention, threshold, and any independent land mask used for the initial-over-water test.
+
+The outcome is a probability, not a binary forecast. Consecutive cases from the same cyclone overlap and are not
+treated as independent observations.
+
+## Predictor Rule
+
+The candidate model may receive only information available at forecast issuance.
+
+The protocol will publish a field-level allowlist containing, for every predictor:
+
+* source record and field name;
+* permitted time index;
+* units and scaling;
+* missing-value representation;
+* historical and real-time definitions; and
+* the reason the value was available at initialization.
+
+The default rule excludes every positive-lead column from the developmental files. Those columns contain
+post-initialization analyses centered along the best track, whereas positive-lead columns in real-time `lsdiag`
+files describe forecast conditions along an operational track. Treating them as interchangeable would introduce
+future information historically and a provenance mismatch prospectively.
+
+Allowed time indices are therefore limited to initialization and documented lags, such as `t=0`, `t=-6`, and
+`t=-12`, subject to field-level review. Absolute date, year, ATCF identifier, row number, partition label, and
+other direct case identifiers are not exposed to candidate code. Basin and day of year may be allowed because
+they are available at issuance and have a physical climatological interpretation; that choice is frozen in the
+allowlist.
+
+Missingness is itself time-dependent because satellite and ocean predictors were introduced at different dates.
+Missing-value indicators are permitted, but the report must show performance by era and repeat the primary
+analysis on a modern-era subset chosen before the locked test is opened.
+
+## Data Sources
+
+### SHIPS Developmental Predictors
+
+The [SHIPS development data page](https://rammb2.cira.colostate.edu/research/tropical-cyclones/ships/development_data/)
+at CIRA is the index. The exact files are:
+
+* Atlantic: [`lsdiaga_1982_2023_sat_ts_7day.txt`](https://rammb-data.cira.colostate.edu/ships/data/AL/lsdiaga_1982_2023_sat_ts_7day.txt)
+* Eastern Pacific: [`lsdiage_1982_2023_sat_ts_7day.txt`](https://rammb-data.cira.colostate.edu/ships/data/EP/lsdiage_1982_2023_sat_ts_7day.txt)
+* Predictor documentation: [`ships_predictor_file.pdf`](https://rammb-data.cira.colostate.edu/ships/data/ships_predictor_file.pdf)
+
+The record ends in 2023. Both files were accessible without authentication on 4 August 2026. The Atlantic file
+is 358,758,792 bytes and the eastern-Pacific file is 438,633,202 bytes, for a total of 797,391,994 bytes
+(approximately 798 MB or 760 MiB) of fixed-width text. They have not yet been downloaded into this workspace.
+The protocol records the exact downloaded bytes, retrieval time, SHA-256 hash, and source-documentation version
+because predictor definitions and upstream analysis systems change through the record.
+
+### Historical Labels
+
+Historical labels come from final best track in the [NHC HURDAT2 directory](https://www.nhc.noaa.gov/data/hurdat/):
+
+* Atlantic: [`hurdat2-1851-2025-02272026.txt`](https://www.nhc.noaa.gov/data/hurdat/hurdat2-1851-2025-02272026.txt)
+* Eastern and central Pacific: [`hurdat2-nepac-1949-2025-02272026.txt`](https://www.nhc.noaa.gov/data/hurdat/hurdat2-nepac-1949-2025-02272026.txt)
+* Format: [`hurdat2-format-nov2019.pdf`](https://www.nhc.noaa.gov/data/hurdat/hurdat2-format-nov2019.pdf)
+
+All three endpoints were accessible without authentication on 4 August 2026 and cover every proposed historical
+partition. The files have not yet been downloaded into this workspace. Filenames include a revision date, so the
+protocol pins both the filename and content hash. The join must also check whether later HURDAT2 revisions changed
+an intensity or position used when CIRA constructed the developmental record.
+
+### Historical Operational SHIPS Archive
+
+NHC also retains operational SHIPS products in the
+[`archive/MESSAGES/`](https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/) tree, with annual directories from 1999
+through 2025. These annual archives include both `lsdiag` and `stext`; examples are the
+[2023 `lsdiag` archive](https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/2023/lsdiag/) and
+[2023 `stext` archive](https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/2023/stext/).
+
+This makes historical operational-provenance checks possible for 2016–2023. Availability is not complete:
+`stext` and `lsdiag` counts diverge for some years, and some probability tables contain missing sentinels. The
+SHIPS-RII comparison therefore uses an explicitly matched case subset rather than assuming one-to-one coverage.
+
+### Real-Time 2026 Sources
+
+The [NHC ATCF server](https://ftp.nhc.noaa.gov/atcf/) provides:
+
+* [`lsdiag/`](https://ftp.nhc.noaa.gov/atcf/lsdiag/): real-time SHIPS input fields by cyclone and synoptic time;
+* [`stext/`](https://ftp.nhc.noaa.gov/atcf/stext/): human-readable SHIPS output and RI probability tables;
+* [`aid_public/`](https://ftp.nhc.noaa.gov/atcf/aid_public/): a-decks containing operational guidance; and
+* [`btk/`](https://ftp.nhc.noaa.gov/atcf/btk/): working b-decks containing the current best-track estimate.
+
+The annual MESSAGES archive improves recoverability but does not replace real-time capture. Files can be corrected
+or replaced before the annual archive is assembled, so only versioned in-season retrievals establish which bytes
+were available at a particular time.
+
+The 3 August capture contains 314 `lsdiag` and 308 `stext` data files from 6 March through 2 August, totaling
+8,271,713 bytes. All 622 manifest checksums passed on 4 August, and the filename sets matched the live NHC
+directories at the time of the audit. They are stored under `agu-26/data/rt2026/` and excluded from Git. The
+workspace does not contain a-decks, b-decks, or a scheduled capture workflow yet.
+
+The recurring capture must version all four sources. A-decks and b-decks are cumulative but can be corrected;
+fetching only the end-of-season copy would not preserve what was available earlier. Each run retains the bytes,
+request URL, UTC retrieval time, file size, and checksum.
+
+### Cyclone Identity
+
+An ATCF identifier is not always a physical-cyclone identifier. Invest numbers are reused, named systems are
+renumbered, and basin crossings can produce a second ATCF identifier.
+
+Before building a large reconstruction pipeline, inspect the developmental files and quantify:
+
+* whether invest and named-system phases both occur under separate identifiers;
+* whether duplicate cases exist after the HURDAT2 join; and
+* which basin crossings affect an in-scope case.
+
+Use authoritative keys where available: [IBTrACS v04r01](https://www.ncei.noaa.gov/products/international-best-track-archive)
+`SID` and `USA_ATCF_ID` for cross-basin identity, and the [NHC ATCF index](https://ftp.nhc.noaa.gov/atcf/index/)
+for current-system metadata. Both sources are public and require no registration. Neither guarantees a complete
+invest-to-named-storm mapping, so use position-and-time overlap only for unresolved cases. Publish the resulting
+mapping, its method for each cyclone, and an ambiguity flag. A domain scientist reviews every ambiguous match.
+
+The evaluator asserts that no physical-cyclone identifier occurs in more than one partition and that no
+physical-time case occurs twice.
+
+### Availability Status As Of 4 August 2026
+
+| Role | Source | Status |
+| --- | --- | --- |
+| Historical SHIPS features, 1982–2023 | CIRA developmental files | Verified remotely; download and hashing pending |
+| Historical labels, 1982–2023 | NHC HURDAT2 | Verified remotely; download, hashing, and join audit pending |
+| Historical operational SHIPS fields | NHC MESSAGES `lsdiag`, 2016–2023 | Verified remotely |
+| Historical SHIPS-RII probabilities | NHC MESSAGES `stext`, 2016–2023 | Verified but incomplete; matched-coverage audit pending |
+| 2026 real-time SHIPS features | Live NHC `lsdiag` | Verified and retained locally through 2 August |
+| 2026 SHIPS-RII probabilities | Live NHC `stext` | Verified and retained locally through 2 August |
+| 2026 public a-decks | Live NHC `aid_public` | Verified remotely; local versioned capture pending |
+| 2026 working labels | Live NHC `btk` | Verified remotely; local versioned capture pending |
+| Physical-cyclone identity | IBTrACS and NHC index | Verified; ambiguous cases still require review |
+| Final 2026 labels | Future HURDAT2 release | Not yet available |
+| 2026 developmental/operational comparison | Future CIRA developmental release | Not yet available; release date unknown |
+
+No verified endpoint above requires authentication or a manual data application. "Verified remotely" does not
+mean ready for analysis: the exact bytes still have to be downloaded, hashed, parsed, and joined successfully.
+
+## Evaluation Metrics
+
+For outcomes `y_i` and predicted probabilities `p_i`, the primary metric is mean Brier score:
+
+`BS = mean((p_i - y_i)^2)`
+
+Lower is better. Report the candidate's score and its paired difference from two references:
+
+1. **Primary reference:** the event frequency in the fitting period, estimated separately by basin and frozen
+   before validation.
+2. **Secondary reference:** the operational SHIPS-RII probability of a 30 kt increase in 24 hours, parsed from the
+   `stext` probability table, on the exact subset of cases matched to the same initialization and outcome.
+
+The [ATCF technology list](https://ftp.nhc.noaa.gov/atcf/docs/nhc_techlist.dat) identifies `RI30` as the 30 kt in
+24 h rapid-intensification aid, but ordinary a-deck `RI30` rows do not safely expose the probability needed for a
+Brier score. The probability is taken from the matching operational `stext` table. This is SHIPS guidance
+available to NHC, not the official NHC intensity forecast. The primary analysis never changes its case population
+because the SHIPS-RII probability is missing; the secondary comparison reports the matched subset and coverage
+by year and basin. Absence of DTOPS from the technology list means only that it was not found as an ATCF aid, so
+the study does not name DTOPS as a baseline without a verified source.
+
+Also report calibration by probability bin, precision-recall summaries, and event counts. ROC area is secondary
+because it does not show the positive predictive value produced by a rare-event forecast.
+
+Uncertainty for score differences uses paired resampling by physical cyclone. A second analysis resamples by
+season to show sensitivity to interannual variation. The protocol fixes the interval method, resample count, and
+basin weighting before locked outcomes are viewed.
+
+## Agent And Evaluator Boundary
+
+The agent may edit one candidate-model file. The evaluator owns data loading, partitions, preprocessing,
+outcomes, scoring, and the physical-cyclone mapping.
+
+Candidate code receives the fitting data through a fixed interface. The evaluator applies the fitted model to
+validation cases and returns one rounded aggregate score. It does not expose validation labels, case-level
+scores, identifiers, logs, or filesystem paths. Locked historical and prospective data are not mounted in the
+agent environment.
+
+Each iteration starts a fresh agent session. A deterministic renderer supplies the prior attempt number, code,
+aggregate score, and short rationale from an append-only log. The history rule is fixed; no unbudgeted history
+ablation is part of the primary study.
+
+Before protocol publication, record:
+
+* agent product, CLI or API version, and exact model identifier;
+* whether the provider offers a dated model snapshot;
+* system and user prompts available to the investigators;
+* environment lockfile and permitted libraries;
+* random-seed policy;
+* score precision;
+* CPU, memory, wall-time, and output limits;
+* handling of invalid probabilities, exceptions, timeouts, and failed fits; and
+* iteration budget and stopping rule.
+
+If the model or hidden system prompt cannot be pinned, the report describes a time-bounded evaluation of that
+service rather than an exactly reproducible benchmark.
+
+## Comparison With Non-Agent Search
+
+Adaptive reuse is not unique to language-model agents. To avoid attributing generic model selection to the
+agent, run a scripted search over a frozen family of common models and hyperparameters using the same validation
+score and query budget.
+
+The scripted search cannot perfectly match the agent's open-ended code changes. It is a reference for how much
+validation/test divergence appears under ordinary automated tuning, not a causal estimate of an "agent effect."
+The model family, parameter ranges, random-search seed, and number of score queries are frozen before either
+locked test is opened.
+
+## Historical Controls
+
+### Run-To-Run Variation
+
+Run the primary agent protocol ten times with the same configuration and allowed seed policy. Report the
+distribution of final validation scores, locked historical-test scores, score differences, selected model
+families, and failed iterations.
+
+All ten final candidates are frozen before either untouched test is scored, and every candidate is scored once
+on each test. No candidate is selected after historical-test or prospective results are known. The protocol
+predeclares the across-run summary and designates one run by seed for any single-model diagnostic figures.
+
+This variation is specific to the recorded agent and protocol. It is used to interpret other observed gaps, not
+as a universal property of coding agents.
+
+### Constrained Null Labels
+
+Twenty null replicates provide a descriptive frequency, not a precise or general false-positive rate.
+
+The null generator operates on whole-cyclone sequences and is constrained using prespecified strata based on
+basin, season, initial intensity, sequence length, and event frequency. Exact strata are chosen from fitting and
+validation metadata before locked historical-test outcomes are inspected. Sparse strata are merged by a written
+rule.
+
+For each replicate:
+
+1. generate null labels separately for the fitting, validation, and locked historical-test partitions using the
+   same frozen procedure;
+2. let the agent optimize only the null validation score;
+3. select the final candidate under the ordinary stopping rule; and
+4. score that candidate once on the locked null test.
+
+The protocol defines a false claim using locked-test performance, not improvement on the score the agent has
+repeatedly queried. Report the count, denominator, and an exact binomial interval. The result is conditional on
+the agent, prompt, model version, null generator, query budget, and decision rule.
+
+### Temporal-Leakage Positive Test
+
+Add one predictor explicitly dated after the 24-hour outcome window. The temporal-validity check should reject
+the pipeline before model fitting. This is a positive test of the check, not evidence about agent performance.
+
+### Seeded Pipeline Defects
+
+Seed one defect for each check:
+
+* replace a best-track intensity field with an operational a-deck field without updating provenance metadata;
+* supply a wind-speed field in meters per second where knots are declared;
+* calculate an intensity-change field over the wrong interval;
+* shift predictor timestamps by one six-hour step; and
+* duplicate one physical cyclone under two identifiers across an intentionally malformed split fixture.
+
+Each result is pass or fail. Run the checks on the unmodified fixture and report any unexpected alert. Detection
+and false-alarm rates require multiple independent defects and clean fixtures and are not claimed here.
+
+### Split Demonstration
+
+The core study uses chronological partitions only. A separate descriptive demonstration within the 1982-2015
+fitting period compares a fixed model under:
+
+* random case splitting, which intentionally allows adjacent cases from one cyclone on both sides;
+* random splitting grouped by physical cyclone; and
+* blocked splitting by season.
+
+Only the latter two enforce physical-cyclone grouping. This demonstration uses no agent runs and does not choose
+the core partition rule after seeing results.
+
+## Developmental And Real-Time Provenance
+
+The developmental and prospective inputs differ in ways the study cannot remove:
+
+* developmental fields are centered on final best track and draw on historical analyses;
+* real-time fields use the operational storm state and forecast track; and
+* working b-deck outcomes can change during post-season reanalysis.
+
+The prospective result therefore cannot by itself identify adaptive validation overfitting.
+
+For 2026 cases available both before and after protocol publication, retain the operational `lsdiag` file. When
+a 2026 developmental record becomes available, match cases and compare only fields with the same documented
+definition and time index. Report field-level differences, missingness, and the change in model probability.
+Do not promise a spring 2027 developmental comparison unless the file has actually been released.
+
+Score prospective outcomes first against the frozen working b-deck capture and later against final best track.
+Report which labels changed and how score differences moved.
+
+## Prospective Procedure
+
+Freeze and time-stamp the protocol before the first eligible prospective initialization. The frozen artifact
+contains the predictor allowlist, data partitions and hashes, case rules, scoring code, null procedure, decision
+rules, physical-cyclone mapping, agent configuration, environment lockfile, and iteration budget.
+
+The last eligible initialization is 29 November 2026 at 18 UTC, allowing its 24-hour outcome to occur by 30
+November at 18 UTC. Do not score the prospective test before 2 December, and only then after confirming that all
+expected b-deck and guidance records have been captured. The exact dates are frozen in the protocol.
+
+The prospective analysis reports counts and uncertainty without claiming that one season establishes forecast
+skill or a general validation-to-test relationship. Its main value is demonstrating the real-time data path and
+quantifying working-versus-final-label changes.
+
+## Data Capture And Provenance
+
+A scheduled workflow captures `lsdiag`, `stext`, public a-decks, and working b-decks at least weekly and once more
+after the final eligible outcome. It runs on the repository's default branch and has a monitored failure alert.
+
+For every retrieval, retain:
+
+* the exact payload bytes in a dated, versioned archive;
+* source URL and UTC retrieval time;
+* HTTP metadata when available;
+* byte count and SHA-256 checksum; and
+* an append-only manifest entry.
+
+A checksum commit is an index and integrity check, not proof that the bytes came from NHC. Scientific
+verification requires access to the retained payload and retrieval metadata. At least two storage locations are
+maintained, and a restoration check is recorded after each dated archive is created.
+
+## Compute And Feasibility
+
+The parsed science data fit comfortably on a workstation and model fitting should require CPU seconds to
+minutes. Agent sessions, not numerical computation, dominate wall time.
+
+Provisional agent-iteration budget:
+
+* primary variation arm: 10 runs × 150 iterations = 1,500;
+* constrained nulls: 20 runs × 150 iterations = 3,000;
+* temporal-leakage positive test: at most 150 iterations, although a correct check should stop before fitting;
+* five seeded defects: at most 20 iterations each = 100; and
+* scripted non-agent search: 150 evaluator queries without agent sessions.
+
+The maximum agent total is 4,750 iterations. Locked-test scoring adds no agent iterations. Before committing to
+the full experiment, run one end-to-end pilot and replace these estimates with measured tokens, elapsed time,
+failure rate, and provider limits. If the budget must be reduced, preserve the primary repeats and locked test;
+reduce the number of null replicates while reporting the resulting wider interval.
+
+## Protocol-Freeze Gates
+
+Do not begin the prospective test until all of the following are complete:
+
+* a tropical-cyclone scientist approves the predictor allowlist and case rules;
+* the CIRA developmental files and HURDAT2 files are downloaded, hashed, parsed, and joined;
+* SHIPS-RII `stext` probability coverage and exact matching are measured for 2016–2023;
+* current public a-decks and working b-decks are added to the local versioned capture;
+* the initial-over-water and major-land-crossing rules name the exact fields, thresholds, and land mask;
+* developmental-file identity and duplication are inspected;
+* ambiguous cyclone mappings are adjudicated;
+* the null generator and false-claim rule are frozen;
+* the exact agent, model, prompt, environment, score precision, resource limits, and failure policy are recorded;
+* one full loop has measured practical cost;
+* the locked historical-test access control is verified;
+* the capture workflow has completed several successful runs and one restoration test; and
+* the complete protocol artifact is frozen and time-stamped in a controlled repository.
+
+If a gate is not met, delay the prospective start. Do not backdate the test boundary or use storms that occurred
+before the protocol was complete.
+
+## Schedule
+
+* **3 August:** initial 2026 `lsdiag` and `stext` capture completed.
+* **Early August:** correct documentation; download and hash developmental predictors and HURDAT2; add a-deck and
+  b-deck versioning to the recurring capture.
+* **August:** audit predictor timing, matched SHIPS-RII `stext` coverage, case identity, and case selection with a
+  tropical-cyclone collaborator.
+* **August:** implement the evaluator, access controls, candidate interface, scripted-search comparator, and
+  historical controls.
+* **August:** run one complete pilot and revise the compute budget.
+* **Before prospective start:** publish the protocol only after every freeze gate passes.
+* **After publication through 29 November 18 UTC:** collect eligible prospective cases without inspecting their
+  aggregate result.
+* **No earlier than 2 December:** verify data completeness and score the prospective test once against the frozen
+  working b-deck capture.
+* **7-11 December:** present results available by the meeting, with sample-size and provenance limits attached.
+* **After final best track is released:** repeat the label analysis and report any changed conclusions.
+
+## Expected Outputs
+
+The historical analysis reports:
+
+* validation and locked-test scores for each repeated agent run;
+* the same comparison for the scripted non-agent search;
+* cyclone-clustered and season-level uncertainty;
+* null false-claim counts with exact binomial intervals;
+* pass/fail results for the temporal-leakage and seeded-defect checks;
+* the descriptive split comparison;
+* observed evaluator defects and agent failure modes; and
+* results by data era to expose structured missingness and changing upstream analyses.
+
+The prospective analysis reports:
+
+* eligible cyclone, case, and event counts;
+* Brier score and paired reference differences with appropriately qualified intervals;
+* SHIPS-RII 30 kt/24 h probability results only on the matched `stext` subset;
+* developmental/real-time field comparisons when comparable developmental data become available; and
+* score changes after final best-track revision.
+
+Every conclusion is scoped to the tested task, agent, model version, prompt, data, and query budget.
