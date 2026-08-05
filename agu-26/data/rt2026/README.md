@@ -1,23 +1,80 @@
-# 2026 real-time SHIPS capture manifest
+# 2026 real-time SHIPS capture
 
-Sources: https://ftp.nhc.noaa.gov/atcf/lsdiag/ and https://ftp.nhc.noaa.gov/atcf/stext/
-Fetched: 2026-08-03 UTC
-Coverage: 2026-03-06 through 2026-08-02, Atlantic, eastern Pacific, and central Pacific.
+In-season snapshot of NOAA/NHC Statistical Hurricane Intensity Prediction Scheme (SHIPS) inputs and diagnostic
+output. Use the [`lsdiag` data dictionary](lsdiag-data-dictionary.md) for model-input fields and the
+[`stext` data dictionary](stext-data-dictionary.md) for the human-readable guidance.
 
-The payload is gitignored. NHC later retains `lsdiag` and `stext` in its annual
-[`archive/MESSAGES/`](https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/) tree, but files can be corrected or replaced
-before that archive is assembled. This in-season capture preserves the version retrieved on the stated date. The
-checksum manifest verifies retained bytes; by itself it does not prove their source or make missing bytes
-recoverable.
+## Snapshot manifest
 
-Verify with: shasum -a 256 -c files.sha256
+| Item | Value |
+|---|---|
+| Sources | [NHC `lsdiag`](https://ftp.nhc.noaa.gov/atcf/lsdiag/) and [NHC `stext`](https://ftp.nhc.noaa.gov/atcf/stext/) |
+| Initial fetch | 2026-08-03 UTC |
+| Data coverage | 2026-03-06 through 2026-08-02 |
+| Basins | North Atlantic (`AL`), eastern North Pacific (`EP`), central North Pacific (`CP`) |
+| `lsdiag` files | 314 |
+| `stext` files | 308 |
+| Matched initialization stems | 307 |
+| Total bytes | 8,271,713 |
+| Integrity manifest | [`files.sha256`](files.sha256) |
 
-* lsdiag files: 314
-* stext files: 308
-* total bytes: 8271713
+The raw payload under `lsdiag/` and `stext/` is gitignored. The two local `.filelist` retrieval aids are not data
+files and are excluded from the counts and checksums.
 
-The two `.filelist` retrieval aids are not data files and are not included in these counts or checksums.
+## Refresh history
 
-Future captures must also retain versioned public a-decks and working b-decks, plus source URLs, UTC retrieval
-times, byte counts, and checksums. Append manifest entries when an upstream file changes; do not replace the
-record of an earlier version.
+| Audit date | Result |
+|---|---|
+| 2026-08-05 | Compared both live NHC indexes and all 622 live files with the retained snapshot. No new filenames or byte changes; coverage therefore remains through 2026-08-02. |
+
+An audit date is not a data date. If NHC posts no later file, do not extend the coverage endpoint merely because
+the live directories were checked later.
+
+## File layout and identity
+
+NOAA specifies both filename templates as
+`YYMMDDCC<basin><storm-number><season-year>_<type>`, where `CC` is the 00, 06, 12, or 18 UTC cycle. Numbered
+storms use `01`-`30`; invests use reusable `90`-`99`; `80`-`89` are internal training systems and NOAA says to
+ignore them. See the [NHC ATCF README](https://ftp.nhc.noaa.gov/atcf/README) for the authoritative convention.
+
+Example: `26071912AL0226_lsdiag.dat` and `26071912AL0226_ships.txt` refer to the 2026-07-19 12 UTC cycle for
+North Atlantic system 02 in the 2026 season.
+
+Join the two directories on the 16-character stem before `_lsdiag.dat` or `_ships.txt`. Do not join on storm
+number alone: invest identifiers are reused, and a file can exist in one directory without a mate in the other.
+This capture has seven `lsdiag`-only stems (`26062306EP9426`, `26071700EP0526`, `26072100AL0226`,
+`26072300AL0226`, `26072306EP9826`, `26072318EP0626`, and `26072400AL0226`) and one `stext`-only stem
+(`26071100CP9026`).
+
+## Interpretation cautions
+
+* These are forecast/model-guidance artifacts, not final best-track observations. Positive-lead `lsdiag` columns
+  are values along the forecast track available to that real-time run, and must not be silently treated as
+  post-storm truth.
+* `lsdiag` is fixed-width. Preserve blank leading columns when parsing; whitespace tokenization shifts fields that
+  begin at forecast hour 0 onto the wrong `TIME` values.
+* `9999` is the documented `lsdiag` missing-value sentinel. `stext` also uses display tokens such as `LOST`,
+  `DIS`, `xx.x`, `xxx.x`, `N/A`, and occasionally numeric sentinels. Parse them as missing/status values, not as
+  measurements.
+* The current 2026 real-time schema is not identical to CIRA's public 2022 retrospective predictor schema. The
+  dictionaries mark capture-observed or structurally inferred fields explicitly.
+* NOAA warns that ATCF real-time data are automated, require user quality control, are subject to revision, and
+  may differ from official NHC products. See the [ATCF notice](https://ftp.nhc.noaa.gov/atcf/README).
+
+## Integrity and preservation
+
+From this directory, verify retained bytes with:
+
+```sh
+shasum -a 256 -c files.sha256
+```
+
+NHC later retains these products in its annual
+[`archive/MESSAGES/`](https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/) tree, but live files can be corrected or
+replaced before that archive is assembled. This capture preserves the version retrieved on the initial-fetch
+date. The checksum manifest verifies retained bytes; by itself it neither proves their source nor makes absent
+bytes recoverable.
+
+Future captures should also retain versioned public a-decks and working b-decks, source URLs, UTC retrieval
+times, byte counts, and checksums. If an upstream filename changes in place, preserve the old bytes under a
+versioned name and append a manifest entry; do not erase the earlier version.
