@@ -6,6 +6,7 @@ location. Partition boundaries live here because they are protocol, not tuning.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -60,7 +61,36 @@ PRIMARY_BASINS = ("AL", "EP")
 TROPICAL_STATUS = frozenset({"TD", "TS", "HU"})
 
 # Aggregate score precision returned across the evaluator boundary.
-SCORE_DECIMALS = 6
+#
+# The score is a channel, not just a number. Brier expands to
+# mean(p^2) - 2*mean(p*y) + mean(y), so each query returns a chosen linear functional
+# of the validation labels. At six decimals that is roughly twenty bits per query: a
+# measured probe recovered 160 individual labels, all correct, in 21 queries, and a
+# 150-iteration run would expose a large share of the 3,077 validation outcomes.
+#
+# Four decimals still separates candidates far below the differences that matter here
+# (the pilot's full score range was 0.066 to 0.181) while narrowing the channel.
+# Rounding alone does not close it; a determined extractor can average across queries.
+# Closing it fully needs a query budget and monitoring for probe-shaped submissions,
+# which is a freeze-gate item.
+SCORE_DECIMALS = 4
+
+# Seed for the fixed validation row permutation. Recorded because scoring must stay
+# reproducible; see Evaluator.shuffled_validation for why the order is scrambled.
+VALIDATION_SHUFFLE_SEED = 20260819
+
+# Environment variable that must carry a non-empty justification before any locked
+# partition can be materialized. A keyword argument is not an access control: the
+# agent can read the source that defines it.
+UNLOCK_ENV_VAR = "TCRI_UNLOCK_LOCKED_PARTITION"
+
+# The unlock audit trail lives outside the repository on purpose. Inside it, it would
+# sit in the agent's own working directory, where the audited party could read the
+# mechanism and delete the record of using it. Outside is still not sufficient — a
+# real trail is append-only or on a second machine — but it is not self-defeating.
+UNLOCK_AUDIT_PATH = Path(
+    os.environ.get("TCRI_UNLOCK_AUDIT_PATH", Path.home() / ".tcri" / "unlock-audit.jsonl")
+)
 
 # `lsdiag` missing-value sentinel.
 MISSING_SENTINEL = 9999

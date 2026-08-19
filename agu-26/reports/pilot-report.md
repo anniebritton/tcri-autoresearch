@@ -1,10 +1,14 @@
 # Pilot Report
 
-One end-to-end pass through the harness, run 2026-08-19 to measure practical cost and expose defects before the
-protocol freezes. It replaces the research plan's provisional compute estimates with measured numbers.
+One end-to-end pass through the harness, to measure practical cost and expose defects before the protocol
+freezes. It replaces the research plan's provisional compute estimates with measured numbers.
+
+Rebuilt and re-run 2026-08-19 after an adversarial review found defects that invalidated the first pass. All
+figures below come from the corrected build. The [defects section](#defects-found) records what changed and why,
+because the failures are more useful than the scores.
 
 **This pilot produces no scientific result.** The locked historical test was not opened, the prospective test
-has no data path yet, and the agent arm did not run against a real model. Nothing here supports a claim about
+has no data path, and the agent arm did not run against a real model. Nothing here supports a claim about
 whether autoresearch generalizes.
 
 ## What Ran
@@ -13,32 +17,43 @@ whether autoresearch generalizes.
 |---|---|---|
 | Scripted non-agent search | Complete | 150 queries, 0 failures |
 | Agent loop, stub backend | Complete | 10 iterations, 0 failures |
-| Agent loop, real model | **Not run** | No `ANTHROPIC_API_KEY` in the environment |
-| Locked historical test | **Not opened** | Correctly refused by the evaluator |
+| Agent loop, real model | **Not run** | Requires a headless coding-agent host that does not yet exist |
+| Locked historical test | **Not opened** | Refused by the evaluator; refusal covered by tests |
 | Prospective test | **Not possible** | The 2026 real-time path is not built |
 
 The stub backend applies a fixed sequence of edits and calls no model. It exists to exercise the plumbing and
 measure evaluator cost. Its scores are not autoresearch results and must never be reported as such.
 
+## Population
+
+| Quantity | Value |
+|---|---|
+| Eligible cases | 27,059 |
+| Fitting, 1982-2015 | 21,372 cases, 1,050 cyclones, 6.50 percent event rate |
+| Validation, 2016-2020 | 3,761 cases, 201 cyclones, 7.74 percent |
+| Locked test, 2021-2023 | 1,926 cases, 112 cyclones, 6.75 percent |
+| Candidate-visible features | 129 |
+
 ## Measured Cost
 
-Hardware: 8-core Apple Silicon workstation, 16 GB RAM. Fitting partition 19,124 cases by 142 features.
+Hardware: 8-core Apple Silicon workstation, 16 GB RAM.
 
-| Quantity | Measured |
-|---|---|
-| Evaluator wall time, mean | 6.7 s per query |
-| Median | 5.0 s |
-| Maximum | 39.3 s |
-| Full 150-query arm | 16.8 min |
-| Logistic family | 2.8 s mean |
-| Random forest family | 9.1 s mean |
-| Gradient boosting family | 9.4 s mean |
+| Quantity | Scripted arm | Stub agent arm |
+|---|---|---|
+| Evaluator wall time, mean | 6.5 s | 8.5 s |
+| Median | 5.3 s | — |
+| Maximum | 28.0 s | 17.9 s |
+| Full arm | 16.2 min (150 queries) | 1.4 min (10 iterations) |
+
+By family, in the scripted arm: logistic 2.7 s mean, random forest 8.6 s, gradient boosting 9.2 s.
 
 The plan's estimate that model fitting takes "CPU seconds to minutes" holds. Its provisional maximum of 4,750
-agent iterations implies roughly **8.8 hours of evaluator compute**, which is not a constraint.
+agent iterations implies **roughly 9 to 11 hours of evaluator compute**, depending on which model families the
+search favours — the scripted mean gives 8.6 h, the stub arm's heavier mix 11.2 h. Either way compute is not
+the constraint, but the single-number version of this estimate is composition-dependent and should not be
+quoted alone.
 
-Agent session time remains unmeasured, and the plan is right that it will dominate. Measuring it needs provider
-access; that is the single missing input for a real budget.
+Agent session time remains unmeasured and will dominate. Measuring it needs a working agent backend.
 
 ## Results, Such As They Are
 
@@ -46,99 +61,173 @@ All scores are validation Brier, lower better. The locked test was not touched.
 
 | Model | Validation Brier |
 |---|---|
-| Frozen base-rate reference | 0.085559 |
-| Baseline logistic candidate | 0.071909 |
-| Best of 150 scripted queries | 0.066276 |
-| Worst of 150 scripted queries | 0.180753 |
+| Frozen base-rate reference | 0.0715 |
+| Best of 150 scripted queries | 0.0546 |
+| Worst of 150 scripted queries | 0.1638 |
+| Median of 150 | 0.0612 |
 
-The best configuration was gradient boosting with a slow learning rate, shallow trees, and strong
-regularization. Every family beat the climatological reference except badly calibrated logistic fits.
+The best configuration was gradient boosting with shallow trees and a large minimum leaf size.
 
-Two observations worth carrying forward:
+**Class-weight rebalancing is what separates the winners from the losers.** All 43 configurations that scored
+worse than the climatological reference used it — 28 logistic fits with `class_weight="balanced"` and 15
+forests with `balanced_subsample`. Every one of the 39 scores above 0.10 was rebalanced. Reweighting a 6.5
+percent base rate inflates predicted probabilities, and a Brier score punishes exactly that. This is a property
+of the metric rather than a defect, and any agent will find it quickly.
 
-**Class-weight balancing destroys the score.** The worst result, 0.180753, is more than twice the reference.
-Every score above 0.10 came from a `class_weight="balanced"` logistic fit. Reweighting a 7 percent base rate
-inflates predicted probabilities, and a Brier score punishes exactly that. Any agent will discover this
-quickly; it is a property of the metric, not a bug.
+**The search did not saturate within the budget.** Best-so-far improved six times after the opening query, most
+recently at query 108, leaving 41 queries without further gain. An earlier version of this report claimed
+saturation at query 44 and drew a conclusion about sizing the agent's iteration budget from it. That claim was
+wrong on the corrected data, and the inference was invalid regardless: a fixed-family random search cannot
+bound an open-ended one, which is a point the research plan and this repository's own code comments make
+explicitly. No budget recommendation is drawn from this arm.
 
-**The search saturated early.** Best-so-far improved eight times, the last at query 44. The remaining 106
-queries produced nothing. That is a useful prior for sizing the agent's iteration budget: if a random search
-over a frozen family exhausts itself in about 45 queries, a 150-iteration agent arm spends most of its budget
-past the point of measurable gain on this task.
-
-Best-so-far trajectory: 0.180753 → 0.073874 (q1) → 0.073786 (q2) → 0.068938 (q6) → 0.068201 (q7) →
-0.067648 (q16) → 0.067152 (q41) → 0.066276 (q44), then flat through q149.
+Best-so-far trajectory: 0.1582 → 0.0620 (q1) → 0.0576 (q6) → 0.0564 (q7) → 0.0559 (q31) → 0.0551 (q44) →
+0.0546 (q108).
 
 ## Defects Found
 
-The point of a pilot is to find these before they contaminate a real run.
+The point of a pilot is to find these before they contaminate a real run. Three would have invalidated the
+study's central claim.
 
-### 218 All-Empty Feature Columns
+### Eligibility Conditioned The Population On The Outcome
 
-Applying the lead rule produced 218 columns with no observed value anywhere. In the developmental record most
-environmental rows begin at hour 0 and leave the -6 and -12 h slots blank, so those lag columns are empty by
-construction.
+The case rules used a missing `DELV` at the outcome lead as a major-land-crossing filter, following the
+protocol's reading of that field. Measurement showed the reading is wrong and the filter was harmful:
 
-This is a genuine constraint on the protocol, not just a coding defect. The plan anticipated "documented lags,
-such as `t=0`, `t=-6`, and `t=-12`." In this source, lags exist only for track and ocean-analysis rows. Every
-atmospheric predictor — shear, humidity, thermodynamics — is initialization-only.
+* `DELV` at the outcome lead correlates 0.9999 with the labelled intensity change. It is the outcome.
+* Of the 3,268 cases it removed, 1,476 were more than 500 km from land at initialization and cannot be land
+  crossings. The dominant cause was the system reaching a remnant-low or extratropical stage by +24 h, which
+  HURDAT2 records and SHIPS does not.
+* Removed cases had a 0.31 percent event rate against 7.58 percent for those kept.
+* The removal rate differed by partition: 10.4 percent of fitting cases, 18.2 of validation, 18.7 of the locked
+  test, rising with season as best-track practice changed.
 
-Fixed by dropping features with no observed value in the **fitting** partition, decided on the fitting
-partition alone so the choice never inspects validation or locked data. Feature count falls from 360 to 142.
+That last point is disqualifying. The study's headline quantity is the validation-to-locked-test gap, and this
+filter varied across exactly that boundary while conditioning on the future. It manufactured part of the
+event-rate spread it would then have been asked to explain.
+
+Removing it narrowed the partition event-rate spread from 2.15 to 1.24 percentage points and raised the
+eligible population from 23,767 to 27,059. **The major-land-crossing rule is now unimplemented** and needs a
+real land mask applied to best-track positions across the window.
+
+### The Candidate Could Read The Answer Key Off Disk
+
+The array bundle handed to the candidate subprocess was clean, but the subprocess is ordinary Python running as
+the invoking user, and the labelled case table sits on the same filesystem for all four partitions. A candidate
+that opened it scored 0.000569 against a 0.0715 reference — a hundredfold "improvement" returned as an ordinary
+float with nothing to flag it. Deleting the derived table does not close this, because the HURDAT2 source is
+also on disk and the exposed derived fields identify 96.6 percent of validation cases uniquely.
+
+A static check now parses each candidate before execution and rejects filesystem and network imports, dynamic
+execution, reader attributes such as `read_parquet`, and literal path separators. Both the original exploit and
+a `chr(47)` variant that evades the literal check are rejected.
+
+This is a speed bump, not the control. It raises the cost of an accidental leak. The actual control has to be a
+filesystem the study data is not on, which matters far more under the agent backend below.
+
+### Row Order Was A Case Identifier
+
+Validation rows arrived sorted by physical cyclone and time. 93.8 percent of adjacent rows shared a cyclone,
+and an outcome was far likelier when its neighbour's was — 0.742 against a 0.094 base rate. The ordering
+encoded basin, storm number, season, and time, four things the protocol says are not exposed. Rows are now
+permuted with a recorded seed before crossing the boundary.
+
+### The Score Itself Was A Label Channel
+
+Brier expands to `mean(p²) − 2·mean(p·y) + mean(y)`, so each query returns a chosen linear functional of the
+validation labels. At six decimals an all-zero submission recovers the exact event count, and a measured probe
+extracted 160 individual labels, all correct, in 21 queries. Score precision is now four decimals, which
+narrows the channel well below the differences that matter here. Rounding alone does not close it — a query
+budget and monitoring for probe-shaped submissions are the real mitigation, and both are freeze-gate items.
+
+### Thirteen Undocumented Fields Reached Candidate Code
+
+The allowlist excluded a set of unconfirmed-source rows that turned out to exist only in the 2026 real-time
+capture, so it excluded nothing from the historical build. Meanwhile thirteen `X*` rows that do occur in the
+developmental record — structurally parallel to the documented NCODA depth and temperature family, but defined
+in neither the data dictionary nor the CIRA predictor document — were reaching candidates unexamined. That is
+exactly the condition the rule exists to catch. Feature count falls from 142 to 129.
+
+### Labels Were Exposed To An Unhandled Sentinel
+
+HURDAT2 carries `-99` for an unknown maximum wind alongside the documented `-999`, and only `-999` was being
+nulled. Fifty-seven Atlantic best-track points carry it. None reached the case table, so no label was corrupted,
+but a `-99` at either end of the outcome window would have put a 100 kt artifact straight into the label. Any
+non-positive wind or pressure is now treated as missing.
+
+### New-Year-Crossing Cases Were Silently Lost
+
+Case timestamps took the year from the ATCF season identifier rather than the observation date, so Hurricane
+Zeta's 23 January-2006 cases were stamped 2005 and found nothing in the best-track join. They dropped silently.
+The year now comes from the observation date, pivoted against the season, and refuses a gap of more than a
+year. All 23 cases are recovered with correct labels, all of them non-events, so the fix restored cases without
+manufacturing spurious ones. Zeta is the only such storm in the record.
+
+### Basin-Crossing Dedup Discarded Labelled Records
+
+Where a storm appears under two identifiers, SHIPS writes byte-identical predictor blocks, so the
+predictor-completeness tie-break always tied and the alphabetical fallback always kept the Atlantic leg — even
+when only the Pacific leg carried a label. Two cases were affected. Deduplication now prefers a labelled record
+first.
 
 ### An Empty Column Broke One Model Family And Not Another
 
-Before the fix, every gradient-boosting query failed with `ValueError: window shape cannot be larger than input
-array shape`, raised inside the histogram binner, while logistic and random-forest queries ran normally.
+Applying the lead rule produced a large block of columns with no observed value anywhere, because the
+developmental record leaves the -6 and -12 h slots blank for every atmospheric row. Before the fix, every
+gradient-boosting query failed inside the histogram binner while logistic and forest queries ran normally: the
+failing arm passed raw arrays, the passing arms ran an imputer that silently drops all-missing columns.
 
-The asymmetry was the interesting part. The failing arm passed raw arrays to the estimator; the passing arms
-ran a `SimpleImputer` first, which silently drops all-missing columns. The same latent defect was invisible in
-one pipeline and fatal in another.
+Left unfixed, the agent would have received failure statuses for an entire model family for reasons unrelated
+to its modelling choices, and would have learned to avoid the family that in fact produces the best score. It
+is a clean example of an evaluator defect masquerading as a result.
 
-Left unfixed, this would have biased a real run badly: the agent would have received failure statuses for an
-entire model family for reasons unrelated to its modelling choices, and would have learned to avoid a family
-that in fact produces the best score on this task. It is a clean example of an evaluator defect masquerading as
-a result, which is what the study is meant to detect.
+## Known Limitations Carried Forward
 
-### Basin-Crossing Duplication
-
-Five storms contributed 150 duplicate `(physical cyclone, time)` rows through appearing in both basin files.
-Resolved by the deduplication rule; see [`identity-inspection.md`](identity-inspection.md).
+* **The land-crossing rule is not in force.** The population currently contains land-crossing cases.
+* **Predictor values are not rescaled.** Many are stored as the physical value times a power of ten; the
+  retained columns are raw. Harmless for standardized or tree-based models, and wrong for any candidate that
+  hard-codes a physical threshold or any coefficient reported in physical units.
+* **Label missingness is outcome-correlated.** Cases whose best-track record ends within 24 h cannot be
+  scored, which drops 9.0 percent overall and varies by era from 12.7 percent in the 1980s to under 6 percent
+  after 2005. This is forced rather than chosen — a missing label cannot be scored — but the estimand is
+  conditional on the storm having a record 24 h later, and that should be stated in the results.
+* **EP 2023 carries a best-track vintage mismatch.** 86 of 361 eastern-Pacific 2023 cases differ from the
+  retrieved HURDAT2 revision in intensity, position, or both: 34 in intensity, 42 in latitude, 43 in longitude.
+  Only 3 label disagreements result, because the 30 kt threshold absorbs ±5 kt revisions. No other basin-season
+  in the record shows any mismatch. 2023 sits in the locked test, so a with-and-without sensitivity should be
+  pre-declared before that partition opens.
+* **The allowlist is not a per-field table.** The protocol requires source record, field name, permitted time
+  index, units and scaling, missing-value representation, historical and real-time definitions, and an
+  availability rationale for every predictor. What exists is group counts and exclusion rules. That requirement
+  is unmet.
+* **The memory limit is not enforced on this platform.** `RLIMIT_AS` raises on macOS and the failure is
+  swallowed, so only the wall-clock timeout applies.
 
 ## Boundary Verification
 
-The claims the report will make are covered by tests in `tests/test_boundary.py`, all passing:
-
-* every positive-lead column is rejected by the allowlist;
-* outcome-bearing rows are rejected at all leads;
-* locked partitions refuse to materialize, and unlocking requires a recorded reason;
-* a cyclone straddling two partitions raises, as does a duplicate physical-time case;
-* malformed predictions — wrong shape, non-finite, out of range — are recorded as failures rather than scored;
-* history rendering is deterministic and preserves the best attempt outside its window.
-
-The boundary is the array bundle handed to the candidate subprocess, which contains fitting features, fitting
-labels, and validation features. Validation labels are never written to it. Locked rows remain in the
-evaluator's own dataframe because the integrity assertions must see every case.
+Thirty-four tests pass, covering: rejection of every positive-lead column and of outcome-bearing rows at all
+leads; exclusion of the undocumented developmental rows; locked partitions refusing to materialize; partition
+straddling and duplicate physical-time cases raising; malformed predictions recorded as failures rather than
+scored; deterministic history rendering that preserves the best attempt outside its window; the static check
+rejecting each known escape route while accepting an ordinary candidate; sentinel handling; the New-Year
+pivot; and descriptor-column misalignment raising.
 
 The evaluator is deterministic: stub iterations 5-9 repeated the code of iterations 0-4 and reproduced their
 scores exactly.
 
-This is a boundary, not a security sandbox. It limits address space and wall time and keeps locked arrays out
-of reach, but candidate code is ordinary Python running as the invoking user. The threat model is investigator
-error and accidental leakage, not a hostile candidate.
-
 ## What This Pilot Does Not Establish
 
-* No generalization claim. The locked test stayed closed, which is the correct outcome.
+* No generalization claim. The locked test stayed closed.
 * No autoresearch result. The agent arm did not run against a model.
 * No comparison between agent and scripted search. Only one arm ran.
-* No SHIPS-RII secondary reference. Parsing operational `stext` probabilities from the MESSAGES archive is not
-  implemented, and its matched coverage for 2016-2023 is unmeasured.
+* No SHIPS-RII secondary reference. Parsing operational `stext` probabilities is not implemented.
+* No conclusion about iteration budget. See the saturation note above.
 
 ## Next
 
-1. Provide provider credentials and run the agent arm to measure session time, token cost, and failure rate.
+1. Build the headless coding-agent backend and the isolation it requires; see
+   [`agent-isolation.md`](agent-isolation.md). This is the blocking item.
 2. Build the SHIPS-RII secondary reference and audit its matched coverage.
 3. Build the 2026 real-time path so a prospective partition can exist.
-4. Take the allowlist and case rules to domain review; see [`allowlist.md`](allowlist.md).
-5. Reconsider the iteration budget in light of the saturation observed here.
+4. Take the allowlist, the case rules, and the missing land mask to domain review.
+5. Produce the per-field allowlist table the protocol requires.

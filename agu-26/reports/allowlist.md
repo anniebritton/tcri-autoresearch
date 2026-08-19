@@ -13,11 +13,11 @@ Candidate code may receive only information available at forecast issuance.
 
 ## Composition
 
-142 features reach candidate code.
+129 features reach candidate code.
 
 | Group | Count |
 |---|---|
-| Environmental rows at t=0 | 118 |
+| Environmental rows at t=0 | 105 |
 | Ocean and track-analysis rows at t=-6 | 9 |
 | The same rows at t=-12 | 9 |
 | Evaluator-derived fields | 6 |
@@ -47,11 +47,21 @@ no positive-lead `VMAX` slot can reach candidate code by accident.
 
 ### Rows With No Confirmed Source
 
-The retained data dictionary marks several row families as capture-only or structurally inferred, with no
-source system documented in the public predictor file: `YDST`, `YNST`, `YOHC`, and the `S*` profile family
-(`SSST`, `SSTA`, `STMX`, `SDTX`, `SDML`, `SD16`-`SD30`, `SDFR`, `STFR`, `SOHC`, `SO20`). They are excluded
-until a source is confirmed. Using a field whose meaning is inferred from row order would undercut the
-auditability the study is testing for.
+A field whose meaning is inferred from row order cannot be audited, so any row undefined in both the retained
+data dictionary and the CIRA predictor document is excluded.
+
+The first version of this rule listed only `YDST`, `YNST`, `YOHC` and the `S*` profile family. Review showed
+those names **do not occur anywhere in the developmental record** — they exist only in the 2026 real-time
+capture — so the rule excluded nothing from the historical build while appearing to be one of its four load-
+bearing exclusions.
+
+Meanwhile thirteen rows that *do* occur were reaching candidate code unexamined: `XD16`, `XD18`, `XD20`,
+`XD22`, `XD24`, `XD26`, `XD28`, `XD30`, `XDFR`, `XDML`, `XDTX`, `XTFR`, and `XTMX`. They are structurally
+parallel to the documented NCODA depth and temperature family, which is precisely the inference the rule
+forbids relying on. All thirteen are now excluded, taking the feature count from 142 to 129.
+
+Note that `XDST`, `XNST`, `XOHC`, `XO20`, and `SDDC` **are** documented and remain allowed. The `Y*`/`S*` list
+is retained for the prospective real-time path, where those rows do appear.
 
 ### Packed Rows
 
@@ -78,7 +88,7 @@ analysis on a modern-era subset chosen before the locked test is opened. That su
 
 ## Empty Columns Are Dropped
 
-Applying the lead rule to the developmental record produced 218 columns with no observed value at all: the
+Applying the lead rule to the developmental record produced 192 columns with no observed value at all: the
 -6 and -12 h slots for every atmospheric row, which the source leaves blank by construction.
 
 The evaluator drops features with no observed value in the **fitting** partition and records the count. Using
@@ -89,12 +99,25 @@ families whose binning step cannot fit an empty column. During the pilot that de
 failure of the gradient-boosting arm while the logistic arm ran normally, because an imputation step silently
 removed the empty columns for one and not the other.
 
+## This Is Not The Table The Protocol Requires
+
+The research plan requires the published allowlist to give, for every predictor: source record and field name,
+permitted time index, units and scaling, missing-value representation, historical and real-time definitions,
+and the reason the value was available at initialization.
+
+What exists here is group counts and exclusion rules. No per-field table has been produced, and no scale
+factors are applied anywhere in the pipeline even though many values are stored as the physical value times a
+power of ten. **That requirement is unmet**, and it is a freeze-gate item rather than a documentation nicety:
+the per-field review is where a domain scientist would catch what group-level reasoning misses, as the
+thirteen `X*` rows above demonstrate.
+
 ## Open Items For Review
 
 1. Approve or revise the exclusion of the packed IR and principal-component records.
-2. Confirm the `S*` and `Y*` families genuinely lack a documented source, or supply one.
+2. Rule on the thirteen `X*` rows: exclude permanently, or restore them if CIRA can confirm their definitions.
 3. Rule on `NAGE` and `OAGE`, which are analysis-age metadata rather than geophysical predictors.
 4. Confirm that exposing basin and day of year is acceptable.
 5. Choose the modern-era subset before the locked test opens.
-6. Confirm the initial-over-water test and the major-land-crossing test, both still provisional in
-   `src/tcri/cases.py`.
+6. Confirm the initial-over-water test, and supply the land mask for the major-land-crossing rule, which is
+   currently **not implemented** in `src/tcri/cases.py`.
+7. Produce the per-field table above.

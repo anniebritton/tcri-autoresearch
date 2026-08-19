@@ -44,5 +44,8 @@ Every raw payload is intentionally ignored by Git. A fresh clone includes each c
 `provenance.json`, and `files.sha256`, but not the files those manifests verify. Do not interpret a successful
 clone as a complete data delivery.
 
-Derived tables under `derived/` are also ignored. Rebuild them with `tcri build-dataset` and
-`tcri resolve-identity`; the manifests, not the derived tables, are the integrity record.
+Derived tables under `derived/` are also ignored. Rebuild them with `uv run tcri build-dataset` and
+`uv run tcri resolve-identity`; the manifests, not the derived tables, are the integrity record.
+
+The derived case table holds outcome labels for every partition, including the locked test. It must not be on
+a filesystem an agent can reach; see [`../reports/agent-isolation.md`](../reports/agent-isolation.md).

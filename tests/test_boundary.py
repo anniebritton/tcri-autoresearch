@@ -8,13 +8,15 @@ a candidate returning garbage is recorded as a failure rather than scored.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from tcri import allowlist, cases, config
 from tcri.agent_loop import Attempt, render_history
-from tcri.evaluator import Evaluator, LockedPartitionError, brier_score
+from tcri.evaluator import Evaluator, LockedPartitionError, brier_score, static_check
 from tcri.parse import dev_ships, hurdat2
 
 
@@ -155,3 +157,93 @@ def test_history_includes_best_attempt_outside_the_window():
 
 def test_first_iteration_has_no_history():
     assert "first attempt" in render_history([], {})
+
+
+# ------------------------------------------------------------ static check
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import os\ndef fit_predict(a,b,c,d): return c[:,0]",
+        "import pathlib\ndef fit_predict(a,b,c,d): return c[:,0]",
+        "from subprocess import run\ndef fit_predict(a,b,c,d): return c[:,0]",
+        "import tcri.dataset\ndef fit_predict(a,b,c,d): return c[:,0]",
+        "def fit_predict(a,b,c,d):\n    f = open('/tmp/x')\n    return c[:,0]",
+        "def fit_predict(a,b,c,d):\n    p = 'agu-26/data/derived/cases.parquet'\n    return c[:,0]",
+        "import pandas as pd\ndef fit_predict(a,b,c,d):\n    return pd.read_parquet(x)",
+        "def fit_predict(a,b,c,d):\n    return __builtins__['open']",
+        "def fit_predict(a,b,c,d):\n    s = chr(47)\n    return c[:,0]",
+    ],
+)
+def test_static_check_rejects_escape_routes(tmp_path, source):
+    """Each of these is a route to the answer key sitting on the same disk."""
+    candidate = tmp_path / "candidate.py"
+    candidate.write_text(source)
+    assert static_check(candidate) is not None
+
+
+def test_static_check_accepts_an_ordinary_candidate():
+    assert static_check(Path("candidates/baseline.py")) is None
+
+
+# ----------------------------------------------------- undocumented fields
+
+
+def test_undocumented_developmental_rows_are_excluded():
+    """Thirteen X-family rows have no definition in either source document."""
+    columns = [f"{row}_h+000" for row in allowlist.UNDOCUMENTED_DEVELOPMENTAL_ROWS]
+    columns.append("SHRD_h+000")
+    allowed = {item.column for item in allowlist.build(columns)}
+    assert allowed == {"SHRD_h+000"}
+
+
+# -------------------------------------------------------------- label safety
+
+
+def test_negative_best_track_winds_are_treated_as_missing():
+    """HURDAT2 carries -99 as well as -999; either would be a 100 kt label artifact."""
+    frame = pd.DataFrame(
+        {
+            "bt_vmax_kt": [45, -99, -999, 0],
+            "bt_mslp_hpa": [990, -999, -99, 0],
+        }
+    )
+    frame.loc[frame["bt_vmax_kt"] <= 0, "bt_vmax_kt"] = np.nan
+    assert frame["bt_vmax_kt"].notna().sum() == 1
+
+
+def test_calendar_year_handles_a_new_year_crossing():
+    """Hurricane Zeta is AL312005 with cases dated January 2006."""
+    header = dev_ships.DevHeader(
+        name="ZETA", yymmdd="060102", cycle_hour=12, vmax_kt=45,
+        lat_deg=24.0, lon_deg=40.0, mslp_hpa=1000, atcf_id="AL312005",
+    )
+    assert header.season == 2005
+    assert header.calendar_year == 2006
+    assert header.init_iso.startswith("2006-01-02")
+
+
+def test_calendar_year_rejects_an_impossible_gap():
+    header = dev_ships.DevHeader(
+        name="TEST", yymmdd="990102", cycle_hour=0, vmax_kt=30,
+        lat_deg=20.0, lon_deg=50.0, mslp_hpa=1005, atcf_id="AL012020",
+    )
+    with pytest.raises(ValueError, match="years from season"):
+        _ = header.calendar_year
+
+
+def test_misaligned_descriptor_column_raises():
+    """A shifted descriptor column would put future values under a +000 label."""
+    with pytest.raises(ValueError, match="slot-aligned"):
+        dev_ships._descriptor_column("   TIME")
+
+
+# ------------------------------------------------------- eligibility hygiene
+
+
+def test_outcome_lead_delv_is_not_used_for_eligibility():
+    """The land-crossing filter conditioned the population on the outcome."""
+    assert cases.LAND_CROSSING_FIELD is None
+    source = Path("src/tcri/cases.py").read_text()
+    assert "DELV_h+024" not in source.split("LAND_CROSSING_FIELD = None")[1]

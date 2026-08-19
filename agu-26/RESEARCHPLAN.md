@@ -60,6 +60,19 @@ The exact water/land implementation is not yet frozen. SHIPS supplies `DTL`, the
 `DELV` to `9999` for intervals that cross a major land mass. The case rules must state the exact field, sign
 convention, threshold, and any independent land mask used for the initial-over-water test.
 
+**Implementation status, 2026-08-19: the land-crossing rule is not in force.** Using a missing `DELV` at the
+outcome lead as the land-crossing signal was tried and removed. Measurement showed that field is missing mainly
+when the system has reached a remnant-low or extratropical stage by +24 h, not when land is crossed: 1,476 of the
+3,268 cases it removed were more than 500 km from land at initialization, and `DELV` at the outcome lead
+correlates 0.9999 with the labelled intensity change. The filter therefore conditioned the population on the
+outcome, and it did so unevenly — removing 10.4 percent of fitting cases, 18.2 of validation, and 18.7 of the
+locked test, a spread that would have manufactured part of the validation-to-locked-test gap this study exists to
+measure. Removing it narrowed the partition event-rate spread from 2.15 to 1.24 percentage points.
+
+Until a real land mask is applied to best-track positions across the outcome window, the primary population
+contains land-crossing cases. This is an open freeze gate, and the initial-over-water test still relies on
+`DTL > 0` at t=0 rather than an independent mask.
+
 The outcome is a probability, not a binary forecast. Consecutive cases from the same cyclone overlap and are not
 treated as independent observations.
 

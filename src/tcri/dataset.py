@@ -50,8 +50,21 @@ def build_best_track() -> pd.DataFrame:
                 }
             )
     frame = pd.DataFrame.from_records(records)
-    frame["bt_vmax_kt"] = frame["bt_vmax_kt"].replace(hurdat2.MISSING, np.nan)
-    frame["bt_mslp_hpa"] = frame["bt_mslp_hpa"].replace(hurdat2.MISSING, np.nan)
+    # Any non-positive wind or pressure is a sentinel, not a measurement. Matching on
+    # the exact sentinel values would leave a future variant unhandled.
+    frame.loc[frame["bt_vmax_kt"] <= 0, "bt_vmax_kt"] = np.nan
+    frame.loc[frame["bt_mslp_hpa"] <= 0, "bt_mslp_hpa"] = np.nan
+
+    # Both label joins are left merges onto this key. If a future HURDAT2 revision
+    # ever carried two records at one synoptic time, those merges would silently
+    # multiply case rows and the physical-time dedup would then hide it by keeping one
+    # arbitrarily. The key is unique today; this makes that enforced rather than lucky.
+    duplicated = frame.duplicated(subset=["atcf_id", "init_iso"]).sum()
+    if duplicated:
+        raise AssertionError(
+            f"best track has {duplicated} duplicate (atcf_id, init_iso) keys; "
+            "the label merges assume this key is unique"
+        )
     return frame
 
 

@@ -120,7 +120,12 @@ def resolve(best_track: pd.DataFrame) -> IdentityResult:
     if closest.empty:
         closest = closest.assign(cross_basin=pd.Series(dtype=bool))
     else:
-        closest["cross_basin"] = closest["atcf_a"].str[:2] != closest["atcf_b"].str[:2]
+        # A crossing that renumbers a storm is an Atlantic/Pacific transit. EP and CP
+        # numbers denote genuinely distinct storms, so an EP/CP pair is not evidence of
+        # renumbering and must not merge on proximity alone.
+        basin_a = closest["atcf_a"].str[:2]
+        basin_b = closest["atcf_b"].str[:2]
+        closest["cross_basin"] = (basin_a != basin_b) & ((basin_a == "AL") | (basin_b == "AL"))
 
     confident = closest[closest["cross_basin"] & (closest["separation_km"] <= MERGE_KM)].copy()
     ambiguous = closest[~closest.index.isin(confident.index)].copy()
@@ -166,22 +171,30 @@ def deduplicate_physical_time(cases: pd.DataFrame, predictor_columns: list[str])
     asserts that no physical-time case occurs twice, so the duplication is resolved
     here rather than being allowed to inflate the sample.
 
-    Rule: keep the record with the most non-missing allowlisted predictors, which
-    prefers the more complete of two descriptions of the same storm. Ties break on
-    (basin, storm number) so the outcome is deterministic. The rule is provisional and
-    is listed for domain review.
+    Rule: prefer a record that has a label, then the one with the most non-missing
+    allowlisted predictors, then break ties on (basin, storm number) for determinism.
+
+    Label presence has to come first. SHIPS writes byte-identical predictor blocks
+    under both identifiers of a basin crosser, so predictor completeness always ties
+    and the Atlantic leg always won on the alphabetical tie-break — while the two legs
+    can carry different best-track coverage. That silently discarded a labelled record
+    in favour of an unlabelled one for Gert 1993 and Joan/Miriam 1988, and the bias ran
+    one direction every time.
+
+    The rule is provisional and is listed for domain review.
     """
     present = [column for column in predictor_columns if column in cases.columns]
     working = cases.copy()
+    working["_labelled"] = working["ri_label"].notna()
     working["_completeness"] = working[present].notna().sum(axis=1) if present else 0
     working = working.sort_values(
-        ["physical_id", "init_iso", "_completeness", "basin", "storm_number"],
-        ascending=[True, True, False, True, True],
+        ["physical_id", "init_iso", "_labelled", "_completeness", "basin", "storm_number"],
+        ascending=[True, True, False, False, True, True],
     )
     before = len(working)
     deduplicated = working.drop_duplicates(subset=["physical_id", "init_iso"], keep="first")
     removed = before - len(deduplicated)
-    return deduplicated.drop(columns="_completeness"), {
+    return deduplicated.drop(columns=["_completeness", "_labelled"]), {
         "rows_before": int(before),
         "rows_after": int(len(deduplicated)),
         "duplicate_physical_time_rows_removed": int(removed),

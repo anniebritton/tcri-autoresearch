@@ -11,6 +11,9 @@ dependencies = [
     "pyarrow>=17.0",
 ]
 
+[project.scripts]
+tcri = "tcri.cli:main"
+
 [project.optional-dependencies]
 agent = ["anthropic>=0.40"]
 

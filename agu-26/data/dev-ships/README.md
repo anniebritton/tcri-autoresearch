@@ -34,9 +34,10 @@ spaces shifts values onto the wrong lead. `tcri.parse.dev_ships` cuts slots by c
 
 ## Lag Availability
 
-Most rows carry values at hour 0 only. Of 127 descriptors, 17 carry any -6 or -12 h value, and they are the
-track and ocean-analysis rows: `LAT`, `LON`, `DTL`, `VMAX`, `MSLP`, `DELV`, `INCV`, `TYPE`, `CSST`, `CD20`,
-`CD26`, `COHC`, `DSST`, `DSTA`, `RSST`, `NAGE`, and `OAGE`.
+Most rows carry values at hour 0 only. Every block carries 136 data descriptors, of which 9 are packed rows
+whose slots are positions rather than lead times, leaving 127 time-series rows. Of those 127, **17** carry any
+-6 or -12 h value, and they are the track and ocean-analysis rows: `LAT`, `LON`, `DTL`, `VMAX`, `MSLP`, `DELV`,
+`INCV`, `TYPE`, `CSST`, `CD20`, `CD26`, `COHC`, `DSST`, `DSTA`, `RSST`, `NAGE`, and `OAGE`.
 
 Every atmospheric predictor exists at initialization only. A protocol that assumes documented lags such as
 `t=-6` and `t=-12` are broadly available from this source is mistaken; that assumption holds for ocean and
@@ -50,5 +51,11 @@ track fields and fails for the shear, humidity, and thermodynamic families.
   therefore time-dependent: `NOHC`, for example, is present for about 63 percent of cases because NCODA
   analyses begin partway through the record.
 * Many values are stored as the physical value times a stated power of ten. Apply the documented scale rather
-  than inferring it from magnitude.
+  than inferring it from magnitude. **The pipeline does not rescale**: retained columns hold the raw stored
+  values, so `SHRD_h+000 = 379` is 37.9 kt and `CSST = 288` is 28.8 °C. This is harmless for standardized or
+  tree-based models and wrong for any candidate that hard-codes a physical threshold, or any coefficient
+  reported in physical units.
+* The 2023 eastern-Pacific block was built from a preliminary best track that NHC later revised. 86 of its 361
+  cases differ from the retrieved HURDAT2 revision in intensity, position, or both. No other basin-season shows
+  any disagreement. 2023 sits in the locked test partition.
 * The paired predictor document retrieved with these files is in [`../docs/`](../docs/).

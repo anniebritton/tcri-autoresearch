@@ -51,9 +51,23 @@ NON_PREDICTOR_ROWS = frozenset(
     }
 )
 
-# Rows the retained data dictionary marks as capture-only or structurally inferred,
-# with no confirmed source system. Excluded until a source is confirmed.
-UNCONFIRMED_SOURCE_ROWS = frozenset(
+# Rows with no source definition in either the retained data dictionary or the CIRA
+# predictor document. Excluded until a source is confirmed, because a field whose
+# meaning is inferred from row order cannot be audited.
+#
+# Two groups, and the distinction matters. The `X*` group is the one that actually
+# occurs in the developmental record: thirteen rows, structurally parallel to the
+# documented NCODA depth and temperature family, that were reaching candidate code
+# unexamined. The `Y*`/`S*` group appears only in the 2026 real-time capture and is
+# listed here for the prospective path; it excludes nothing from the historical build.
+UNDOCUMENTED_DEVELOPMENTAL_ROWS = frozenset(
+    {
+        "XD16", "XD18", "XD20", "XD22", "XD24", "XD26", "XD28", "XD30",
+        "XDFR", "XDML", "XDTX", "XTFR", "XTMX",
+    }
+)
+
+UNDOCUMENTED_REALTIME_ROWS = frozenset(
     {
         "YDST", "YNST", "YOHC",
         "SSST", "SSTA", "STMX", "SDTX", "SDML",
@@ -61,6 +75,8 @@ UNCONFIRMED_SOURCE_ROWS = frozenset(
         "SDFR", "STFR", "SOHC", "SO20",
     }
 )
+
+UNCONFIRMED_SOURCE_ROWS = UNDOCUMENTED_DEVELOPMENTAL_ROWS | UNDOCUMENTED_REALTIME_ROWS
 
 # Packed rows are excluded from the provisional allowlist. Their slots are positions in
 # a packed record rather than lead times, so each position needs its own field-level

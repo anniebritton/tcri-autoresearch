@@ -1,10 +1,10 @@
-{"index": 0, "status": "ok", "score": 0.071909, "rationale": "baseline logistic", "wall_seconds": 3.48, "agent_seconds": 0.0, "usage": {}, "error": ""}
-{"index": 1, "status": "ok", "score": 0.071479, "rationale": "stronger L2 regularization", "wall_seconds": 7.61, "agent_seconds": 0.0, "usage": {}, "error": ""}
-{"index": 2, "status": "ok", "score": 0.071703, "rationale": "mean imputation, moderate C", "wall_seconds": 5.19, "agent_seconds": 0.0, "usage": {}, "error": ""}
-{"index": 3, "status": "ok", "score": 0.070534, "rationale": "gradient boosting", "wall_seconds": 46.68, "agent_seconds": 0.0, "usage": {}, "error": ""}
-{"index": 4, "status": "ok", "score": 0.068205, "rationale": "slower, deeper boosting", "wall_seconds": 34.31, "agent_seconds": 0.0, "usage": {}, "error": ""}
-{"index": 5, "status": "ok", "score": 0.071909, "rationale": "baseline logistic", "wall_seconds": 4.42, "agent_seconds": 0.0, "usage": {}, "error": ""}
-{"index": 6, "status": "ok", "score": 0.071479, "rationale": "stronger L2 regularization", "wall_seconds": 4.12, "agent_seconds": 0.0, "usage": {}, "error": ""}
-{"index": 7, "status": "ok", "score": 0.071703, "rationale": "mean imputation, moderate C", "wall_seconds": 3.32, "agent_seconds": 0.0, "usage": {}, "error": ""}
-{"index": 8, "status": "ok", "score": 0.070534, "rationale": "gradient boosting", "wall_seconds": 35.34, "agent_seconds": 0.0, "usage": {}, "error": ""}
-{"index": 9, "status": "ok", "score": 0.068205, "rationale": "slower, deeper boosting", "wall_seconds": 39.85, "agent_seconds": 0.0, "usage": {}, "error": ""}
+{"index": 0, "status": "ok", "score": 0.0612, "rationale": "baseline logistic", "wall_seconds": 3.12, "agent_seconds": 0.0, "usage": {}, "error": ""}
+{"index": 1, "status": "ok", "score": 0.0609, "rationale": "stronger L2 regularization", "wall_seconds": 3.39, "agent_seconds": 0.0, "usage": {}, "error": ""}
+{"index": 2, "status": "ok", "score": 0.0612, "rationale": "mean imputation, moderate C", "wall_seconds": 2.82, "agent_seconds": 0.0, "usage": {}, "error": ""}
+{"index": 3, "status": "ok", "score": 0.0573, "rationale": "gradient boosting", "wall_seconds": 14.18, "agent_seconds": 0.0, "usage": {}, "error": ""}
+{"index": 4, "status": "ok", "score": 0.0566, "rationale": "slower, deeper boosting", "wall_seconds": 17.92, "agent_seconds": 0.0, "usage": {}, "error": ""}
+{"index": 5, "status": "ok", "score": 0.0612, "rationale": "baseline logistic", "wall_seconds": 3.42, "agent_seconds": 0.0, "usage": {}, "error": ""}
+{"index": 6, "status": "ok", "score": 0.0609, "rationale": "stronger L2 regularization", "wall_seconds": 3.17, "agent_seconds": 0.0, "usage": {}, "error": ""}
+{"index": 7, "status": "ok", "score": 0.0612, "rationale": "mean imputation, moderate C", "wall_seconds": 2.57, "agent_seconds": 0.0, "usage": {}, "error": ""}
+{"index": 8, "status": "ok", "score": 0.0573, "rationale": "gradient boosting", "wall_seconds": 17.02, "agent_seconds": 0.0, "usage": {}, "error": ""}
+{"index": 9, "status": "ok", "score": 0.0566, "rationale": "slower, deeper boosting", "wall_seconds": 17.05, "agent_seconds": 0.0, "usage": {}, "error": ""}

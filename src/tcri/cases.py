@@ -19,10 +19,29 @@ import pandas as pd
 
 from tcri import config
 
-# SHIPS sets DELV to missing for intervals that cross a major land mass, so a missing
-# outcome-window DELV is the documented land-crossing signal. Provisional: the protocol
-# requires this to name the exact field, sign convention, threshold, and land mask.
-LAND_CROSSING_FIELD = f"DELV_h{config.OUTCOME_WINDOW_H:+04d}"
+# DELV at the outcome lead was previously used as a land-crossing filter, on the
+# reading that SHIPS sets it missing for intervals crossing major land. Measurement
+# showed that reading is wrong and the filter was harmful:
+#
+# * DELV_h+024 correlates 0.9999 with the labelled intensity change. It is the
+#   outcome, so its observability is not independent of the outcome.
+# * Of 3,268 cases it removed, 1,476 were more than 500 km from land at t=0 and
+#   cannot be land crossings. The dominant cause is the system reaching a remnant-low
+#   or extratropical stage by +24 h, which HURDAT2 records and SHIPS does not.
+# * The removed cases had a 0.31 percent event rate against 7.58 percent for those
+#   kept, and the removal rate differed by partition: 10.4 percent of fitting, 18.2
+#   of validation, 18.7 of the locked test, rising with season as HURDAT2 practice
+#   changed.
+#
+# That last point is disqualifying. The study's headline quantity is the
+# validation-to-locked-test gap, and this filter varied across exactly that boundary
+# while conditioning on the future. It manufactured part of the event-rate spread it
+# would then have been asked to explain. The filter is removed.
+#
+# The major-land-crossing rule the protocol asks for is therefore UNIMPLEMENTED. It
+# needs a real land mask applied to best-track positions across the window, using a
+# rule fixed before the locked test opens.
+LAND_CROSSING_FIELD = None
 
 # Provisional initial-over-water test. SHIPS DTL is the distance to the nearest major
 # landmass; a strictly positive value at t=0 is treated as over water. An independent
@@ -34,7 +53,7 @@ MIN_DISTANCE_TO_LAND_KM = 0.0
 @dataclass
 class EligibilityResult:
     frame: pd.DataFrame
-    counts: dict[str, int] = field(default_factory=dict)
+    counts: dict[str, object] = field(default_factory=dict)
 
 
 def assign_partition(season: pd.Series) -> pd.Series:
@@ -47,7 +66,7 @@ def assign_partition(season: pd.Series) -> pd.Series:
 
 def apply_eligibility(cases: pd.DataFrame) -> EligibilityResult:
     """Filter to the primary population, counting every exclusion."""
-    counts: dict[str, int] = {"input_rows": len(cases)}
+    counts: dict[str, object] = {"input_rows": len(cases)}
     frame = cases
 
     def drop(mask: pd.Series, label: str) -> pd.DataFrame:
@@ -78,13 +97,9 @@ def apply_eligibility(cases: pd.DataFrame) -> EligibilityResult:
             frame[DISTANCE_TO_LAND_FIELD] <= MIN_DISTANCE_TO_LAND_KM,
             "excluded_initial_center_not_over_water",
         )
-    if LAND_CROSSING_FIELD in frame.columns:
-        frame = drop(
-            frame[LAND_CROSSING_FIELD].isna(),
-            "excluded_major_land_crossing_in_window",
-        )
 
     frame = drop(frame["ri_label"].isna(), "excluded_missing_label")
+    counts["land_crossing_rule"] = "unimplemented"
     counts["eligible_rows"] = len(frame)
     return EligibilityResult(frame=frame, counts=counts)
 

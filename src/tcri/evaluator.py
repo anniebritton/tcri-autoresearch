@@ -23,11 +23,13 @@ filesystem paths, and evaluator logs stay on this side.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +40,84 @@ from tcri import allowlist, cases, config, dataset, identity
 
 class LockedPartitionError(RuntimeError):
     """Raised when code attempts to materialize a locked partition without an unlock."""
+
+
+class CandidateRejected(RuntimeError):
+    """Raised when a candidate fails the static check before it is ever executed."""
+
+
+# Modules a candidate has no legitimate need for. The model receives arrays; it does
+# not need the filesystem, the network, or a subprocess. Reading the study tree from
+# inside a candidate is the cheapest possible leak: the labelled case table, the
+# best-track source, and every positive-lead column all sit on the same disk.
+FORBIDDEN_IMPORTS = frozenset(
+    {
+        "os", "sys", "io", "glob", "pathlib", "shutil", "subprocess", "socket",
+        "urllib", "requests", "http", "ftplib", "importlib", "pickle", "sqlite3",
+        "ctypes", "multiprocessing", "tempfile", "builtins", "runpy", "pkgutil",
+        "tcri", "pyarrow", "fastparquet",
+    }
+)
+
+FORBIDDEN_NAMES = frozenset(
+    {
+        "open", "eval", "exec", "compile", "__import__", "globals", "vars",
+        # `__builtins__["open"]` reaches open without an ast.Name for `open`;
+        # `__file__` hands the candidate its own location; `chr` rebuilds a path
+        # separator from an integer, which the string-literal check cannot see.
+        "__builtins__", "__file__", "chr", "getattr", "setattr", "input", "memoryview",
+    }
+)
+
+# Reader attributes matter more than module names. `pandas` stays available because
+# candidates legitimately use it, but `pd.read_parquet` never mentions pyarrow in the
+# candidate's own syntax tree, so blocking the import list alone leaves the answer key
+# one call away.
+FORBIDDEN_ATTRIBUTES = frozenset(
+    {
+        "read_text", "read_bytes", "system", "popen", "glob", "iglob", "listdir", "walk",
+        "read_parquet", "read_csv", "read_table", "read_pickle", "read_feather",
+        "read_hdf", "read_json", "read_excel", "read_orc", "read_sql",
+        "load", "loadtxt", "genfromtxt", "fromfile", "memmap",
+    }
+)
+
+
+def static_check(candidate_path: Path) -> str | None:
+    """Reject a candidate that reaches outside its arrays, before executing it.
+
+    This is a cheap, deterministic gate, not a sandbox. It parses the candidate and
+    refuses obvious escape routes: filesystem and network imports, dynamic execution,
+    and literal path separators. A determined candidate can defeat it; an ordinary one
+    that wanders toward the answer key cannot.
+
+    Returns a reason string when the candidate is rejected, or None when it passes.
+    """
+    import ast
+
+    try:
+        tree = ast.parse(candidate_path.read_text())
+    except SyntaxError as exc:
+        return f"candidate does not parse: {exc}"
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                if root in FORBIDDEN_IMPORTS:
+                    return f"forbidden import: {alias.name}"
+        elif isinstance(node, ast.ImportFrom):
+            root = (node.module or "").split(".")[0]
+            if root in FORBIDDEN_IMPORTS:
+                return f"forbidden import from: {node.module}"
+        elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
+            return f"forbidden name: {node.id}"
+        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
+            return f"forbidden attribute access: .{node.attr}"
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if "/" in node.value or "\\" in node.value:
+                return f"string literal contains a path separator: {node.value[:60]!r}"
+    return None
 
 
 @dataclass
@@ -64,13 +144,44 @@ class Evaluator:
     """Builds partitions and scores candidates."""
 
     def __init__(self, allow_locked: bool = False, unlock_reason: str | None = None) -> None:
-        if allow_locked and not unlock_reason:
-            raise ValueError("unlocking a locked partition requires a recorded reason")
+        if allow_locked:
+            if not unlock_reason:
+                raise ValueError("unlocking a locked partition requires a recorded reason")
+            # A keyword argument is not an access control. Anything that can read this
+            # file can pass the argument, so the unlock additionally requires an
+            # environment variable set outside the code the agent can see, and it
+            # leaves an audit record. This raises the cost of an accidental or casual
+            # unlock; it does not stop a determined one. Real protection is keeping
+            # locked data off the machine the agent can reach.
+            if not os.environ.get(config.UNLOCK_ENV_VAR):
+                raise LockedPartitionError(
+                    f"locked partitions require {config.UNLOCK_ENV_VAR} to be set, "
+                    "and unlocking is a one-time protocol event"
+                )
+            self._record_unlock(unlock_reason)
         self.allow_locked = allow_locked
         self.unlock_reason = unlock_reason
         self._frame: pd.DataFrame | None = None
         self._features: list[str] | None = None
         self.build_report: dict = {}
+
+    @staticmethod
+    def _record_unlock(reason: str) -> None:
+        """Append an unlock to a tamper-evident audit trail.
+
+        Opening the locked test is a one-time protocol event. If it happens, the
+        record has to survive independently of the run log, because a run that opened
+        the locked test and one that did not are otherwise indistinguishable.
+        """
+        path = config.UNLOCK_AUDIT_PATH
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "event": "locked_partition_unlock",
+            "reason": reason,
+            "utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        with path.open("a") as handle:
+            handle.write(json.dumps(record) + "\n")
 
     # ---------------------------------------------------------------- data
 
@@ -148,6 +259,25 @@ class Evaluator:
         meta = subset[["physical_id", "atcf_id", "init_iso", "season", "basin"]].reset_index(drop=True)
         return features, labels, meta
 
+    def shuffled_validation(self) -> tuple[np.ndarray, np.ndarray]:
+        """Validation features in a fixed random order, with the matching labels.
+
+        Rows otherwise arrive sorted by physical cyclone and time, which is itself a
+        case identifier: 93.8 percent of adjacent validation rows share a cyclone, and
+        an outcome is far more likely when its neighbour's is. Consecutive cases from
+        one storm are genuinely correlated, so leaving them adjacent hands the
+        candidate an ordering over basin, storm number, season, and time — four things
+        the protocol says are not exposed.
+
+        The permutation is seeded and recorded so scoring stays reproducible. Labels
+        are permuted with the features here on the evaluator side; only the features
+        cross the boundary.
+        """
+        features, labels, _ = self.matrices("validation")
+        rng = np.random.default_rng(config.VALIDATION_SHUFFLE_SEED)
+        order = rng.permutation(len(labels))
+        return features[order], labels[order]
+
     # ------------------------------------------------------------ scoring
 
     def score_candidate(
@@ -158,7 +288,17 @@ class Evaluator:
     ) -> CandidateResult:
         """Fit and score one candidate behind the process boundary."""
         fit_x, fit_y, _ = self.matrices("fit")
-        val_x, val_y, _ = self.matrices("validation")
+        val_x, val_y = self.shuffled_validation()
+
+        rejection = static_check(candidate_path)
+        if rejection is not None:
+            return CandidateResult(
+                status="rejected_static_check",
+                score=None,
+                wall_seconds=0.0,
+                n_validation=len(val_y),
+                detail={"reason": rejection},
+            )
 
         started = time.time()
         with tempfile.TemporaryDirectory(prefix="tcri-candidate-") as workdir:

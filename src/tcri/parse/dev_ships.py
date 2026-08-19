@@ -54,8 +54,32 @@ class DevHeader:
 
     @property
     def season(self) -> int:
-        """Season year taken from the ATCF identifier, which is unambiguous."""
+        """Season year from the ATCF identifier.
+
+        The season is not always the calendar year of the case. A storm running
+        through New Year keeps its season identifier: Hurricane Zeta is `AL312005`
+        with cases dated 060101 onward.
+        """
         return int(self.atcf_id[-4:])
+
+    @property
+    def calendar_year(self) -> int:
+        """Calendar year of this case, from `yymmdd` rather than the season.
+
+        Taking the year from the season stamps a New-Year-crossing case one year
+        early, which silently breaks the best-track join and the day-of-year field.
+        The two-digit year is pivoted against the season, which is always within one
+        year of the case, so no century window has to be guessed.
+        """
+        two_digit = int(self.yymmdd[:2])
+        candidates = (1900 + two_digit, 2000 + two_digit)
+        year = min(candidates, key=lambda value: abs(value - self.season))
+        if abs(year - self.season) > 1:
+            raise ValueError(
+                f"{self.atcf_id}: case date {self.yymmdd} is {abs(year - self.season)} "
+                f"years from season {self.season}"
+            )
+        return year
 
     @property
     def basin(self) -> str:
@@ -68,7 +92,7 @@ class DevHeader:
     @property
     def init_iso(self) -> str:
         month, day = self.yymmdd[2:4], self.yymmdd[4:6]
-        return f"{self.season:04d}-{month}-{day}T{self.cycle_hour:02d}:00:00Z"
+        return f"{self.calendar_year:04d}-{month}-{day}T{self.cycle_hour:02d}:00:00Z"
 
 
 @dataclass
@@ -81,12 +105,21 @@ class DevCase:
 
 
 def _descriptor_column(time_line: str) -> int:
-    """Locate the fixed descriptor column from the `TIME` row of a block."""
+    """Locate the fixed descriptor column from the `TIME` row of a block.
+
+    The descriptor begins one character after the last slot, so the column index must
+    be congruent to 1 modulo the slot width. A misaligned column would shift every
+    value by whole slots and put future values under a `+000` label, which is exactly
+    the failure the study's central exclusion depends on catching. It raises.
+    """
     index = time_line.find("TIME")
-    if index < 0 or index % SLOT_WIDTH != 1:
-        # The descriptor begins one character after the last slot.
-        if index < 0:
-            raise ValueError("block has no TIME row")
+    if index < 0:
+        raise ValueError("block has no TIME row")
+    if index % SLOT_WIDTH != 1:
+        raise ValueError(
+            f"TIME descriptor at column {index} is not slot-aligned; "
+            f"values would shift by whole slots"
+        )
     return index
 
 
@@ -170,6 +203,16 @@ def _build_case(block: list[str]) -> DevCase | None:
         if descriptor in rows:
             continue
         rows[descriptor] = _slot_values(line, n_slots)
+
+    # The lead axis is what makes `_h+000` mean "at issuance". A NaN lead casts to 0,
+    # which would label a future value as initialization data and carry it straight
+    # through the allowlist — a fail-open path through the study's central exclusion.
+    # The current files are all well formed; the 2026 real-time axis differs, so this
+    # is checked rather than assumed.
+    if np.isnan(leads).any():
+        raise ValueError(f"{header.atcf_id} {header.yymmdd}: TIME row has an unparseable lead")
+    if not np.all(np.diff(leads) > 0):
+        raise ValueError(f"{header.atcf_id} {header.yymmdd}: TIME row leads are not strictly increasing")
 
     return DevCase(header=header, leads=leads.astype(np.int16), rows=rows)
 
