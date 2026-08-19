@@ -10,12 +10,13 @@ output. Use the [`lsdiag` data dictionary](lsdiag-data-dictionary.md) for model-
 |---|---|
 | Sources | [NHC `lsdiag`](https://ftp.nhc.noaa.gov/atcf/lsdiag/) and [NHC `stext`](https://ftp.nhc.noaa.gov/atcf/stext/) |
 | Initial fetch | 2026-08-03 UTC |
-| Data coverage | 2026-03-06 through 2026-08-02 |
+| Most recent fetch | 2026-08-19 00:22 UTC |
+| Data coverage | 2026-03-06 through 2026-08-18 |
 | Basins | North Atlantic (`AL`), eastern North Pacific (`EP`), central North Pacific (`CP`) |
-| `lsdiag` files | 314 |
-| `stext` files | 308 |
-| Matched initialization stems | 307 |
-| Total bytes | 8,271,713 |
+| `lsdiag` files | 403 |
+| `stext` files | 393 |
+| Matched initialization stems | 392 |
+| Total bytes | 10,639,548 |
 | Integrity manifest | [`files.sha256`](files.sha256) |
 
 The raw payload under `lsdiag/` and `stext/` is gitignored. The two local `.filelist` retrieval aids are not data
@@ -26,6 +27,7 @@ files and are excluded from the counts and checksums.
 | Audit date | Result |
 |---|---|
 | 2026-08-05 | Compared both live NHC indexes and all 622 live files with the retained snapshot. No new filenames or byte changes; coverage therefore remains through 2026-08-02. |
+| 2026-08-19 | Re-fetched both live indexes and retrieved 89 new `lsdiag` and 85 new `stext` files, extending coverage to the 2026-08-18 18 UTC cycle. Re-downloaded all 622 previously retained files and confirmed they are byte-identical upstream; no retained filename disappeared. |
 
 An audit date is not a data date. If NHC posts no later file, do not extend the coverage endpoint merely because
 the live directories were checked later.
@@ -42,9 +44,9 @@ North Atlantic system 02 in the 2026 season.
 
 Join the two directories on the 16-character stem before `_lsdiag.dat` or `_ships.txt`. Do not join on storm
 number alone: invest identifiers are reused, and a file can exist in one directory without a mate in the other.
-This capture has seven `lsdiag`-only stems (`26062306EP9426`, `26071700EP0526`, `26072100AL0226`,
-`26072300AL0226`, `26072306EP9826`, `26072318EP0626`, and `26072400AL0226`) and one `stext`-only stem
-(`26071100CP9026`).
+This capture has eleven `lsdiag`-only stems (`26062306EP9426`, `26071700EP0526`, `26072100AL0226`,
+`26072300AL0226`, `26072306EP9826`, `26072318EP0626`, `26072400AL0226`, `26081212AL0326`, `26081312AL9426`,
+`26081312EP0826`, and `26081400AL9226`) and one `stext`-only stem (`26071100CP9026`).
 
 ## Interpretation cautions
 

@@ -8,7 +8,7 @@ code or filenames.
 
 | Collection | Contents | Coverage | Raw data in Git? | Documentation |
 |---|---|---|---|---|
-| [`rt2026/`](rt2026/) | Real-time NHC SHIPS regression inputs (`lsdiag`) and diagnostic/model output (`stext`) | 2026-03-06 through 2026-08-02 | No; checksums and documentation only | [`rt2026/README.md`](rt2026/README.md), [`lsdiag` dictionary](rt2026/lsdiag-data-dictionary.md), [`stext` dictionary](rt2026/stext-data-dictionary.md) |
+| [`rt2026/`](rt2026/) | Real-time NHC SHIPS regression inputs (`lsdiag`) and diagnostic/model output (`stext`) | 2026-03-06 through 2026-08-18 | No; checksums and documentation only | [`rt2026/README.md`](rt2026/README.md), [`lsdiag` dictionary](rt2026/lsdiag-data-dictionary.md), [`stext` dictionary](rt2026/stext-data-dictionary.md) |
 
 ## Important distinction
 
