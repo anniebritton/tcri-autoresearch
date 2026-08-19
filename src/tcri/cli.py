@@ -1,0 +1,126 @@
+"""Command-line entry points.
+
+Run with `uv run python -m tcri.cli <command>`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import warnings
+from pathlib import Path
+
+import pandas as pd
+
+from tcri import config, dataset, identity, scripted_search
+from tcri import agent_loop as loop_module
+from tcri.evaluator import Evaluator
+
+
+def cmd_build_dataset(args: argparse.Namespace) -> None:
+    frame = dataset.build(limit=args.limit)
+    print(f"cases: {len(frame):,}  columns: {len(frame.columns):,}")
+    print(f"written: {dataset.CASE_TABLE}")
+
+
+def cmd_resolve_identity(args: argparse.Namespace) -> None:
+    best_track = pd.read_parquet(dataset.BEST_TRACK_TABLE)
+    best_track = best_track[best_track["atcf_id"].str[-4:].astype(int) >= args.since]
+    result = identity.resolve(best_track)
+    result.mapping.to_parquet(config.DERIVED_DIR / "identity_mapping.parquet", index=False)
+    result.confident_pairs.to_csv(config.DERIVED_DIR / "identity_confident_pairs.csv", index=False)
+    result.ambiguous_pairs.to_csv(config.DERIVED_DIR / "identity_ambiguous_pairs.csv", index=False)
+    print(json.dumps(result.notes, indent=2))
+    print(json.dumps(identity.audit_case_table(dataset.load(), result.mapping), indent=2))
+
+
+def cmd_prepare(args: argparse.Namespace) -> None:
+    evaluator = Evaluator()
+    evaluator.prepare()
+    print(json.dumps(evaluator.build_report, indent=2, default=str))
+    print("base-rate reference:", json.dumps(evaluator.base_rate_reference()))
+    print("reference Brier on validation:", evaluator.reference_score("validation"))
+    if args.report:
+        evaluator.save_report(Path(args.report))
+
+
+def cmd_score(args: argparse.Namespace) -> None:
+    evaluator = Evaluator()
+    evaluator.prepare()
+    result = evaluator.score_candidate(Path(args.candidate))
+    print(json.dumps({
+        "status": result.status,
+        "score": result.score,
+        "wall_seconds": round(result.wall_seconds, 2),
+        "n_validation": result.n_validation,
+    }, indent=2))
+    if result.stderr_tail:
+        print(result.stderr_tail)
+
+
+def cmd_scripted_search(args: argparse.Namespace) -> None:
+    results = scripted_search.run(budget=args.budget, workdir=Path(args.workdir))
+    scored = [item for item in results if item.score is not None]
+    print(f"queries: {len(results)}  scored: {len(scored)}")
+    if scored:
+        best = min(scored, key=lambda item: item.score)
+        print(f"best score: {best.score}  params: {best.params}")
+
+
+def cmd_agent_loop(args: argparse.Namespace) -> None:
+    backend = loop_module.make_backend(args.backend, model=args.model)
+    attempts = loop_module.run(
+        iterations=args.iterations,
+        workdir=Path(args.workdir),
+        backend=backend,
+    )
+    scored = [item for item in attempts if item.score is not None]
+    print(f"iterations: {len(attempts)}  scored: {len(scored)}  backend: {backend.name}")
+    if scored:
+        best = min(scored, key=lambda item: item.score)
+        print(f"best score: {best.score} at attempt {best.index}")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="tcri", description=__doc__)
+    subparsers = parser.add_subparsers(required=True)
+
+    build = subparsers.add_parser("build-dataset", help="parse and join the source records")
+    build.add_argument("--limit", type=int, default=None, help="cases per basin, for smoke tests")
+    build.set_defaults(func=cmd_build_dataset)
+
+    resolve = subparsers.add_parser("resolve-identity", help="build the physical-cyclone mapping")
+    resolve.add_argument("--since", type=int, default=1982)
+    resolve.set_defaults(func=cmd_resolve_identity)
+
+    prepare = subparsers.add_parser("prepare", help="report the eligible population and partitions")
+    prepare.add_argument("--report", default=None, help="write the build report as JSON")
+    prepare.set_defaults(func=cmd_prepare)
+
+    score = subparsers.add_parser("score", help="score one candidate file")
+    score.add_argument("candidate")
+    score.set_defaults(func=cmd_score)
+
+    scripted = subparsers.add_parser("scripted-search", help="run the non-agent comparator arm")
+    scripted.add_argument("--budget", type=int, default=150)
+    scripted.add_argument("--workdir", default=str(config.RUNS_DIR / "scripted"))
+    scripted.set_defaults(func=cmd_scripted_search)
+
+    agent = subparsers.add_parser("agent-loop", help="run the autoresearch loop")
+    agent.add_argument("--iterations", type=int, default=10)
+    agent.add_argument("--backend", default="stub", choices=["stub", "anthropic"])
+    agent.add_argument("--model", default=None)
+    agent.add_argument("--workdir", default=str(config.RUNS_DIR / "agent"))
+    agent.set_defaults(func=cmd_agent_loop)
+
+    return parser
+
+
+def main() -> None:
+    warnings.filterwarnings("ignore")
+    args = build_parser().parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

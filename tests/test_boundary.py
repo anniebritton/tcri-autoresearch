@@ -1,0 +1,157 @@
+"""Tests for the claims the study depends on.
+
+These are protocol tests, not unit tests of convenience. Each one checks something the
+report will assert: that positive-lead columns cannot reach candidate code, that locked
+partitions are not materialized, that the history rendering is deterministic, and that
+a candidate returning garbage is recorded as a failure rather than scored.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tcri import allowlist, cases, config
+from tcri.agent_loop import Attempt, render_history
+from tcri.evaluator import Evaluator, LockedPartitionError, brier_score
+from tcri.parse import dev_ships, hurdat2
+
+
+# ------------------------------------------------------------------ allowlist
+
+
+def test_allowlist_excludes_every_positive_lead():
+    columns = ["SHRD_h+000", "SHRD_h-006", "SHRD_h+024", "RHLO_h+120", "RHLO_h+000"]
+    allowed = {item.column for item in allowlist.build(columns)}
+    assert allowed == {"SHRD_h+000", "SHRD_h-006", "RHLO_h+000"}
+    assert not any("+0" in column and column != "SHRD_h+000" and column != "RHLO_h+000" for column in allowed)
+
+
+def test_allowlist_excludes_outcome_bearing_rows():
+    columns = ["VMAX_h+000", "DELV_h+000", "INCV_h-006", "MSLP_h+000", "SHRD_h+000"]
+    allowed = {item.column for item in allowlist.build(columns)}
+    assert allowed == {"SHRD_h+000"}
+
+
+def test_allowlist_excludes_unconfirmed_and_packed_rows():
+    columns = ["YOHC_h+000", "SSST_h+000", "PSLV_p00", "MTPW_p03", "RHLO_h+000"]
+    allowed = {item.column for item in allowlist.build(columns)}
+    assert allowed == {"RHLO_h+000"}
+
+
+# ------------------------------------------------------------------- parsing
+
+
+def test_slot_cutting_preserves_blank_leading_slots():
+    """Rows that begin at hour 0 must not shift onto the -12 slot."""
+    line = "     " * 2 + "   20   25" + " " * 200
+    values = dev_ships._slot_values(line, 4)
+    assert np.isnan(values[0]) and np.isnan(values[1])
+    assert values[2] == 20 and values[3] == 25
+
+
+def test_hurdat2_hemisphere_signs():
+    assert hurdat2._signed_degrees("28.0N") == 28.0
+    assert hurdat2._signed_degrees("94.8W") == -94.8
+    assert hurdat2._signed_degrees("12.5S") == -12.5
+
+
+# ---------------------------------------------------------------- partitions
+
+
+def test_partition_boundaries_match_protocol():
+    seasons = pd.Series([1982, 2015, 2016, 2020, 2021, 2023, 2024, 2026])
+    assigned = cases.assign_partition(seasons).tolist()
+    assert assigned[:6] == ["fit", "fit", "validation", "validation", "locked_test", "locked_test"]
+    # 2024 and 2025 belong to no partition and must not silently join one.
+    assert pd.isna(assigned[6])
+    assert assigned[7] == "prospective"
+
+
+def test_partition_integrity_rejects_a_straddling_cyclone():
+    frame = pd.DataFrame(
+        {
+            "physical_id": ["AL012015", "AL012015"],
+            "partition": ["fit", "validation"],
+            "init_iso": ["2015-12-31T18:00:00Z", "2016-01-01T00:00:00Z"],
+        }
+    )
+    with pytest.raises(AssertionError, match="span multiple partitions"):
+        cases.assert_partition_integrity(frame)
+
+
+def test_partition_integrity_rejects_duplicate_physical_time():
+    frame = pd.DataFrame(
+        {
+            "physical_id": ["AL012015", "AL012015"],
+            "partition": ["fit", "fit"],
+            "init_iso": ["2015-09-01T00:00:00Z", "2015-09-01T00:00:00Z"],
+        }
+    )
+    with pytest.raises(AssertionError, match="duplicate physical-time"):
+        cases.assert_partition_integrity(frame)
+
+
+# ----------------------------------------------------------------- evaluator
+
+
+def test_locked_partitions_refuse_to_materialize():
+    evaluator = Evaluator.__new__(Evaluator)
+    evaluator.allow_locked = False
+    for partition in sorted(config.LOCKED_PARTITIONS):
+        with pytest.raises(LockedPartitionError):
+            Evaluator.matrices(evaluator, partition)
+
+
+def test_unlocking_requires_a_reason():
+    with pytest.raises(ValueError, match="recorded reason"):
+        Evaluator(allow_locked=True)
+
+
+def test_brier_score_matches_definition():
+    probabilities = np.array([0.0, 1.0, 0.5, 0.25])
+    outcomes = np.array([0.0, 1.0, 1.0, 0.0])
+    assert brier_score(probabilities, outcomes) == pytest.approx((0 + 0 + 0.25 + 0.0625) / 4)
+
+
+@pytest.mark.parametrize(
+    "predictions, expected_status",
+    [
+        (np.array([0.5, 0.5]), "invalid_shape"),
+        (np.array([0.5, np.nan, 0.5]), "invalid_values"),
+        (np.array([0.5, 1.4, 0.5]), "out_of_range"),
+        (np.array([0.5, 0.5, 0.5]), "ok"),
+    ],
+)
+def test_malformed_predictions_are_failures_not_scores(predictions, expected_status):
+    evaluator = Evaluator.__new__(Evaluator)
+    outcomes = np.array([0.0, 1.0, 0.0])
+    result = Evaluator._score_predictions(evaluator, predictions, outcomes, wall=0.0)
+    assert result.status == expected_status
+    assert (result.score is None) == (expected_status != "ok")
+
+
+# --------------------------------------------------------------- agent loop
+
+
+def _attempt(index: int, score: float | None) -> Attempt:
+    return Attempt(index=index, status="ok", score=score, rationale=f"r{index}", wall_seconds=1.0)
+
+
+def test_history_rendering_is_deterministic():
+    attempts = [_attempt(i, 0.09 - i * 0.001) for i in range(6)]
+    codes = {i: f"# code {i}" for i in range(6)}
+    first = render_history(attempts, codes)
+    second = render_history(attempts, codes)
+    assert first == second
+
+
+def test_history_includes_best_attempt_outside_the_window():
+    attempts = [_attempt(0, 0.010)] + [_attempt(i, 0.500) for i in range(1, 5)]
+    rendered = render_history(attempts, {i: f"# code {i}" for i in range(5)})
+    assert "attempt 0" in rendered, "the best-scoring attempt must survive the window rule"
+
+
+def test_first_iteration_has_no_history():
+    assert "first attempt" in render_history([], {})
