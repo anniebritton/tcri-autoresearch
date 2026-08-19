@@ -1,0 +1,21 @@
+{
+  "collection": "NHC HURDAT2 final best track",
+  "notes": "Filenames embed a revision date, so both the filename and content hash are pinned. Later HURDAT2 revisions may change an intensity or position used when CIRA built the developmental record.",
+  "files": [
+    {
+      "filename": "hurdat2-1851-2025-02272026.txt",
+      "url": "https://www.nhc.noaa.gov/data/hurdat/hurdat2-1851-2025-02272026.txt",
+      "retrieved_utc": "2026-08-19T00:54:00Z",
+      "bytes": 7082381,
+      "sha256": "1b9b0c7beed5b4505838658b1d30e159fc84330c60891a58cfcf43ae55c37202"
+    },
+    {
+      "filename": "hurdat2-nepac-1949-2025-02272026.txt",
+      "url": "https://www.nhc.noaa.gov/data/hurdat/hurdat2-nepac-1949-2025-02272026.txt",
+      "retrieved_utc": "2026-08-19T00:54:00Z",
+      "bytes": 4083231,
+      "sha256": "db65f8bc538d5c05e15f738c96111861d6ce3572c007879de58e44d4d05a9cd6"
+    }
+  ],
+  "superseded": []
+}

@@ -1,0 +1,21 @@
+{
+  "collection": "Format and predictor documentation",
+  "notes": "Version-bearing documentation for the two data collections. The SHIPS predictor document is undated in its URL; the hash pins the retrieved version.",
+  "files": [
+    {
+      "filename": "hurdat2-format-nov2019.pdf",
+      "url": "https://www.nhc.noaa.gov/data/hurdat/hurdat2-format-nov2019.pdf",
+      "retrieved_utc": "2026-08-19T00:54:00Z",
+      "bytes": 421329,
+      "sha256": "34c48b5a916768fdc8d3b0b509d046013c3c7d50eb66694baa4a0f0eb8da8eb9"
+    },
+    {
+      "filename": "ships_predictor_file.pdf",
+      "url": "https://rammb-data.cira.colostate.edu/ships/data/ships_predictor_file.pdf",
+      "retrieved_utc": "2026-08-19T00:54:00Z",
+      "bytes": 177780,
+      "sha256": "c97610d4868974470363f6aeb27a785ad651d027f895803edc36ae62c22aaac5"
+    }
+  ],
+  "superseded": []
+}

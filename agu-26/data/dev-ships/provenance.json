@@ -1,0 +1,21 @@
+{
+  "collection": "CIRA SHIPS developmental predictors, 1982-2023",
+  "notes": "Fixed-width developmental predictor files with a 7-day forecast grid. Record ends in 2023. Predictor definitions and upstream analysis systems changed through the record; see the paired predictor document.",
+  "files": [
+    {
+      "filename": "lsdiaga_1982_2023_sat_ts_7day.txt",
+      "url": "https://rammb-data.cira.colostate.edu/ships/data/AL/lsdiaga_1982_2023_sat_ts_7day.txt",
+      "retrieved_utc": "2026-08-19T00:54:59Z",
+      "bytes": 358758792,
+      "sha256": "3fef6609f633f55f5f95114b88d69dd0b6f76f35264a6ce833de128ed99847c7"
+    },
+    {
+      "filename": "lsdiage_1982_2023_sat_ts_7day.txt",
+      "url": "https://rammb-data.cira.colostate.edu/ships/data/EP/lsdiage_1982_2023_sat_ts_7day.txt",
+      "retrieved_utc": "2026-08-19T00:54:59Z",
+      "bytes": 438633202,
+      "sha256": "d71cc4eb8641c5f5cf3e7b3774075c64d258ed7d9b10c367867bc0379e374d3d"
+    }
+  ],
+  "superseded": []
+}
