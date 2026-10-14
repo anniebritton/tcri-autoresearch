@@ -285,7 +285,10 @@ def load_token() -> str:
 
     token = os.environ.get(config.AGENT_TOKEN_ENV_VAR, "").strip()
     if not token and config.AGENT_TOKEN_PATH.exists():
-        token = config.AGENT_TOKEN_PATH.read_text().strip()
+        token = config.AGENT_TOKEN_PATH.read_text()
+    # A token contains no whitespace. Copying one out of a terminal can insert a line
+    # break where the display wrapped it, which the provider rejects.
+    token = "".join(token.split())
     if not token:
         raise SandboxError(
             f"no agent credential: set {config.AGENT_TOKEN_ENV_VAR} or write the token from "

@@ -217,6 +217,23 @@ def run(
             candidate = workdir / f"candidate_{index:04d}.py"
             candidate.write_text(code)
 
+            if meta.get("session_failed"):
+                attempt = Attempt(
+                    index=index,
+                    status="agent_error",
+                    score=None,
+                    rationale="",
+                    wall_seconds=0.0,
+                    agent_seconds=round(agent_seconds, 2),
+                    usage=usage,
+                    error=str(meta.get("final_text", ""))[:400],
+                    agent_meta=meta,
+                )
+                attempts.append(attempt)
+                log.write(json.dumps(asdict(attempt)) + "\n")
+                log.flush()
+                continue
+
             audit = meta.get("audit")
             if audit is not None and not audit.get("passed", False):
                 # Logged in full for the investigator, never scored, and its code is

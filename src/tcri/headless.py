@@ -176,6 +176,12 @@ class HeadlessBackend:
             else:
                 code = raw_code.decode("utf-8", errors="replace")
             meta["unchanged"] = code == start_code
+            # A session that never reached the model, or ended in error, produced no
+            # attempt. Scoring the untouched starting file would log a result the agent
+            # did not make.
+            reached_model = any(m != "<synthetic>" for m in meta.get("resolved_models") or [])
+            if meta.get("is_error") or not reached_model or session.returncode != 0:
+                meta["session_failed"] = True
             rationale = raw_rationale.decode("utf-8", errors="replace").strip() if raw_rationale else ""
             rationale = (rationale.splitlines() or [""])[0][:400]
             usage = meta.pop("usage", None) or {}
