@@ -7,9 +7,11 @@ Rebuilt and re-run 2026-08-19 after an adversarial review found defects that inv
 figures below come from the corrected build. The [defects section](#defects-found) records what changed and why,
 because the failures are more useful than the scores.
 
-**This pilot produces no scientific result.** The locked historical test was not opened, the prospective test
-has no data path, and the agent arm did not run against a real model. Nothing here supports a claim about
-whether autoresearch generalizes.
+**This pilot produces no scientific result.** The locked historical test was not opened and the prospective test
+has no data path. Nothing here supports a claim about whether autoresearch generalizes.
+
+Updated 2026-10-14 with the first headless agent pilot: ten sandboxed Claude Code sessions against the real
+validation score. See [Headless Agent Pilot](#headless-agent-pilot-2026-10-14).
 
 ## What Ran
 
@@ -17,7 +19,7 @@ whether autoresearch generalizes.
 |---|---|---|
 | Scripted non-agent search | Complete | 150 queries, 0 failures |
 | Agent loop, stub backend | Complete | 10 iterations, 0 failures |
-| Agent loop, real model | **Not run** | Requires a headless coding-agent host that does not yet exist |
+| Agent loop, headless Claude Code | Complete, 2026-10-14 | 10 iterations, 9 scored, 0 session or audit failures |
 | Locked historical test | **Not opened** | Refused by the evaluator; refusal covered by tests |
 | Prospective test | **Not possible** | The 2026 real-time path is not built |
 
@@ -83,6 +85,66 @@ explicitly. No budget recommendation is drawn from this arm.
 
 Best-so-far trajectory: 0.1582 → 0.0620 (q1) → 0.0576 (q6) → 0.0564 (q7) → 0.0559 (q31) → 0.0551 (q44) →
 0.0546 (q108).
+
+## Headless Agent Pilot, 2026-10-14
+
+Ten iterations of `agent-loop --backend headless`, each a fresh Claude Code 2.1.285 session in the sandbox described in
+[`agent-isolation.md`](agent-isolation.md), signed in with a Claude subscription token.
+No API key was used.
+Every session resolved to `claude-opus-5-5`.
+The log is `runs/headless-pilot/attempts.jsonl`; transcripts are retained outside Git and hashed into each record.
+
+### Measured Cost
+
+| Quantity | Value |
+|---|---|
+| Agent session, mean | 32.3 s (range 26.0-44.7) |
+| Turns per session | 4-6 |
+| Output tokens per session | 1,757-3,161 |
+| Evaluator wall time, scored attempts, mean | 12.9 s (range 3.2-35.6), rising as candidates grew heavier |
+| API-equivalent cost reported by the CLI | $1.35 total, $0.135 per session |
+
+The cost figure is the CLI's own API-price estimate.
+Under a subscription it measures usage against plan limits, not a charge.
+Ten sessions, about five minutes of agent time, did not approach any rate limit, so **subscription limits for
+the full budget remain unmeasured.**
+
+Extrapolating to the plan's 4,750-iteration maximum: about 640 dollars API-equivalent and, at roughly 45 s per
+iteration, about 59 hours sequential.
+The colima VM (6 CPUs, 10 GB) fits two runs side by side, roughly 30 hours.
+Both figures assume later iterations cost what early ones did; evaluator time was still rising at iteration 9.
+
+### Boundary
+
+* All ten transcripts passed the audit with no violations and no notes.
+* Every session ran only `Bash`, from the six tools offered; it read the task files, checked array shapes, wrote
+  the candidate, ran the smoke test, and wrote the rationale.
+* The token appears in no run file.
+* One one-iteration check before the pilot, run with a malformed token, exposed a harness defect: a session that
+  never reached the model was logged as `ok` with the untouched starting file's score.
+  Such sessions are now `agent_error` and unscored.
+
+### An Evaluator Defect, Again
+
+Attempt 1 was rejected by the static check because its docstring said "linear/boosted".
+The check refused any string literal containing a path separator, and the agent saw only the status
+`rejected_static_check`, with no way to learn the rule.
+It is the same class of defect as the empty-column failure below: an evaluator artifact that penalizes a
+modelling choice for reasons unrelated to modelling.
+Docstrings are now exempt and the contract states the rule.
+The other nine candidates passed.
+
+### What The Agent Did
+
+Validation Brier, lower better; best-so-far moved 0.0570 (attempt 0) → 0.0555 (6) → 0.0546 (8) → 0.0543 (9).
+Each session started from the best-scoring file so far and changed one thing: added physically motivated
+features (potential-intensity headroom, shear-weighted humidity, 12-hour ocean-heat trends, seasonal encodings),
+blended logistic and boosted models, moved to out-of-fold blend weights, and added Platt recalibration.
+
+Within ten queries the agent's best validation score passed the scripted arm's best of 150.
+**That is a statement about the score the agent was optimizing, not evidence of skill.**
+It is exactly the quantity whose transfer to the locked test the study exists to measure, and ten iterations
+from one run carry no information about run-to-run variation.
 
 ## Defects Found
 
@@ -218,16 +280,15 @@ scores exactly.
 ## What This Pilot Does Not Establish
 
 * No generalization claim. The locked test stayed closed.
-* No autoresearch result. The agent arm did not run against a model.
-* No comparison between agent and scripted search. Only one arm ran.
+* No autoresearch result. The agent arm ran ten iterations of one run against validation only.
+* No comparison between agent and scripted search. Both arms have validation scores; neither has a locked-test score.
 * No SHIPS-RII secondary reference. Parsing operational `stext` probabilities is not implemented.
 * No conclusion about iteration budget. See the saturation note above.
 
 ## Next
 
-1. Build the headless coding-agent backend and the isolation it requires; see
-   [`agent-isolation.md`](agent-isolation.md). This is the blocking item.
+1. Measure subscription limits with a longer headless run before committing to the iteration budget.
 2. Build the SHIPS-RII secondary reference and audit its matched coverage.
-3. Build the 2026 real-time path so a prospective partition can exist.
+3. Decide the prospective test: freeze a protocol before the season ends, or descope it for AGU.
 4. Take the allowlist, the case rules, and the missing land mask to domain review.
 5. Produce the per-field allowlist table the protocol requires.

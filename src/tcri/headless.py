@@ -43,7 +43,8 @@ them. Missing values are NaN.
 You may change features, preprocessing, model structure, and hyperparameters. You may
 use numpy, pandas, scipy, and scikit-learn, which are installed. Nothing else is
 installed and nothing can be installed. The file may not read or write files, use the
-network, or execute code dynamically; a candidate that does is rejected unscored.
+network, or execute code dynamically, and string literals other than docstrings may
+not contain `/` or `\\`. A candidate that breaks these rules is rejected unscored.
 
 After this session ends, an evaluator outside this environment fits your file and
 returns one aggregate validation score: a Brier score, where lower is better. You never

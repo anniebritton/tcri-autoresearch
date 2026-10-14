@@ -247,3 +247,15 @@ def test_outcome_lead_delv_is_not_used_for_eligibility():
     assert cases.LAND_CROSSING_FIELD is None
     source = Path("src/tcri/cases.py").read_text()
     assert "DELV_h+024" not in source.split("LAND_CROSSING_FIELD = None")[1]
+
+
+def test_static_check_allows_slashes_in_docstrings_only(tmp_path):
+    """A docstring saying "linear/boosted" cost the headless pilot an iteration."""
+    from tcri.evaluator import static_check
+
+    prose = tmp_path / "prose.py"
+    prose.write_text('"""A linear/boosted blend."""\n\ndef fit_predict(a, b, c, d):\n    """Fit/predict."""\n    return c\n')
+    assert static_check(prose) is None
+    path = tmp_path / "path.py"
+    path.write_text('"""Doc."""\nP = "agu-26/data/derived/cases.parquet"\n')
+    assert static_check(path) is not None

@@ -100,6 +100,17 @@ def static_check(candidate_path: Path) -> str | None:
     except SyntaxError as exc:
         return f"candidate does not parse: {exc}"
 
+    # Docstrings are prose. The headless pilot lost an iteration to a docstring that
+    # said "linear/boosted", which the agent had no way to diagnose. A docstring used
+    # as a path would need `__doc__` plus a reader, and the container holds no study
+    # file to reach in any case.
+    docstrings = set()
+    for owner in ast.walk(tree):
+        if isinstance(owner, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and owner.body:
+            first = owner.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                docstrings.add(id(first.value))
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -114,7 +125,7 @@ def static_check(candidate_path: Path) -> str | None:
             return f"forbidden name: {node.id}"
         elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
             return f"forbidden attribute access: .{node.attr}"
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
             if "/" in node.value or "\\" in node.value:
                 return f"string literal contains a path separator: {node.value[:60]!r}"
     return None
