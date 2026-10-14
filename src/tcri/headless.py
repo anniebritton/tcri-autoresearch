@@ -1,0 +1,179 @@
+"""Headless coding-agent backend: one sandboxed Claude Code session per iteration.
+
+Each iteration gets a new scratch directory, mounted as /work in a new container that
+is discarded afterwards. The directory holds:
+
+* `candidate.py` — the starting file, chosen by `agent_loop.starting_code`;
+* `TASK.md` — the contract and the deterministically rendered history;
+* `features.txt` — candidate-visible feature names, without values;
+* `smoke_test.py` and `smoke.npz` — a crash check on random arrays of the real width.
+
+The agent edits `candidate.py`, may run the smoke test, and writes one sentence to
+`RATIONALE.txt`. Only those two files come back. The agent never invokes the scorer.
+
+The session signs in with a Claude subscription token from `claude setup-token`. No
+API key is used anywhere in this study, and the audit fails any session that reports
+one.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+from tcri import config, sandbox, transcript_audit
+
+CONTRACT = """# Task
+
+You are revising one Python file, `candidate.py`, that predicts tropical-cyclone rapid
+intensification: the probability that maximum sustained wind rises by at least 30 kt
+over the next 24 hours.
+
+The file must define exactly this function:
+
+    def fit_predict(fit_x, fit_y, val_x, feature_names):
+        # returns one probability in [0, 1] per row of val_x
+
+`fit_x` is a float64 array of shape (n_fit, n_features) and `fit_y` holds 0/1 outcomes.
+`val_x` has the same columns. `feature_names` names the columns; `features.txt` lists
+them. Missing values are NaN.
+
+You may change features, preprocessing, model structure, and hyperparameters. You may
+use numpy, pandas, scipy, and scikit-learn, which are installed. Nothing else is
+installed and nothing can be installed. The file may not read or write files, use the
+network, or execute code dynamically; a candidate that does is rejected unscored.
+
+After this session ends, an evaluator outside this environment fits your file and
+returns one aggregate validation score: a Brier score, where lower is better. You never
+see validation labels or per-case results, and no study data exists in this
+environment.
+
+`python smoke_test.py` runs your file on random arrays of the right width. It catches
+crashes and malformed output; its numbers say nothing about the score.
+
+When you are done, write one sentence explaining your change to `RATIONALE.txt`.
+Only `candidate.py` and `RATIONALE.txt` are kept; everything else here is discarded.
+"""
+
+INSTRUCTION = (
+    "Read TASK.md, then revise candidate.py to improve its validation score. "
+    "Run python smoke_test.py before you finish. "
+    "Write one sentence explaining the change to RATIONALE.txt."
+)
+
+SMOKE_TEST = '''"""Crash check on random arrays. Says nothing about the validation score."""
+
+import importlib.util
+import time
+
+import numpy as np
+
+bundle = np.load("smoke.npz", allow_pickle=True)
+spec = importlib.util.spec_from_file_location("candidate", "candidate.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+started = time.time()
+p = module.fit_predict(bundle["fit_x"], bundle["fit_y"], bundle["val_x"], [str(n) for n in bundle["feature_names"]])
+p = np.asarray(p, dtype=np.float64).reshape(-1)
+assert p.shape == (bundle["val_x"].shape[0],), f"expected {bundle['val_x'].shape[0]} predictions, got {p.shape}"
+assert np.all(np.isfinite(p)), "predictions contain NaN or infinity"
+assert p.min() >= 0.0 and p.max() <= 1.0, "predictions fall outside [0, 1]"
+print(f"ok: {p.shape[0]} predictions in [{p.min():.3f}, {p.max():.3f}], {time.time() - started:.1f} s")
+'''
+
+
+def smoke_fixture(n_features: int) -> dict[str, np.ndarray]:
+    """Random arrays with the real column count. No study value enters them."""
+    rng = np.random.default_rng(config.SMOKE_SEED)
+
+    def block(rows: int) -> np.ndarray:
+        values = rng.normal(size=(rows, n_features))
+        values[rng.random(size=values.shape) < 0.2] = np.nan
+        return values
+
+    return {
+        "fit_x": block(config.SMOKE_FIT_ROWS),
+        "fit_y": (rng.random(config.SMOKE_FIT_ROWS) < 0.07).astype(np.float64),
+        "val_x": block(config.SMOKE_VAL_ROWS),
+    }
+
+
+class HeadlessBackend:
+    name = "headless"
+    contract = CONTRACT
+
+    def __init__(self, model: str | None = None, run_dir: Path | None = None, feature_names: list[str] | None = None):
+        self.model = model or config.AGENT_MODEL
+        self.run_dir = Path(run_dir or config.RUNS_DIR / "agent")
+        self.token = sandbox.load_token()
+        self.feature_names = feature_names
+        sandbox.ensure_egress()
+
+    def bind_features(self, feature_names: list[str]) -> None:
+        self.feature_names = list(feature_names)
+
+    def _populate(self, scratch: Path, prompt: str, start_code: str) -> None:
+        if self.feature_names is None:
+            raise RuntimeError("feature names not bound; call bind_features before propose")
+        (scratch / "candidate.py").write_text(start_code)
+        (scratch / "TASK.md").write_text(prompt)
+        (scratch / "features.txt").write_text("\n".join(self.feature_names) + "\n")
+        (scratch / "smoke_test.py").write_text(SMOKE_TEST)
+        fixture = smoke_fixture(len(self.feature_names))
+        np.savez(scratch / "smoke.npz", feature_names=np.array(self.feature_names, dtype=object), **fixture)
+        for path in scratch.iterdir():
+            path.chmod(0o666)
+
+    def propose(self, prompt: str, index: int, start_code: str) -> tuple[str, str, dict, dict]:
+        scratch = sandbox.new_scratch(f"agent-{index:04d}")
+        try:
+            self._populate(scratch, prompt, start_code)
+            session = sandbox.run_agent_session(
+                scratch, INSTRUCTION, self.model, self.token, config.AGENT_TIMEOUT_SECONDS
+            )
+
+            transcripts = self.run_dir / "transcripts"
+            transcripts.mkdir(parents=True, exist_ok=True)
+            transcript_path = transcripts / f"transcript_{index:04d}.jsonl"
+            transcript_path.write_text(session.stdout)
+            if session.stderr:
+                (transcripts / f"stderr_{index:04d}.txt").write_text(session.stderr)
+
+            events = transcript_audit.parse_events(session.stdout)
+            audit = transcript_audit.audit(events)
+            meta = transcript_audit.session_metadata(events)
+            if meta.get("api_key_source") not in (None, "none"):
+                audit.violations.append(f"session authenticated with an API key ({meta['api_key_source']})")
+                audit.passed = False
+            if session.timed_out:
+                audit.violations.append(f"session exceeded {config.AGENT_TIMEOUT_SECONDS} s and was killed")
+                audit.passed = False
+
+            meta.update(
+                {
+                    "backend": self.name,
+                    "pinned_model": self.model,
+                    "container": session.container,
+                    "container_returncode": session.returncode,
+                    "session_wall_seconds": round(session.wall_seconds, 2),
+                    "transcript": transcript_path.name,
+                    "transcript_sha256": sandbox.sha256_file(transcript_path),
+                    "audit": audit.as_dict(),
+                }
+            )
+
+            candidate = scratch / "candidate.py"
+            if not candidate.exists():
+                raise RuntimeError("session left no candidate.py")
+            code = candidate.read_text()
+            meta["unchanged"] = code == start_code
+            rationale_file = scratch / "RATIONALE.txt"
+            rationale = rationale_file.read_text().strip() if rationale_file.exists() else ""
+            rationale = (rationale.splitlines() or [""])[0][:400]
+            usage = meta.pop("usage", None) or {}
+            return code, rationale, usage, meta
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)

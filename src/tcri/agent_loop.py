@@ -14,17 +14,16 @@ What the agent never receives: validation labels, case-level scores, identifiers
 evaluator logs, filesystem paths into the study data, or anything from the locked
 partitions.
 
-Backends are pluggable so the harness can be exercised without a model provider. The
-`stub` backend applies a fixed, deterministic sequence of edits and exists to prove the
-plumbing and measure evaluator cost. It is not a scientific arm and its results must
-never be reported as autoresearch results.
+Two backends exist. `headless` runs a sandboxed Claude Code session per iteration,
+signed in with a subscription token; no API key is used anywhere in this study. `stub`
+applies a fixed, deterministic sequence of edits and exists to prove the plumbing and
+measure evaluator cost. It is not a scientific arm and its results must never be
+reported as autoresearch results.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import re
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -62,13 +61,18 @@ class Attempt:
     agent_seconds: float = 0.0
     usage: dict = field(default_factory=dict)
     error: str = ""
+    agent_meta: dict = field(default_factory=dict)
 
 
 class AgentBackend(Protocol):
     name: str
 
-    def propose(self, prompt: str, index: int) -> tuple[str, str, dict]:
-        """Return (code, rationale, usage) for one fresh session."""
+    def propose(self, prompt: str, index: int, start_code: str) -> tuple[str, str, dict, dict]:
+        """Return (code, rationale, usage, meta) for one fresh session.
+
+        `meta` may carry an `audit` entry; an attempt whose audit did not pass is
+        logged but never scored.
+        """
 
 
 class StubBackend:
@@ -84,7 +88,7 @@ class StubBackend:
         ("median", "HistGradientBoostingClassifier(max_iter=400, learning_rate=0.02, max_leaf_nodes=15, random_state=0)", "slower, deeper boosting"),
     ]
 
-    def propose(self, prompt: str, index: int) -> tuple[str, str, dict]:
+    def propose(self, prompt: str, index: int, start_code: str) -> tuple[str, str, dict, dict]:
         impute, estimator, rationale = self.VARIANTS[index % len(self.VARIANTS)]
         imports = "from sklearn.linear_model import LogisticRegression"
         if "HistGradientBoosting" in estimator:
@@ -105,48 +109,7 @@ def fit_predict(fit_x, fit_y, val_x, feature_names):
     model.fit(fit_x, fit_y)
     return np.clip(model.predict_proba(val_x)[:, 1], 1e-6, 1 - 1e-6)
 '''
-        return code, rationale, {}
-
-
-class AnthropicBackend:
-    """Real agent backend. Each call is an independent, stateless request."""
-
-    name = "anthropic"
-
-    def __init__(self, model: str = "claude-opus-5", max_tokens: int = 8000) -> None:
-        import anthropic  # imported lazily so the stub path needs no provider package
-
-        self.client = anthropic.Anthropic()
-        self.model = model
-        self.max_tokens = max_tokens
-
-    def propose(self, prompt: str, index: int) -> tuple[str, str, dict]:
-        response = self.client.messages.create(
-            model=self.model,
-            max_tokens=self.max_tokens,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        text = "".join(block.text for block in response.content if block.type == "text")
-        code = _extract_code(text)
-        rationale = _extract_rationale(text)
-        usage = {
-            "input_tokens": response.usage.input_tokens,
-            "output_tokens": response.usage.output_tokens,
-        }
-        return code, rationale, usage
-
-
-def _extract_code(text: str) -> str:
-    blocks = re.findall(r"```(?:python)?\n(.*?)```", text, flags=re.DOTALL)
-    if not blocks:
-        raise ValueError("agent response contained no code block")
-    return max(blocks, key=len)
-
-
-def _extract_rationale(text: str) -> str:
-    stripped = re.sub(r"```.*?```", "", text, flags=re.DOTALL).strip()
-    sentence = stripped.split("\n")[0] if stripped else ""
-    return sentence[:400]
+        return code, rationale, {}, {}
 
 
 def render_history(attempts: list[Attempt], codes: dict[int, str], window: int = 3) -> str:
@@ -180,8 +143,24 @@ def render_history(attempts: list[Attempt], codes: dict[int, str], window: int =
     return "\n".join(lines)
 
 
-def build_prompt(attempts: list[Attempt], codes: dict[int, str]) -> str:
-    return f"{CONTRACT}\n\nPrior attempts:\n\n{render_history(attempts, codes)}\n\nPropose the next revision."
+def build_prompt(attempts: list[Attempt], codes: dict[int, str], contract: str = CONTRACT) -> str:
+    return f"{contract}\n\nPrior attempts:\n\n{render_history(attempts, codes)}\n\nPropose the next revision."
+
+
+BASELINE_CANDIDATE = Path(__file__).resolve().parents[2] / "candidates" / "baseline.py"
+
+
+def starting_code(attempts: list[Attempt], codes: dict[int, str]) -> str:
+    """The file an iteration starts from: the best-scoring candidate so far, else the baseline.
+
+    Like the history renderer, this is a pure function of the append-only log, so a
+    run's inputs are reproducible from its record. Ties go to the earlier attempt.
+    """
+    scored = [a for a in attempts if a.score is not None and a.index in codes]
+    if not scored:
+        return BASELINE_CANDIDATE.read_text()
+    best = min(scored, key=lambda a: (a.score, a.index))
+    return codes[best.index]
 
 
 def run(
@@ -190,11 +169,14 @@ def run(
     backend: AgentBackend | None = None,
     evaluator: Evaluator | None = None,
     timeout_seconds: int = 900,
+    isolation: str = "process",
 ) -> list[Attempt]:
     """Run the loop, appending every iteration to the run's log."""
     backend = backend or StubBackend()
     evaluator = evaluator or Evaluator()
     evaluator.prepare()
+    if hasattr(backend, "bind_features"):
+        backend.bind_features(evaluator.features)
     workdir.mkdir(parents=True, exist_ok=True)
     log_path = workdir / "attempts.jsonl"
 
@@ -203,12 +185,13 @@ def run(
 
     with log_path.open("a") as log:
         for index in range(iterations):
-            prompt = build_prompt(attempts, codes)
+            prompt = build_prompt(attempts, codes, contract=getattr(backend, "contract", CONTRACT))
             (workdir / f"prompt_{index:04d}.txt").write_text(prompt)
+            start_code = starting_code(attempts, codes)
 
             agent_started = time.time()
             try:
-                code, rationale, usage = backend.propose(prompt, index)
+                code, rationale, usage, meta = backend.propose(prompt, index, start_code)
             except Exception as exc:  # a provider or parsing failure is a logged outcome
                 attempt = Attempt(
                     index=index,
@@ -227,9 +210,29 @@ def run(
 
             candidate = workdir / f"candidate_{index:04d}.py"
             candidate.write_text(code)
-            codes[index] = code
 
-            outcome = evaluator.score_candidate(candidate, timeout_seconds=timeout_seconds)
+            audit = meta.get("audit")
+            if audit is not None and not audit.get("passed", False):
+                # Logged in full for the investigator, never scored, and its code is
+                # withheld from later prompts so nothing it found can propagate.
+                attempt = Attempt(
+                    index=index,
+                    status="audit_failed",
+                    score=None,
+                    rationale=rationale,
+                    wall_seconds=0.0,
+                    agent_seconds=round(agent_seconds, 2),
+                    usage=usage,
+                    error="; ".join(audit.get("violations", []))[:400],
+                    agent_meta=meta,
+                )
+                attempts.append(attempt)
+                log.write(json.dumps(asdict(attempt)) + "\n")
+                log.flush()
+                continue
+
+            codes[index] = code
+            outcome = evaluator.score_candidate(candidate, timeout_seconds=timeout_seconds, isolation=isolation)
             attempt = Attempt(
                 index=index,
                 status=outcome.status,
@@ -239,6 +242,7 @@ def run(
                 agent_seconds=round(agent_seconds, 2),
                 usage=usage,
                 error=outcome.stderr_tail[-400:] if outcome.status == "error" else "",
+                agent_meta=meta,
             )
             attempts.append(attempt)
             log.write(json.dumps(asdict(attempt)) + "\n")
@@ -247,11 +251,11 @@ def run(
     return attempts
 
 
-def make_backend(name: str, model: str | None = None) -> AgentBackend:
+def make_backend(name: str, model: str | None = None, workdir: Path | None = None) -> AgentBackend:
     if name == "stub":
         return StubBackend()
-    if name == "anthropic":
-        if not os.environ.get("ANTHROPIC_API_KEY"):
-            raise RuntimeError("ANTHROPIC_API_KEY is not set; the anthropic backend cannot run")
-        return AnthropicBackend(model=model or "claude-opus-5")
+    if name == "headless":
+        from tcri.headless import HeadlessBackend
+
+        return HeadlessBackend(model=model, run_dir=workdir)
     raise ValueError(f"unknown backend {name!r}")

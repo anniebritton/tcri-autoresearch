@@ -285,8 +285,15 @@ class Evaluator:
         candidate_path: Path,
         timeout_seconds: int = 600,
         memory_limit_mb: int = 4096,
+        isolation: str = "process",
     ) -> CandidateResult:
-        """Fit and score one candidate behind the process boundary."""
+        """Fit and score one candidate behind the process or container boundary.
+
+        `process` runs the candidate as a subprocess of the evaluator: a boundary against
+        accidental leakage, not a sandbox, since the candidate can still read the host
+        filesystem. `docker` runs it in the runner container with no network and only
+        the label-free bundle mounted, which is the control the agent arm relies on.
+        """
         fit_x, fit_y, _ = self.matrices("fit")
         val_x, val_y = self.shuffled_validation()
 
@@ -313,43 +320,80 @@ class Evaluator:
                 feature_names=np.array(self.features, dtype=object),
             )
             output = work / "predictions.npy"
-            command = [
-                sys.executable,
-                "-m",
-                "tcri.candidate_runner",
-                str(candidate_path.resolve()),
-                str(bundle),
-                str(output),
-                str(memory_limit_mb),
-            ]
-            try:
-                completed = subprocess.run(
-                    command,
-                    cwd=work,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout_seconds,
+            if isolation == "docker":
+                failure = self._run_in_container(
+                    candidate_path, bundle, output, timeout_seconds, memory_limit_mb, started, len(val_y)
                 )
-            except subprocess.TimeoutExpired:
-                return CandidateResult(
-                    status="timeout",
-                    score=None,
-                    wall_seconds=time.time() - started,
-                    n_validation=len(val_y),
+            elif isolation == "process":
+                failure = self._run_in_process(
+                    candidate_path, bundle, output, work, timeout_seconds, memory_limit_mb, started, len(val_y)
                 )
-
+            else:
+                raise ValueError(f"unknown isolation {isolation!r}")
+            if failure is not None:
+                return failure
             wall = time.time() - started
-            if completed.returncode != 0 or not output.exists():
-                return CandidateResult(
-                    status="error",
-                    score=None,
-                    wall_seconds=wall,
-                    stderr_tail=completed.stderr[-2000:],
-                    n_validation=len(val_y),
-                )
             predictions = np.load(output)
 
         return self._score_predictions(predictions, val_y, wall)
+
+    @staticmethod
+    def _run_in_process(
+        candidate_path: Path, bundle: Path, output: Path, work: Path,
+        timeout_seconds: int, memory_limit_mb: int, started: float, n_validation: int,
+    ) -> CandidateResult | None:
+        command = [
+            sys.executable,
+            "-m",
+            "tcri.candidate_runner",
+            str(candidate_path.resolve()),
+            str(bundle),
+            str(output),
+            str(memory_limit_mb),
+        ]
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=work,
+                capture_output=True,
+                text=True,
+                timeout=timeout_seconds,
+            )
+        except subprocess.TimeoutExpired:
+            return CandidateResult(
+                status="timeout", score=None, wall_seconds=time.time() - started, n_validation=n_validation
+            )
+        if completed.returncode != 0 or not output.exists():
+            return CandidateResult(
+                status="error",
+                score=None,
+                wall_seconds=time.time() - started,
+                stderr_tail=completed.stderr[-2000:],
+                n_validation=n_validation,
+            )
+        return None
+
+    @staticmethod
+    def _run_in_container(
+        candidate_path: Path, bundle: Path, output: Path,
+        timeout_seconds: int, memory_limit_mb: int, started: float, n_validation: int,
+    ) -> CandidateResult | None:
+        from tcri import sandbox
+
+        outcome = sandbox.run_candidate(candidate_path, bundle, output, timeout_seconds, memory_limit_mb)
+        if outcome.timed_out:
+            return CandidateResult(
+                status="timeout", score=None, wall_seconds=time.time() - started, n_validation=n_validation
+            )
+        if outcome.returncode != 0 or not output.exists():
+            return CandidateResult(
+                status="error",
+                score=None,
+                wall_seconds=time.time() - started,
+                stderr_tail=outcome.stderr[-2000:],
+                n_validation=n_validation,
+            )
+        return None
 
     def _score_predictions(
         self, predictions: np.ndarray, outcomes: np.ndarray, wall: float

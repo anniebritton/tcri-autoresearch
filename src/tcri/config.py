@@ -94,3 +94,47 @@ UNLOCK_AUDIT_PATH = Path(
 
 # `lsdiag` missing-value sentinel.
 MISSING_SENTINEL = 9999
+
+# ------------------------------------------------------------------ sandbox
+#
+# The agent arm runs a headless coding agent in a container. These values are part of
+# the protocol record; see agu-26/reports/agent-isolation.md.
+
+SANDBOX_DIR = REPO_ROOT / "sandbox"
+
+# Scratch space the containers mount. It sits outside the repository, so nothing under
+# the study tree is ever a mount source, and under the home directory, which is what
+# colima shares into its VM by default.
+SANDBOX_SCRATCH_ROOT = Path(os.environ.get("TCRI_SCRATCH_ROOT", Path.home() / ".tcri" / "scratch"))
+
+SANDBOX_IMAGES = {
+    "agent": "tcri-agent:chunk1",
+    "runner": "tcri-runner:chunk1",
+    "egress": "tcri-egress:chunk1",
+}
+SANDBOX_NETWORK = "tcri-agent-net"
+SANDBOX_EGRESS_CONTAINER = "tcri-egress"
+SANDBOX_EGRESS_PORT = 8888
+
+# Pinned agent model. A dated snapshot is recorded per attempt from the transcript,
+# because an alias can resolve to different snapshots over time.
+AGENT_MODEL = "claude-opus-5-5"
+
+# The subscription token for the headless agent. Read from the environment, else from
+# this file, which is kept outside the repository with owner-only permissions.
+AGENT_TOKEN_ENV_VAR = "CLAUDE_CODE_OAUTH_TOKEN"
+AGENT_TOKEN_PATH = Path.home() / ".tcri" / "oauth-token"
+
+# Per-session limits for the agent container.
+AGENT_TIMEOUT_SECONDS = 1200
+AGENT_MEMORY = "4g"
+AGENT_CPUS = "2"
+
+# Per-candidate limits for the scoring container.
+RUNNER_CPUS = "4"
+
+# Shape of the synthetic smoke-test fixture. Its values are random draws and carry no
+# study information; only the column count matches the real bundle.
+SMOKE_FIT_ROWS = 2000
+SMOKE_VAL_ROWS = 500
+SMOKE_SEED = 20261014

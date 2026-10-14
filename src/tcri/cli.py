@@ -6,13 +6,15 @@ Run with `uv run python -m tcri.cli <command>`.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import warnings
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
 
-from tcri import config, dataset, identity, scripted_search
+from tcri import config, dataset, identity, sandbox, scripted_search
 from tcri import agent_loop as loop_module
 from tcri.evaluator import Evaluator
 
@@ -47,7 +49,7 @@ def cmd_prepare(args: argparse.Namespace) -> None:
 def cmd_score(args: argparse.Namespace) -> None:
     evaluator = Evaluator()
     evaluator.prepare()
-    result = evaluator.score_candidate(Path(args.candidate))
+    result = evaluator.score_candidate(Path(args.candidate), isolation=args.isolation)
     print(json.dumps({
         "status": result.status,
         "score": result.score,
@@ -68,17 +70,41 @@ def cmd_scripted_search(args: argparse.Namespace) -> None:
 
 
 def cmd_agent_loop(args: argparse.Namespace) -> None:
-    backend = loop_module.make_backend(args.backend, model=args.model)
+    workdir = Path(args.workdir)
+    backend = loop_module.make_backend(args.backend, model=args.model, workdir=workdir)
+    isolation = args.isolation or ("docker" if args.backend == "headless" else "process")
+    if args.backend == "headless" and isolation != "docker":
+        raise SystemExit("the headless backend scores candidates in the runner container only")
+    if isolation == "docker":
+        workdir.mkdir(parents=True, exist_ok=True)
+        manifest = {
+            "backend": backend.name,
+            "model": getattr(backend, "model", None),
+            "isolation": isolation,
+            "iterations_requested": args.iterations,
+            "sandbox": sandbox.describe(),
+            "contract_sha256": hashlib.sha256(getattr(backend, "contract", "").encode()).hexdigest(),
+            "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        with (workdir / "manifests.jsonl").open("a") as handle:
+            handle.write(json.dumps(manifest, sort_keys=True) + "\n")
     attempts = loop_module.run(
         iterations=args.iterations,
-        workdir=Path(args.workdir),
+        workdir=workdir,
         backend=backend,
+        isolation=isolation,
     )
     scored = [item for item in attempts if item.score is not None]
     print(f"iterations: {len(attempts)}  scored: {len(scored)}  backend: {backend.name}")
     if scored:
         best = min(scored, key=lambda item: item.score)
         print(f"best score: {best.score} at attempt {best.index}")
+
+
+def cmd_sandbox_build(args: argparse.Namespace) -> None:
+    print(json.dumps(sandbox.build_images(), indent=2))
+    sandbox.ensure_egress()
+    print(sandbox.dumps(sandbox.describe()))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -99,6 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     score = subparsers.add_parser("score", help="score one candidate file")
     score.add_argument("candidate")
+    score.add_argument("--isolation", default="process", choices=["process", "docker"])
     score.set_defaults(func=cmd_score)
 
     scripted = subparsers.add_parser("scripted-search", help="run the non-agent comparator arm")
@@ -108,10 +135,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     agent = subparsers.add_parser("agent-loop", help="run the autoresearch loop")
     agent.add_argument("--iterations", type=int, default=10)
-    agent.add_argument("--backend", default="stub", choices=["stub", "anthropic"])
+    agent.add_argument("--backend", default="stub", choices=["stub", "headless"])
+    agent.add_argument("--isolation", default=None, choices=["process", "docker"],
+                       help="candidate scoring boundary; headless runs always use docker")
     agent.add_argument("--model", default=None)
     agent.add_argument("--workdir", default=str(config.RUNS_DIR / "agent"))
     agent.set_defaults(func=cmd_agent_loop)
+
+    build_sandbox = subparsers.add_parser("sandbox-build", help="build the sandbox images and start the egress proxy")
+    build_sandbox.set_defaults(func=cmd_sandbox_build)
 
     return parser
 
