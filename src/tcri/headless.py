@@ -124,8 +124,6 @@ class HeadlessBackend:
         (scratch / "smoke_test.py").write_text(SMOKE_TEST)
         fixture = smoke_fixture(len(self.feature_names))
         np.savez(scratch / "smoke.npz", feature_names=np.array(self.feature_names, dtype=object), **fixture)
-        for path in scratch.iterdir():
-            path.chmod(0o666)
 
     def propose(self, prompt: str, index: int, start_code: str) -> tuple[str, str, dict, dict]:
         scratch = sandbox.new_scratch(f"agent-{index:04d}")
@@ -165,13 +163,20 @@ class HeadlessBackend:
                 }
             )
 
-            candidate = scratch / "candidate.py"
-            if not candidate.exists():
-                raise RuntimeError("session left no candidate.py")
-            code = candidate.read_text()
+            # The agent controls /work, so both files are read without following links.
+            raw_code = sandbox.read_returned_file(scratch / "candidate.py", max_bytes=256 * 1024)
+            raw_rationale = sandbox.read_returned_file(scratch / "RATIONALE.txt", max_bytes=16 * 1024)
+            if raw_code is None:
+                # Logged as an audit failure so the session's transcript and metadata
+                # are kept, rather than lost to an exception.
+                audit.violations.append("session left no regular candidate.py under 256 KiB")
+                audit.passed = False
+                meta["audit"] = audit.as_dict()
+                code = ""
+            else:
+                code = raw_code.decode("utf-8", errors="replace")
             meta["unchanged"] = code == start_code
-            rationale_file = scratch / "RATIONALE.txt"
-            rationale = rationale_file.read_text().strip() if rationale_file.exists() else ""
+            rationale = raw_rationale.decode("utf-8", errors="replace").strip() if raw_rationale else ""
             rationale = (rationale.splitlines() or [""])[0][:400]
             usage = meta.pop("usage", None) or {}
             return code, rationale, usage, meta

@@ -111,5 +111,47 @@ no log entry. Those have been removed and the file now carries the rule against 
 
 ## Status
 
-Requirements 1 through 6 are **unmet**. The agent arm cannot run until they are, and no result from an agent
-run before then would be defensible.
+As of 2026-10-14, requirements 1 through 5 are met by `sandbox/` and `src/tcri/sandbox.py`, and 6 is met in part.
+The arm has not yet run against the model, so none of this has been exercised by a real session.
+An adversarial review of the first implementation found two high-severity holes, both closed before any session ran; they are recorded below because the failure modes will recur in any rebuild.
+
+| Requirement | How it is met | Evidence |
+|---|---|---|
+| 1. Filesystem boundary | The agent container mounts one private scratch directory, created outside the repository per iteration, as `/work`; root is read-only and home is an empty tmpfs | `test_agent_container_sees_no_repository_or_home` |
+| 2. Package not importable | Neither image contains `tcri`; the runner image contains only the standalone `candidate_runner.py` | `test_agent_image_cannot_import_the_package` |
+| 3. Scoring outside the sandbox | The harness copies `candidate.py` out and scores it in a separate runner container with no network and a label-free bundle | `test_runner_cannot_read_the_answer_key`, `test_runner_has_no_network` |
+| 4. No network | The agent network is Docker-internal; its only exit is a proxy allowlisting `CONNECT api.anthropic.com:443` | `test_agent_container_reaches_only_the_model_provider` |
+| 5. Fresh filesystem per iteration | A new container and a new scratch directory every iteration, both discarded | Structural; scratch directories are never reused |
+| 6. Locked data absent at agent time | **Partly.** No container can reach the host disk, but the locked rows still exist on the evaluator host | Stated as a limitation, not claimed as met |
+
+### Holes Found By Review And How They Were Closed
+
+* **The agent's shell held the credential.**
+  The first build passed the subscription token as an environment variable, which every shell command inherits.
+  A command could start a second `claude` session with default tools, including server-side web search that the proxy cannot see, and the audit would not have seen its tool calls.
+  With web access, initialization position, time, and intensity would identify validation cases in public best track.
+  Now the token arrives on stdin and reaches the CLI as a file descriptor that is drained at startup.
+  It is absent from every process's environment and command line, from home-directory files, and from `docker inspect`; the CLI, `node`, and `npm` are off the shell's `PATH`; and the session is offered only `Bash`, `Edit`, `Glob`, `Grep`, `Read`, and `Write`.
+  The token still exists in the CLI's memory.
+  The Docker VM's Yama `ptrace_scope` of 1 stops the agent's commands, which are the CLI's descendants, from reading it, and the scope is recorded in every run manifest because it is a VM property.
+  `test_token_is_invisible_inside_the_agent_container` checks all of this with a probe token.
+* **The host followed a symlink the candidate planted.**
+  The runner returned predictions by leaving a file in its mount, and the host copied it with a call that follows links, so a candidate could make the host read any file under the home directory and return it as predictions.
+  The same applied to `candidate.py` coming back from the agent container, which would have shown a host file to later sessions as prior code.
+  Returned files are now opened without following links and accepted only as regular files below a size cap.
+  `test_runner_cannot_return_a_symlink_to_a_host_file` covers it.
+
+Lower-severity findings also closed: an audit-failed session's rationale no longer appears in later prompts; one candidate that crashes the evaluator no longer ends a run; scratch directories are owner-only and containers run as the host user; transcripts are kept out of Git and redacted of the token as a second layer; base images are pinned by digest.
+
+### What Remains Open
+
+* **The colima VM's SSH port is reachable from the agent network.**
+  It accepts connections and requires a key the container does not have.
+  It is extra attack surface, not a demonstrated path, and the audit fails any `ssh` command.
+* **The transcript audit is evidence, not a control.**
+  It fails sessions that try known routes and records everything else, but a session can disguise intent, for example by writing a script and running it.
+  The controls are the container, the network policy, and the absent credential.
+* **A session that cannot reach the provider retries for the full 20-minute timeout.** This costs wall time only.
+* **Requirement 6** needs the evaluator to run from an exported open-partition bundle on a host without the locked data.
+
+The study's claims rest on the container and network boundary, not on the audit or the static check.

@@ -26,6 +26,10 @@ agu-26/data/derived/
 # logs; the append-only JSONL logs are the record of a run and stay tracked.
 runs/**/candidate_*.py
 runs/**/prompt_*.txt
+# Headless session transcripts are the audit evidence, but they are bulky and can
+# carry anything a session printed. Each is hashed into its attempt record; retain the
+# files outside Git alongside the run.
+runs/**/transcripts/
 runs/*.log
 
 # Python

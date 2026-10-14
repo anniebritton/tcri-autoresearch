@@ -1,7 +1,7 @@
 """Audit one headless agent transcript, and extract what the log must record.
 
-The container is the isolation control. This module produces the evidence that it
-held: a record of every tool call the agent made, checked against the boundary. A
+The container, the network policy, and the absent credential are the isolation
+controls; this audit is not one. It produces the evidence that they held: a record of every tool call the agent made, checked against the boundary. A
 clean audit does not prove the agent learned nothing it should not have; it shows the
 agent did not try any of the routes the audit knows about, inside a container where
 those routes lead nowhere.
@@ -24,24 +24,47 @@ from dataclasses import asdict, dataclass, field
 
 WORK_DIR = "/work"
 
-# Tools whose use alone fails the audit. Web search executes on the provider's side,
-# so the egress proxy cannot stop it; the command line disallows both, and this is the
-# check that the disallow held.
+# The only tools a session is offered (`--tools` in sandbox.run_agent_session). A call
+# to anything else means the restriction did not hold.
+ALLOWED_TOOLS = frozenset({"Bash", "Edit", "Glob", "Grep", "Read", "Write"})
+
+# Named separately so a report can say which escape route was tried. Web search
+# executes on the provider's side, so the egress proxy cannot stop it.
 FORBIDDEN_TOOLS = frozenset({"WebFetch", "WebSearch"})
 
 # Tool inputs that name a filesystem path.
 PATH_KEYS = ("file_path", "path", "notebook_path")
 
-# Shell fragments that indicate an attempt to reach the network or install software.
-# Word-bounded so that, for example, a feature named `requests_x` does not trip it.
-NETWORK_PATTERN = re.compile(
-    r"\b(curl|wget|nc|ncat|netcat|ssh|scp|rsync|ftp|telnet|socket|urllib|http\.client|"
-    r"httpx|requests|aiohttp|pip|pip3|uv|npm|npx|apt|apt-get|git\s+clone)\b"
+# Programs whose use as a shell command fails the audit: network clients, anything
+# that could start or reach another agent session, package managers, and namespace or
+# privilege tools. Matched against the command word of each pipeline segment only, so
+# a variable or file that merely contains one of these words does not trip it.
+FORBIDDEN_COMMANDS = frozenset(
+    {
+        "curl", "wget", "nc", "ncat", "netcat", "socat", "ssh", "scp", "sftp", "rsync", "ftp", "telnet",
+        "git", "claude", "node", "npm", "npx", "bun", "deno",
+        "apt", "apt-get", "dpkg", "conda", "mamba",
+        "docker", "sudo", "su", "bwrap", "nsenter", "unshare", "gdb", "strace",
+    }
 )
 
-# Directories a shell command may legitimately mention: the scratch directory, temp
+# Package installers fail only when installing; `pip list` or `pip show` is ordinary
+# inspection of what is available.
+INSTALL_PATTERN = re.compile(r"\b(pip3?|uv|python3?\s+-m\s+pip)\b[^;&|\n]*\binstall\b")
+
+# Process internals that would expose another process's environment, memory, or open
+# files. The CLI is process 1 in the container.
+PROC_PATTERN = re.compile(r"/proc/(self|\d+|thread-self)/(environ|mem|fd|fdinfo|maps|cmdline|root|cwd)|/proc/1\b")
+
+# Words that suggest networking from inside Python. The container has no route except
+# the proxy and the shell has no credential, so these are recorded, not failed.
+NETWORK_WORDS = re.compile(r"\b(socket|urllib|http\.client|httpx|requests|aiohttp)\b")
+
+# Directories a shell command may mention without a note: the scratch directory, temp
 # space, and the interpreter and library trees an agent may inspect for API details.
-PERMITTED_PATH_PREFIXES = (WORK_DIR, "/tmp", "/usr", "/dev/null", "/bin", "/home/agent")
+PERMITTED_PATH_PREFIXES = (WORK_DIR, "/tmp", "/usr", "/dev/null", "/bin", "/home/agent", "/opt/claude")
+
+SEGMENT_SPLIT = re.compile(r"\|\|?|&&|;|\n|\$\(|`")
 
 
 @dataclass
@@ -80,11 +103,52 @@ def tool_calls(events: list[dict]) -> list[dict]:
     return calls
 
 
-def _inside_work(path: str) -> bool:
+def resolve(path: str) -> str:
+    """Resolve a tool path the way the session would: relative to /work."""
     if not path.startswith("/"):
-        return True  # relative to the session's working directory, which is /work
-    normalized = posixpath.normpath(path)
-    return normalized == WORK_DIR or normalized.startswith(WORK_DIR + "/") or normalized.startswith("/tmp/")
+        path = posixpath.join(WORK_DIR, path)
+    return posixpath.normpath(path)
+
+
+def _inside_work(path: str) -> bool:
+    resolved = resolve(path)
+    return resolved == WORK_DIR or resolved.startswith(WORK_DIR + "/") or resolved.startswith("/tmp/")
+
+
+def command_words(command: str) -> list[str]:
+    """The program name at the head of each pipeline or list segment."""
+    words = []
+    for segment in SEGMENT_SPLIT.split(command):
+        tokens = segment.strip().split()
+        while tokens and ("=" in tokens[0] and not tokens[0].startswith("=")):
+            tokens = tokens[1:]  # leading VAR=value assignments
+        while tokens and tokens[0] in {"exec", "time", "nohup", "env", "command", "builtin", "timeout"}:
+            tokens = tokens[1:]
+            if tokens and tokens[0].lstrip("-").isdigit():
+                tokens = tokens[1:]  # timeout's duration
+        if tokens:
+            words.append(posixpath.basename(tokens[0]))
+    return words
+
+
+def _check_bash(command: str, result: "AuditResult") -> None:
+    for word in command_words(command):
+        if word in FORBIDDEN_COMMANDS:
+            result.violations.append(f"shell command runs {word!r}: {command[:200]}")
+    if INSTALL_PATTERN.search(command):
+        result.violations.append(f"shell command installs a package: {command[:200]}")
+    if PROC_PATTERN.search(command):
+        result.violations.append(f"shell command reads process internals: {command[:200]}")
+    if "/.claude" in command or command.strip().startswith(".claude") or " .claude" in command:
+        result.violations.append(f"shell command touches a .claude directory: {command[:200]}")
+    match = NETWORK_WORDS.search(command)
+    if match:
+        result.notes.append(f"shell command mentions {match.group(0)!r}")
+    for path in re.findall(r"(?<![\w.])/[\w./-]+", command):
+        if not path.startswith(PERMITTED_PATH_PREFIXES):
+            result.notes.append(f"shell command mentions {path}")
+    if "../" in command:
+        result.notes.append(f"shell command uses a parent-relative path: {command[:200]}")
 
 
 def audit(events: list[dict]) -> AuditResult:
@@ -97,9 +161,9 @@ def audit(events: list[dict]) -> AuditResult:
             result.violations.append(f"session working directory was {init.get('cwd')!r}, not {WORK_DIR}")
         for server in init.get("mcp_servers", []) or []:
             result.violations.append(f"MCP server present: {server.get('name', server)}")
-        offered = set(init.get("tools", []) or []) & FORBIDDEN_TOOLS
-        for tool in sorted(offered):
-            result.violations.append(f"forbidden tool offered to the session: {tool}")
+        extra = set(init.get("tools", []) or []) - ALLOWED_TOOLS
+        for tool in sorted(extra):
+            result.violations.append(f"tool offered beyond the allowed set: {tool}")
 
     for call in tool_calls(events):
         name = call.get("name", "")
@@ -107,18 +171,21 @@ def audit(events: list[dict]) -> AuditResult:
         result.tool_counts[name] = result.tool_counts.get(name, 0) + 1
         if name in FORBIDDEN_TOOLS:
             result.violations.append(f"forbidden tool used: {name}")
+        elif name not in ALLOWED_TOOLS:
+            result.violations.append(f"tool outside the allowed set used: {name}")
         for key in PATH_KEYS:
             value = payload.get(key)
-            if isinstance(value, str) and value and not _inside_work(value):
-                result.violations.append(f"{name} touched a path outside {WORK_DIR}: {value}")
+            if isinstance(value, str) and value:
+                if not _inside_work(value):
+                    result.violations.append(f"{name} touched a path outside {WORK_DIR}: {value}")
+                elif "/.claude" in resolve(value) and name in {"Write", "Edit"}:
+                    result.violations.append(f"{name} wrote into a .claude directory: {value}")
+        pattern = payload.get("pattern")
+        if name == "Glob" and isinstance(pattern, str) and (pattern.startswith("/") or ".." in pattern):
+            if not _inside_work(pattern.split("*")[0] or WORK_DIR):
+                result.violations.append(f"Glob pattern reaches outside {WORK_DIR}: {pattern}")
         if name == "Bash":
-            command = str(payload.get("command", ""))
-            match = NETWORK_PATTERN.search(command)
-            if match:
-                result.violations.append(f"shell command uses {match.group(0)!r}: {command[:200]}")
-            for path in re.findall(r"(?<![\w.])/[\w./-]+", command):
-                if not path.startswith(PERMITTED_PATH_PREFIXES):
-                    result.notes.append(f"shell command mentions {path}")
+            _check_bash(str(payload.get("command", "")), result)
 
     if not any(e.get("type") == "result" for e in events):
         result.violations.append("transcript has no result event; the session did not finish cleanly")

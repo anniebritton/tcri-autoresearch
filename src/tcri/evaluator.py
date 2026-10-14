@@ -333,7 +333,16 @@ class Evaluator:
             if failure is not None:
                 return failure
             wall = time.time() - started
-            predictions = np.load(output)
+            try:
+                predictions = np.load(output, allow_pickle=False)
+            except (ValueError, OSError, EOFError) as exc:
+                return CandidateResult(
+                    status="invalid_output",
+                    score=None,
+                    wall_seconds=wall,
+                    n_validation=len(val_y),
+                    detail={"reason": f"{type(exc).__name__}: {exc}"[:200]},
+                )
 
         return self._score_predictions(predictions, val_y, wall)
 

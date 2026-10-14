@@ -29,7 +29,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from tcri.evaluator import Evaluator
+from tcri.evaluator import CandidateResult, Evaluator
 
 CONTRACT = """You are revising one Python file that predicts tropical-cyclone rapid intensification.
 
@@ -133,6 +133,12 @@ def render_history(attempts: list[Attempt], codes: dict[int, str], window: int =
     for attempt in selected:
         score = "failed" if attempt.score is None else f"{attempt.score:.6f}"
         lines.append(f"--- attempt {attempt.index} (validation Brier: {score}) ---")
+        if attempt.status == "audit_failed":
+            # Neither the code nor the rationale of a session that broke the boundary
+            # is shown again, so nothing it found can propagate to later sessions.
+            lines.append("status: audit_failed")
+            lines.append("")
+            continue
         lines.append(f"rationale: {attempt.rationale}")
         if attempt.status != "ok":
             lines.append(f"status: {attempt.status}")
@@ -232,7 +238,12 @@ def run(
                 continue
 
             codes[index] = code
-            outcome = evaluator.score_candidate(candidate, timeout_seconds=timeout_seconds, isolation=isolation)
+            try:
+                outcome = evaluator.score_candidate(candidate, timeout_seconds=timeout_seconds, isolation=isolation)
+            except Exception as exc:  # one hostile or broken candidate must not end the run
+                outcome = CandidateResult(
+                    status="error", score=None, wall_seconds=0.0, stderr_tail=f"{type(exc).__name__}: {exc}"
+                )
             attempt = Attempt(
                 index=index,
                 status=outcome.status,

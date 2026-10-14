@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -89,11 +91,39 @@ def egress_log_tail(lines: int = 50) -> str:
 
 
 def new_scratch(prefix: str) -> Path:
-    config.SANDBOX_SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+    """A private directory for one container run. Each run gets its own; none is reused."""
+    config.SANDBOX_SCRATCH_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = config.SANDBOX_SCRATCH_ROOT / f"{prefix}-{uuid.uuid4().hex[:12]}"
-    path.mkdir(mode=0o777)
-    path.chmod(0o777)  # the container user is not the host user
+    path.mkdir(mode=0o700)
     return path
+
+
+def container_user() -> str:
+    """Containers run as the host user, so scratch directories can stay owner-only."""
+    return f"{os.getuid()}:{os.getgid()}"
+
+
+def read_returned_file(path: Path, max_bytes: int) -> bytes | None:
+    """Read a file a container left behind, without following anything it planted.
+
+    The container controls its mount, so a returned name can be a symlink to a host
+    path, a FIFO that blocks, or a device. Only a regular file, opened without
+    following a final symlink and below `max_bytes`, is read. The directory itself was
+    created by the harness, so no parent component can be a planted link.
+    """
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except (FileNotFoundError, OSError):
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > max_bytes:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            data = handle.read(max_bytes + 1)
+        return data if len(data) <= max_bytes else None
+    finally:
+        os.close(fd)
 
 
 def sha256_file(path: Path) -> str:
@@ -132,6 +162,7 @@ def run_candidate(
         started = time.time()
         command = [
             "run", "--rm", "--name", name,
+            "--user", container_user(),
             "--network", "none",
             "--read-only", "--tmpfs", "/tmp:rw,size=1g",
             "--memory", f"{memory_limit_mb}m", "--memory-swap", f"{memory_limit_mb}m",
@@ -147,9 +178,11 @@ def run_candidate(
             _docker("kill", name, check=False)
             return RunnerOutcome(None, "", time.time() - started, True)
         wall = time.time() - started
-        produced = io_dir / "predictions.npy"
-        if produced.exists():
-            shutil.copy2(produced, output_path)
+        # One float64 per validation row plus the .npy header; anything larger is not
+        # a prediction array.
+        produced = read_returned_file(io_dir / "predictions.npy", max_bytes=64 * 1024 * 1024)
+        if completed.returncode == 0 and produced is not None:
+            output_path.write_bytes(produced)
         stderr = completed.stderr
         if completed.returncode == 137:
             stderr += "\nrunner container was killed (exit 137); the memory limit is the likely cause"
@@ -171,6 +204,9 @@ class AgentSession:
     container: str
 
 
+AGENT_TOOLS = ("Bash", "Edit", "Glob", "Grep", "Read", "Write")
+
+
 def run_agent_session(
     scratch: Path, instruction: str, model: str, token: str, timeout_seconds: int
 ) -> AgentSession:
@@ -179,44 +215,63 @@ def run_agent_session(
     The container's root filesystem is read-only and its home directory is an empty
     tmpfs, so no setting, memory, skill, or note survives from one session to the
     next and nothing from the investigator's own configuration is present.
+
+    The subscription token goes in on stdin, which the image's entry point hands to
+    the CLI as a file descriptor. It is never in an environment variable or argument,
+    on the host or in the container, so the agent's shell commands cannot read it and
+    cannot start a second, unrestricted session. No API key is ever passed.
     """
     name = f"tcri-agent-{scratch.name}"
     proxy = f"http://{config.SANDBOX_EGRESS_CONTAINER}:{config.SANDBOX_EGRESS_PORT}"
+    uid, gid = container_user().split(":")
     command = [
-        "docker", "run", "--rm", "--name", name,
+        "docker", "run", "--rm", "--interactive", "--name", name,
+        "--user", container_user(),
         "--network", config.SANDBOX_NETWORK,
         "--read-only",
         "--tmpfs", "/tmp:rw,size=1g",
-        "--tmpfs", "/home/agent:rw,size=512m,uid=10001,gid=10001",
+        "--tmpfs", f"/home/agent:rw,size=512m,uid={uid},gid={gid},mode=0700",
+        "--env", "HOME=/home/agent",
         "--memory", config.AGENT_MEMORY, "--cpus", config.AGENT_CPUS, "--pids-limit", "512",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--volume", f"{scratch}:/work:rw",
         "--env", f"HTTPS_PROXY={proxy}", "--env", f"HTTP_PROXY={proxy}",
-        "--env", config.AGENT_TOKEN_ENV_VAR,
         config.SANDBOX_IMAGES["agent"],
-        "claude", "--print", instruction,
+        "--print", instruction,
         "--model", model,
         "--output-format", "stream-json", "--verbose",
         "--permission-mode", "bypassPermissions",
+        "--tools", *AGENT_TOOLS,
         "--disallowedTools", "WebFetch", "WebSearch",
         "--strict-mcp-config",
-        "--setting-sources", "project",
+        "--setting-sources", "",
         "--no-session-persistence",
     ]
-    # A minimal environment: the docker CLI needs PATH and HOME to find its context,
-    # and the session needs the subscription token. No API key is ever passed, even if
-    # one happens to be set in the investigator's shell.
-    env = {"PATH": _host_path(), "HOME": str(Path.home()), config.AGENT_TOKEN_ENV_VAR: token}
+    # The docker CLI needs PATH and HOME to find its context; nothing else from the
+    # investigator's shell, including any API key that happens to be set, is passed.
+    env = {"PATH": _host_path(), "HOME": str(Path.home())}
     started = time.time()
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=timeout_seconds, env=env)
+        completed = subprocess.run(
+            command, input=token, capture_output=True, text=True, timeout=timeout_seconds, env=env
+        )
     except subprocess.TimeoutExpired as exc:
         _docker("kill", name, check=False)
         stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        return AgentSession(None, stdout, "", time.time() - started, True, name)
+        return AgentSession(None, redact(stdout, token), "", time.time() - started, True, name)
     return AgentSession(
-        completed.returncode, completed.stdout, completed.stderr, time.time() - started, False, name
+        completed.returncode,
+        redact(completed.stdout, token),
+        redact(completed.stderr, token),
+        time.time() - started,
+        False,
+        name,
     )
+
+
+def redact(text: str, token: str) -> str:
+    """Belt and braces: the token should never reach a transcript, but never write it."""
+    return text.replace(token, "[REDACTED]") if token else text
 
 
 def _host_path() -> str:
@@ -239,9 +294,25 @@ def load_token() -> str:
     return token
 
 
+def vm_ptrace_scope() -> str:
+    """Yama ptrace scope in the Docker VM.
+
+    At 1 or above, the agent's shell commands, which are descendants of the CLI, cannot
+    read the CLI's memory, where the token lives after startup. Recorded per run
+    because it is a property of the VM, not of the image.
+    """
+    completed = _docker(
+        "run", "--rm", "--network", "none", "--entrypoint", "cat",
+        config.SANDBOX_IMAGES["runner"], "/proc/sys/kernel/yama/ptrace_scope", check=False,
+    )
+    return completed.stdout.strip() or "unknown"
+
+
 def describe() -> dict:
     """Image ids and egress policy, for the run manifest."""
     return {
+        "vm_ptrace_scope": vm_ptrace_scope(),
+        "agent_tools": list(AGENT_TOOLS),
         "images": image_ids(),
         "tags": dict(config.SANDBOX_IMAGES),
         "egress_allowlist": (config.SANDBOX_DIR / "egress-allowlist.txt").read_text().split(),
