@@ -1,0 +1,32 @@
+{
+  "base_url": "https://ftp.nhc.noaa.gov/atcf/",
+  "collection": "capture2026",
+  "record": "manifest.jsonl",
+  "runs": [
+    {
+      "counts": {
+        "new": 2370
+      },
+      "failures": 0,
+      "finished_utc": "2026-10-15T02:33:21Z",
+      "ok": true,
+      "run_id": "2026-10-15T02:31:37Z"
+    }
+  ],
+  "sources": {
+    "aid_public": "^a(al|ep|cp)\\d{2}2026\\.dat\\.gz$",
+    "btk": "^b(al|ep|cp)\\d{2}2026\\.dat$",
+    "lsdiag": "^26\\d{6}(AL|EP|CP)\\d{2}26_lsdiag\\.dat$",
+    "stext": "^26\\d{6}(AL|EP|CP)\\d{2}26_ships\\.txt$"
+  },
+  "verifications": [
+    {
+      "kind": "verify",
+      "ok": true,
+      "root": "/Users/anniebritton/Documents/qr-dev/agu26-tcri-autoresearch/.claude/worktrees/agent-acc77cd9a17d0bb51/agu-26/data/capture2026",
+      "verified_utc": "2026-10-15T02:52:14Z",
+      "versions_checked": 2374
+    }
+  ],
+  "versions_retained": 2374
+}

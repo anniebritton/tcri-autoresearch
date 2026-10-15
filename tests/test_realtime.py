@@ -1,0 +1,254 @@
+"""Tests for the real-time 2026 data path.
+
+The claims: real-time `lsdiag` files reduce to the same t=0 and lag columns as the
+developmental record, with blank leading slots and `9999` handled; positive leads never
+appear; b-decks parse to one working best-track point per time; the join is on
+identifier and time; eligibility is the historical rule set; and both 2026 partitions
+are locked. Every fixture is synthetic. No test reads the real 2026 labels.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tcri import capture, config, landmask, realtime
+from tcri.evaluator import Evaluator, LockedPartitionError
+
+FIXTURES = Path(__file__).parent / "fixtures" / "realtime"
+LSDIAG = FIXTURES / "26091400EP1526_lsdiag.dat"
+BDECK = FIXTURES / "bep152026.dat"
+
+
+@pytest.fixture
+def at_sea(monkeypatch):
+    """The land mask payload is not in the repository; every synthetic point is at sea."""
+    monkeypatch.setattr(landmask, "over_land", lambda lat, lon: np.zeros(np.shape(lat), dtype=bool))
+
+
+# ------------------------------------------------------------------- lsdiag
+
+
+def test_stem_gives_identifier_and_time():
+    assert realtime.stem_identity("26091400EP1526_lsdiag.dat") == ("EP152026", "2026-09-14T00:00:00Z")
+    assert realtime.stem_identity("26101500AL9226_ships.txt") == ("AL922026", "2026-10-15T00:00:00Z")
+
+
+def test_blank_leading_slots_stay_on_their_leads():
+    record = realtime.parse_lsdiag(LSDIAG)
+    # CSST begins at hour 0: its lag slots are empty, not shifted values.
+    assert np.isnan(record["CSST_h-012"]) and np.isnan(record["CSST_h-006"])
+    assert record["CSST_h+000"] == 275
+    # SHRD is 112 at t=0 and 900 from +6 h on; a one-slot shift would read 900.
+    assert record["SHRD_h+000"] == 112
+    # A row that does carry lags keeps them on -12 and -6.
+    assert (record["NSST_h-012"], record["NSST_h-006"], record["NSST_h+000"]) == (61, 62, 63)
+
+
+def test_sentinel_becomes_missing():
+    record = realtime.parse_lsdiag(LSDIAG)
+    assert np.isnan(record["RHLO_h+000"])
+    assert np.isnan(record["RSST_h+000"])
+
+
+def test_no_positive_lead_or_outcome_row_survives():
+    record = realtime.parse_lsdiag(LSDIAG)
+    leads = [int(key.split("_h")[1]) for key in record if "_h+" in key or "_h-" in key]
+    assert max(leads) == 0
+    assert not any(key.split("_h")[0] in {"DELV", "VMAX", "LAT", "LON"} for key in record)
+    assert record["DTL_h+000"] == 1045
+
+
+def test_header_that_disagrees_with_filename_is_rejected(tmp_path):
+    renamed = tmp_path / "26091406EP1526_lsdiag.dat"
+    shutil.copy(LSDIAG, renamed)
+    assert realtime.parse_lsdiag(renamed) is None
+
+
+# ------------------------------------------------------------------- b-decks
+
+
+def test_bdeck_parses_one_best_point_per_time():
+    track = realtime.parse_bdeck(BDECK)
+    assert track["init_iso"].is_unique
+    assert len(track) == 6  # radii duplicates collapsed, CARQ ignored
+    first = track.iloc[1]
+    assert first["atcf_id"] == "EP152026"
+    assert first["init_iso"] == "2026-09-14T00:00:00Z"
+    assert (first["bt_lat"], first["bt_lon"]) == (17.1, -117.9)
+    assert first["status"] == "TD"
+    assert track.iloc[0]["status"] == "DB"
+
+
+# ---------------------------------------------------------------- full build
+
+
+def _variant(directory: Path, atcf: str, yymmdd: str, hour: str) -> Path:
+    """The fixture re-stamped with another identifier and time, header and filename agreeing."""
+    text = LSDIAG.read_text().replace("EP15 260914 00", f"{atcf[:4]} {yymmdd} {hour}").replace("EP152026", atcf)
+    path = directory / f"{yymmdd}{hour}{atcf[:4]}26_lsdiag.dat"
+    path.write_text(text)
+    return path
+
+
+def _build(tmp_path, extra: list[Path] | None = None):
+    lsdiag = {path.name: path for path in [LSDIAG, *(extra or [])]}
+    return realtime.build_cases(lsdiag, {BDECK.name: BDECK})
+
+
+def test_eligibility_uses_the_historical_rules(tmp_path, at_sea):
+    extra = [
+        _variant(tmp_path, "EP932026", "260914", "00"),  # invest identifier
+        _variant(tmp_path, "EP812026", "260914", "00"),  # training identifier
+        _variant(tmp_path, "CP012026", "260914", "00"),  # central-Pacific identifier
+        _variant(tmp_path, "EP152026", "260913", "18"),  # disturbance stage at t=0
+        _variant(tmp_path, "EP152026", "260914", "06"),  # no b-deck fix at t+24 h
+        _variant(tmp_path, "EP152026", "261130", "00"),  # after the last eligible initialization
+    ]
+    frame, _, counts = _build(tmp_path, extra)
+    eligibility = counts["eligibility"]
+    assert eligibility["excluded_invest_identifier_90_99"] == 1
+    assert eligibility["excluded_training_identifier_80_89"] == 1
+    assert eligibility["excluded_basin_not_primary"] == 1
+    assert eligibility["excluded_not_tropical_at_init"] == 1
+    assert eligibility["excluded_missing_outcome_wind"] == 1
+    assert eligibility["excluded_after_last_eligible_initialization"] == 1
+    assert list(frame["init_iso"]) == ["2026-09-14T00:00:00Z"]
+    assert frame.iloc[0]["init_intensity_kt"] == 30  # working best track, not the lsdiag header
+
+
+def test_summary_holds_only_counts_of_files_records_cases_and_cyclones(tmp_path, at_sea):
+    _, _, counts = _build(tmp_path)
+    assert set(counts) == {
+        "lsdiag_files", "lsdiag_records_parsed", "lsdiag_files_rejected_head_mismatch", "bdeck_files",
+        "bdeck_points", "identity", "dedup", "eligibility", "eligible_cases", "eligible_cyclones",
+        "eligible_cases_by_basin", "eligible_cyclones_by_basin", "prospective_freeze_utc",
+        "last_eligible_init_utc", "prospective_cases", "prospective_cyclones",
+    }
+    assert all(key.startswith("excluded_") or key in {"input_rows", "eligible_rows", "land_rule"}
+               for key in counts["eligibility"])
+
+
+# ------------------------------------------------------- prospective by cyclone
+
+
+def test_cyclone_formed_before_the_freeze_is_not_prospective(tmp_path, at_sea, monkeypatch):
+    # The fixture's first fix (disturbance stage) is 2026-09-13 18 UTC; its case is
+    # initialized 2026-09-14 00 UTC. A per-case rule would call that case prospective.
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-09-13T21:00:00Z")
+    frame, _, counts = _build(tmp_path)
+    assert frame.iloc[0]["genesis_utc"] == "2026-09-13T18:00:00Z"
+    assert not frame["prospective"].any()
+
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-09-13T12:00:00Z")
+    assert _build(tmp_path)[0]["prospective"].all()
+
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", None)
+    assert not _build(tmp_path)[0]["prospective"].any()
+
+
+def test_invest_fixes_sharing_the_genesis_number_move_genesis_earlier():
+    track = pd.DataFrame({
+        "atcf_id": ["EP152026", "EP152026", "EP932026"],
+        "physical_id": ["EP152026", "EP152026", "EP932026"],
+        "init_iso": ["2026-09-14T00:00:00Z", "2026-09-14T06:00:00Z", "2026-09-12T00:00:00Z"],
+        "genesis_num": ["023", "", "023"],
+    })
+    assert realtime.genesis_times(track)["EP152026"] == "2026-09-12T00:00:00Z"
+
+
+def test_a_cyclone_split_across_the_freeze_is_refused():
+    frame = pd.DataFrame({"physical_id": ["X", "X"], "prospective": [False, True]})
+    with pytest.raises(AssertionError, match="split across the freeze"):
+        realtime.assert_one_partition_per_cyclone(frame)
+
+
+# ---------------------------------------------------------------- the stored build
+
+
+def _capture_root(tmp_path) -> Path:
+    files = {"lsdiag": {LSDIAG.name: LSDIAG.read_bytes()}, "btk": {BDECK.name: BDECK.read_bytes()}}
+
+    def fetcher(url):
+        source, name = url.rsplit("/", 2)[1:]
+        if name == "":
+            listing = "".join(f'<a href="{n}">{n}</a>' for n in files[source]).encode()
+            return capture.Fetched(url, capture.utc_now(), 200, {}, listing)
+        return capture.Fetched(url, capture.utc_now(), 200, {}, files[source][name])
+
+    root = tmp_path / "capture"
+    sources = {key: config.CAPTURE_SOURCES[key] for key in files}
+    assert capture.run(root, fetcher=fetcher, sources=sources, base_url="https://x.invalid/")["ok"]
+    return root
+
+
+def test_unlocked_index_cannot_reconstruct_a_label(tmp_path, at_sea):
+    summary = realtime.build(root=_capture_root(tmp_path), out=tmp_path / "builds")
+    build = Path(summary["build"])
+    index = pd.read_parquet(build / "index.parquet")
+    assert list(index.columns) == list(realtime.INDEX_COLUMNS)
+    numeric = [c for c in index.columns if pd.api.types.is_float_dtype(index[c])]
+    assert numeric == []  # no wind, pressure, position, or predictor of any kind
+    locked = pd.read_parquet(build / "locked.parquet")
+    assert {"init_intensity_kt", "bt_vmax_init", "head_vmax_kt", "ri_label"} <= set(locked.columns)
+
+
+def test_build_records_its_inputs_and_never_overwrites(tmp_path, at_sea, monkeypatch):
+    root = _capture_root(tmp_path)
+    summary = realtime.build(root=root, out=tmp_path / "builds")
+    metadata = json.loads((Path(summary["build"]) / "build.json").read_text())
+    assert metadata["prospective_freeze_utc"] is None and metadata["as_of"] is None
+    assert metadata["last_eligible_init_utc"] == "2026-11-29T18:00:00Z"
+    sha = hashlib.sha256(BDECK.read_bytes()).hexdigest()
+    assert metadata["inputs"][f"btk/{BDECK.name}"] == sha
+
+    monkeypatch.setattr(realtime, "utc_now", lambda: metadata["built_utc"])
+    with pytest.raises(FileExistsError):
+        realtime.build(root=root, out=tmp_path / "builds")
+
+
+# -------------------------------------------------------------------- lock
+
+
+def test_both_2026_partitions_are_locked():
+    assert {"full_season_2026", "prospective"} <= config.LOCKED_PARTITIONS
+    evaluator = Evaluator.__new__(Evaluator)
+    evaluator.allow_locked = False
+    for partition in config.REALTIME_PARTITIONS:
+        with pytest.raises(LockedPartitionError):
+            Evaluator.matrices(evaluator, partition)
+        with pytest.raises(LockedPartitionError):
+            Evaluator.labels_at(evaluator, partition, 30)
+
+
+def test_locked_table_has_one_reader_and_it_checks_the_flag(tmp_path):
+    with pytest.raises(LockedPartitionError):
+        realtime.read_locked(object(), tmp_path)
+
+
+def test_unlocked_read_aligns_features_and_checks_the_freeze(tmp_path, at_sea, monkeypatch):
+    out = tmp_path / "builds"
+    realtime.build(root=_capture_root(tmp_path), out=out)
+    monkeypatch.setattr(realtime, "BUILD_ROOT", out)
+
+    evaluator = Evaluator.__new__(Evaluator)
+    evaluator.allow_locked = True
+    evaluator._features = ["SHRD_h+000", "NAGE_h+000", "init_intensity_kt"]
+    features, labels, meta = Evaluator.matrices(evaluator, "full_season_2026")
+    # A developmental column absent in real time arrives as missing, in fitted order.
+    assert features.shape == (1, 3)
+    assert features[0, 0] == 112 and np.isnan(features[0, 1]) and features[0, 2] == 30
+    assert labels.shape == (1,) and list(meta["atcf_id"]) == ["EP152026"]
+
+    with pytest.raises(ValueError, match="undefined until"):
+        Evaluator.matrices(evaluator, "prospective")
+    # A build made before the freeze cannot be read once the freeze is set.
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-11-01T00:00:00Z")
+    with pytest.raises(ValueError, match="rebuild"):
+        Evaluator.matrices(evaluator, "prospective")

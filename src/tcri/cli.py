@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from tcri import config, dataset, identity, sandbox, scripted_search, shipsrii
+from tcri import capture, config, dataset, identity, realtime, sandbox, scripted_search, shipsrii
 from tcri import agent_loop as loop_module
 from tcri.evaluator import Evaluator
 
@@ -154,6 +154,23 @@ def cmd_split_demo(args: argparse.Namespace) -> None:
     print(json.dumps(split_demo.run(), indent=2))
 
 
+def cmd_capture(args: argparse.Namespace) -> None:
+    root = Path(args.root) if args.root else None
+    if args.verify:
+        result = capture.verify(root, Path(args.log) if args.log else None)
+    else:
+        result = capture.run(root)
+    print(json.dumps(result, indent=2))
+    if not result["ok"]:
+        raise SystemExit(1)
+
+
+def cmd_build_realtime(args: argparse.Namespace) -> None:
+    # The summary carries counts of files, records, cases, and cyclones only. No
+    # 2026 label, event count, or rate is computed for display.
+    print(json.dumps(realtime.build(as_of=args.as_of), indent=2))
+
+
 def cmd_sandbox_build(args: argparse.Namespace) -> None:
     print(json.dumps(sandbox.build_images(), indent=2))
     sandbox.ensure_egress()
@@ -213,6 +230,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     demo = subparsers.add_parser("split-demo", help="fixed baseline under three splits of the fitting period")
     demo.set_defaults(func=cmd_split_demo)
+
+    capture_parser = subparsers.add_parser("capture", help="versioned capture of the NHC real-time sources")
+    capture_parser.add_argument("--verify", action="store_true",
+                                help="re-hash every retained version against the manifest instead of fetching")
+    capture_parser.add_argument("--root", default=None, help="capture root; defaults to agu-26/data/capture2026")
+    capture_parser.add_argument("--log", default=None,
+                                help="where --verify appends its result; defaults to the primary collection")
+    capture_parser.set_defaults(func=cmd_capture)
+
+    realtime_parser = subparsers.add_parser("build-realtime", help="build the locked 2026 case table")
+    realtime_parser.add_argument("--as-of", default=None,
+                                 help="use the capture as it stood at this ISO UTC time")
+    realtime_parser.set_defaults(func=cmd_build_realtime)
 
     build_sandbox = subparsers.add_parser("sandbox-build", help="build the sandbox images and start the egress proxy")
     build_sandbox.set_defaults(func=cmd_sandbox_build)

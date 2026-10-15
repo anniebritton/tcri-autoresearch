@@ -24,5 +24,7 @@ here — the difference is only that this directory is not auto-loaded.
   over eligible 2016-2023 cases, from the NHC `stext` archive. Case counts only; no labels are read.
 * [`controls.md`](controls.md) — the historical controls: the constrained null-label generator and its measured
   leakage, the temporal-leakage positive test, the seeded pipeline defects, and the split demonstration.
+* [`realtime-path.md`](realtime-path.md) — the versioned 2026 capture, the locked 2026 case table built through
+  the historical rules, the developmental-versus-real-time field provenance, and eligibility counts without labels.
 
 None of these opens the locked historical test or the prospective test.
