@@ -547,6 +547,10 @@ class Evaluator:
     def _partition_frame(self, partition: str) -> pd.DataFrame:
         """Rows of one partition. The 2026 partitions come from the real-time tables."""
         if partition in config.LOCKED_PARTITIONS:
+            # Counts reads through this method only. An unlocked evaluator's `frame`
+            # and `build_report` also hold locked rows and rates, and are not counted;
+            # the unlock audit, not this counter, is the record that locked data was
+            # reachable.
             self.locked_reads = getattr(self, "locked_reads", 0) + 1
         if partition in config.REALTIME_PARTITIONS:
             from tcri import realtime

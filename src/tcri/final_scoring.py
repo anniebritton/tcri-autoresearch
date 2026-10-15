@@ -238,8 +238,14 @@ def check_ready(evaluator_class: type[Evaluator], partition: str, null_replicate
         raise ValueError(f"unknown partition {partition!r}")
     if partition in config.REALTIME_PARTITIONS and null_replicate is not None:
         raise ValueError("null labels exist only for the historical partitions")
-    if partition == "prospective" and config.PROSPECTIVE_FREEZE_UTC is None:
-        raise ValueError("the prospective partition is undefined until PROSPECTIVE_FREEZE_UTC is set")
+    if partition in config.REALTIME_PARTITIONS:
+        # The plan forbids any 2026 score before the freeze and before 2 December, for
+        # the full-season secondary as much as the prospective test.
+        if config.PROSPECTIVE_FREEZE_UTC is None:
+            raise ValueError(f"{partition} cannot be scored until PROSPECTIVE_FREEZE_UTC is set")
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if now < config.EARLIEST_2026_SCORING_UTC:
+            raise ValueError(f"{partition} cannot be scored before {config.EARLIEST_2026_SCORING_UTC}")
     evaluator_class.check_sources(partition)
     if ISOLATION == "docker":
         from tcri import sandbox
@@ -556,6 +562,10 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
     }
     if rii is not None:
         record["shipsrii_reference"] = shipsrii_subset(rii, labels[config.RI_THRESHOLD_KT], clusters, basins, seasons)
+        # The secondary result is traceable to the exact match table it used.
+        record["shipsrii_reference"]["matched_table_sha256"] = hashlib.sha256(
+            Path(shipsrii.MATCHED_TABLE).read_bytes()
+        ).hexdigest()
     if floors is not None:
         record["prospective_floors"] = floors
     with stem.with_suffix(".json").open(mode) as handle:

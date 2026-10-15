@@ -301,6 +301,10 @@ def test_full_season_2026_scores_through_final_scoring(tmp_path, at_sea, monkeyp
 
     from tcri import final_scoring
 
+    # The plan forbids any 2026 score before the freeze and before 2 December, so this
+    # synthetic run sets a freeze and moves the earliest scoring time into the past.
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-01-01T00:00:00Z")
+    monkeypatch.setattr(config, "EARLIEST_2026_SCORING_UTC", "2000-01-01T00:00:00Z")
     out = tmp_path / "builds"
     realtime.build(root=_capture_root(tmp_path), out=out)
     monkeypatch.setattr(realtime, "BUILD_ROOT", out)
@@ -325,3 +329,19 @@ def test_full_season_2026_scores_through_final_scoring(tmp_path, at_sea, monkeyp
                 if key in entry:
                     json.dumps(entry[key], allow_nan=False)
                     assert entry[key]["jackknife_se"] is None and entry[key]["reason"]
+
+
+
+@pytest.mark.parametrize("partition", ["full_season_2026", "prospective"])
+def test_no_2026_scoring_before_the_freeze_or_before_december_2(partition, monkeypatch):
+    """The plan forbids any 2026 score before the freeze and before 2 December 2026."""
+    from tcri import final_scoring
+    from tcri.evaluator import Evaluator
+
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", None)
+    with pytest.raises(ValueError, match="PROSPECTIVE_FREEZE_UTC"):
+        final_scoring.check_ready(Evaluator, partition)
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-11-01T00:00:00Z")
+    monkeypatch.setattr(config, "EARLIEST_2026_SCORING_UTC", "2999-01-01T00:00:00Z")
+    with pytest.raises(ValueError, match="before"):
+        final_scoring.check_ready(Evaluator, partition)
