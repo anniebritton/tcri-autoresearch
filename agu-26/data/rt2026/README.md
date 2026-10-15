@@ -82,6 +82,6 @@ replaced before that archive is assembled. This capture preserves the version re
 date. The checksum manifest verifies retained bytes; by itself it neither proves their source nor makes absent
 bytes recoverable.
 
-Future captures should also retain versioned public a-decks and working b-decks, source URLs, UTC retrieval
-times, byte counts, and checksums. If an upstream filename changes in place, preserve the old bytes under a
-versioned name and append a manifest entry; do not erase the earlier version.
+From 2026-10-15 the versioned capture in [`../capture2026/`](../capture2026/README.md) takes over all four
+sources, including public a-decks and working b-decks. This collection stays as the baseline it was; its first
+comparison found every retained file byte-identical upstream.

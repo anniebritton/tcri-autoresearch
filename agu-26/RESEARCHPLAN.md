@@ -185,8 +185,9 @@ were available at a particular time.
 
 The 3 August capture contains 314 `lsdiag` and 308 `stext` data files from 6 March through 2 August, totaling
 8,271,713 bytes. All 622 manifest checksums passed on 4 August, and the filename sets matched the live NHC
-directories at the time of the audit. They are stored under `agu-26/data/rt2026/` and excluded from Git. The
-workspace does not contain a-decks, b-decks, or a scheduled capture workflow yet.
+directories at the time of the audit. They are stored under `agu-26/data/rt2026/` and excluded from Git. Since 15 October,
+`tcri capture` versions all four sources under `agu-26/data/capture2026/`; a launchd schedule is written but not
+installed. The 2026 real-time data path is described in [`reports/realtime-path.md`](reports/realtime-path.md).
 
 The recurring capture must version all four sources. A-decks and b-decks are cumulative but can be corrected;
 fetching only the end-of-season copy would not preserve what was available earlier. Each run retains the bytes,
@@ -222,8 +223,8 @@ physical-time case occurs twice.
 | Historical SHIPS-RII probabilities | NHC MESSAGES `stext`, 2016–2023 | Verified but incomplete; matched-coverage audit pending |
 | 2026 real-time SHIPS features | Live NHC `lsdiag` | Verified and retained locally through 2 August |
 | 2026 SHIPS-RII probabilities | Live NHC `stext` | Verified and retained locally through 2 August |
-| 2026 public a-decks | Live NHC `aid_public` | Verified remotely; local versioned capture pending |
-| 2026 working labels | Live NHC `btk` | Verified remotely; local versioned capture pending |
+| 2026 public a-decks | Live NHC `aid_public` | Versioned capture from 2026-10-15 (`data/capture2026/`); schedule not installed |
+| 2026 working labels | Live NHC `btk` | Versioned capture from 2026-10-15 (`data/capture2026/`); parsed by the locked real-time path |
 | Physical-cyclone identity | Track co-location, cross-checked against IBTrACS v04r01 `SID` | Mapping agrees with IBTrACS for 1982-2023 (2026-10-15); two sequential hand-offs and same-basin review pairs still require domain review |
 | Final 2026 labels | Future HURDAT2 release | Not yet available |
 | 2026 developmental/operational comparison | Future CIRA developmental release | Not yet available; release date unknown |

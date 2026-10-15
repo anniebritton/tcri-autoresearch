@@ -16,6 +16,7 @@ DEV_SHIPS_DIR = DATA_ROOT / "dev-ships"
 HURDAT2_DIR = DATA_ROOT / "hurdat2"
 DOCS_DIR = DATA_ROOT / "docs"
 RT2026_DIR = DATA_ROOT / "rt2026"
+CAPTURE2026_DIR = DATA_ROOT / "capture2026"
 IBTRACS_DIR = DATA_ROOT / "ibtracs"
 LANDMASK_DIR = DATA_ROOT / "landmask"
 LANDMASK_SHAPEFILE = LANDMASK_DIR / "ne_10m_land.shp"
@@ -43,9 +44,18 @@ PARTITIONS: dict[str, tuple[int, int]] = {
     "prospective": (2026, 2026),
 }
 
+# The two 2026 analyses, built from the real-time path rather than the developmental
+# record. `full_season_2026` is every eligible 2026 case; `prospective` is the subset
+# initialized after the protocol freeze. They are reported separately and never merged.
+REALTIME_PARTITIONS = ("full_season_2026", "prospective")
+
 # Partitions that candidate code and the agent may never observe, directly or through
 # any returned statistic.
-LOCKED_PARTITIONS = frozenset({"locked_test", "prospective"})
+LOCKED_PARTITIONS = frozenset({"locked_test", "prospective", "full_season_2026"})
+
+# Protocol-freeze timestamp, ISO UTC. Unset until the protocol is frozen and
+# time-stamped; while unset, no 2026 case is prospective. Never backdate it.
+PROSPECTIVE_FREEZE_UTC: str | None = None
 
 # Partitions the evaluator will materialize without an explicit unlock.
 OPEN_PARTITIONS = frozenset({"fit", "validation"})
@@ -128,6 +138,18 @@ UNLOCK_ENV_VAR = "TCRI_UNLOCK_LOCKED_PARTITION"
 UNLOCK_AUDIT_PATH = Path(
     os.environ.get("TCRI_UNLOCK_AUDIT_PATH", Path.home() / ".tcri" / "unlock-audit.jsonl")
 )
+
+# ------------------------------------------------------------ 2026 capture
+#
+# The four NHC ATCF real-time sources the protocol requires, and the filenames kept
+# from each: 2026 Atlantic, eastern-Pacific, and central-Pacific files only.
+CAPTURE_BASE_URL = "https://ftp.nhc.noaa.gov/atcf/"
+CAPTURE_SOURCES = {
+    "lsdiag": r"^26\d{6}(AL|EP|CP)\d{2}26_lsdiag\.dat$",
+    "stext": r"^26\d{6}(AL|EP|CP)\d{2}26_ships\.txt$",
+    "aid_public": r"^a(al|ep|cp)\d{2}2026\.dat\.gz$",
+    "btk": r"^b(al|ep|cp)\d{2}2026\.dat$",
+}
 
 # `lsdiag` missing-value sentinel.
 MISSING_SENTINEL = 9999

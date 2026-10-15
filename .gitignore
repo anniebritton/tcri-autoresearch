@@ -13,6 +13,14 @@ build/
 # the README and files.sha256 manifest stay tracked
 agu-26/data/rt2026/*/
 
+# Versioned 2026 capture (see agu-26/data/capture2026/README.md). The retained
+# versions, the append-only manifest, and the latest pointer travel together as the
+# payload; README, provenance.json, and files.sha256 stay tracked.
+agu-26/data/capture2026/versions
+agu-26/data/capture2026/manifest.jsonl
+agu-26/data/capture2026/latest.json
+agu-26/data/capture2026/*.partial
+
 # Source payloads. Each collection keeps its README, provenance.json, and
 # files.sha256 tracked; the bytes themselves are refetchable from the pinned URLs.
 agu-26/data/dev-ships/*.txt

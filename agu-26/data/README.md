@@ -13,6 +13,7 @@ code or filenames.
 | [`ibtracs/`](ibtracs/) | IBTrACS v04r01 storm identifiers; a cross-check on the physical-cyclone mapping only | Through 2026-10-13 upstream | No; provenance and checksums only | [`ibtracs/README.md`](ibtracs/README.md) |
 | [`landmask/`](landmask/) | Natural Earth 1:10m land, v5.1.1; the land mask for the position-only eligibility rule | n/a | No; provenance and checksums only | [`landmask/README.md`](landmask/README.md) |
 | [`rt2026/`](rt2026/) | Real-time NHC SHIPS regression inputs (`lsdiag`) and diagnostic/model output (`stext`) | 2026-03-06 through 2026-10-14 | No; checksums and documentation only | [`rt2026/README.md`](rt2026/README.md), [`lsdiag` dictionary](rt2026/lsdiag-data-dictionary.md), [`stext` dictionary](rt2026/stext-data-dictionary.md) |
+| [`capture2026/`](capture2026/) | Versioned weekly capture of NHC `lsdiag`, `stext`, public a-decks, and working b-decks; the source of the 2026 real-time path | Files listed upstream at each run; first run 2026-10-15 | No; README, `provenance.json`, and `files.sha256` only | [`capture2026/README.md`](capture2026/README.md) |
 | [`docs/`](docs/) | Format and predictor documentation for the two historical collections | n/a | No; checksums only | pinned in `docs/provenance.json` |
 | `derived/` | Rebuildable parquet tables and the physical-cyclone mapping | n/a | No; regenerate with the CLI | n/a |
 

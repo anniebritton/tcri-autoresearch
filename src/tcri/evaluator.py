@@ -327,8 +327,10 @@ class Evaluator:
                 f"partition {partition!r} is locked; it is scored once, after the protocol "
                 "freezes, with a recorded unlock reason"
             )
-        subset = self.frame[self.frame["partition"] == partition]
-        features = subset[self.features].to_numpy(dtype=np.float64)
+        subset = self._partition_frame(partition)
+        # Real-time rows lack some developmental columns; those arrive as missing,
+        # in the same column order the candidate was fitted on.
+        features = subset.reindex(columns=self.features).to_numpy(dtype=np.float64)
         labels = subset["ri_label"].to_numpy(dtype=np.float64)
         meta = subset[["physical_id", "atcf_id", "init_iso", "season", "basin"]].reset_index(drop=True)
         return features, labels, meta
@@ -341,9 +343,18 @@ class Evaluator:
         """
         if partition in config.LOCKED_PARTITIONS and not self.allow_locked:
             raise LockedPartitionError(f"partition {partition!r} is locked")
-        subset = self.frame[self.frame["partition"] == partition]
+        subset = self._partition_frame(partition)
         delta = subset["delta_vmax_kt"].to_numpy(dtype=np.float64)
         return (delta >= threshold_kt).astype(np.float64)
+
+    def _partition_frame(self, partition: str) -> pd.DataFrame:
+        """Rows of one partition. The 2026 partitions come from the real-time tables."""
+        if partition in config.REALTIME_PARTITIONS:
+            from tcri import realtime
+
+            frame = realtime.read_locked(self)
+            return frame[frame[partition].astype(bool)].sort_values(["physical_id", "init_iso"])
+        return self.frame[self.frame["partition"] == partition]
 
     def shuffled_validation(self) -> tuple[np.ndarray, np.ndarray]:
         """Validation features in a fixed random order, with the matching labels.
