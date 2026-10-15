@@ -190,12 +190,15 @@ def deduplicate_physical_time(cases: pd.DataFrame, predictor_columns: list[str])
     Rule: prefer a record that has a label, then the one with the most non-missing
     allowlisted predictors, then break ties on (basin, storm number) for determinism.
 
-    Label presence has to come first. SHIPS writes byte-identical predictor blocks
-    under both identifiers of a basin crosser, so predictor completeness always ties
-    and the Atlantic leg always won on the alphabetical tie-break — while the two legs
-    can carry different best-track coverage. That silently discarded a labelled record
-    in favour of an unlabelled one for Gert 1993 and Joan/Miriam 1988, and the bias ran
-    one direction every time.
+    Label presence has to come first. The two legs of a basin crosser often carry
+    identical predictor blocks (31 of the 75 duplicated physical-time cases), so
+    completeness ties and the alphabetical tie-break keeps the Atlantic leg, while the
+    legs can carry different best-track coverage. Ranking on completeness alone
+    silently discarded a labelled record in favour of an unlabelled one for Gert 1993
+    and Joan/Miriam 1988. Where the blocks differ (Bonnie 2022, Julia 2022, Otto 2016),
+    they usually differ in the ocean-heat (`CFLX`, `ND16`-`ND28`) rows at equal
+    completeness, so the tie-break decides which values the model sees; that choice is
+    in the domain-review packet.
 
     The rule is provisional and is listed for domain review.
     """

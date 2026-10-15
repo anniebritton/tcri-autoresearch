@@ -489,6 +489,7 @@ reduce the number of null replicates while reporting the resulting wider interva
 
 ## Decisions Of 2026-10-15
 
+Dates in this plan are UTC; these decisions were made on the evening of 14 October 2026, US Eastern time.
 Made by Annie Britton, study lead and domain reviewer, before any locked outcome was viewed. Values that code reads
 are frozen in `src/tcri/config.py`; the basis for each method is in
 [`reports/methods-basis.md`](reports/methods-basis.md).
