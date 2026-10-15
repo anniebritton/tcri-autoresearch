@@ -93,6 +93,7 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
         workdir=workdir,
         backend=backend,
         isolation=isolation,
+        max_consecutive_failures=args.max_consecutive_failures,
     )
     scored = [item for item in attempts if item.score is not None]
     print(f"iterations: {len(attempts)}  scored: {len(scored)}  backend: {backend.name}")
@@ -138,6 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--backend", default="stub", choices=["stub", "headless"])
     agent.add_argument("--isolation", default=None, choices=["process", "docker"],
                        help="candidate scoring boundary; headless runs always use docker")
+    agent.add_argument("--max-consecutive-failures", type=int, default=3,
+                       help="stop the run after this many agent_error sessions in a row")
     agent.add_argument("--model", default=None)
     agent.add_argument("--workdir", default=str(config.RUNS_DIR / "agent"))
     agent.set_defaults(func=cmd_agent_loop)

@@ -373,6 +373,31 @@ The prospective analysis reports counts and uncertainty without claiming that on
 skill or a general validation-to-test relationship. Its main value is demonstrating the real-time data path and
 quantifying working-versus-final-label changes.
 
+### 2026 Season Handling
+
+Decided 2026-10-14. The protocol is not yet frozen, so the post-freeze window covers at most the last weeks of the
+season, after most eastern-Pacific activity has ended. The Atlantic season has also been quiet: the real-time
+capture through 14 October holds 9 numbered Atlantic systems against a 1982-2015 fitting-period median of 13
+eligible cyclones per season, while the eastern Pacific, with 21 numbered systems against a median of 17, has
+not been. The post-freeze sample is therefore expected to hold few rapid-intensification events whatever the
+activity level.
+
+Two analyses are reported, and they are never merged or relabeled:
+
+1. **Prospective test.** Unchanged in definition: eligible cases initialized after the protocol freeze, scored
+   once no earlier than 2 December. A minimum-event rule is frozen with the protocol: if the prospective
+   partition holds fewer than 10 rapid-intensification events, the report gives counts, data-path checks, and
+   working-versus-final label changes only, and makes no skill claim.
+2. **Full-season 2026 secondary.** Every eligible 2026 case, scored once, through the same real-time data path,
+   by the same frozen final candidates. It is labeled out-of-sample and **not prospective**, because its storms
+   predate the freeze and the investigators followed the season as it happened. It provides a larger sample,
+   expected to be dominated by the eastern Pacific, and is reported by basin with event counts.
+
+For both, no 2026 score of any kind is computed before the freeze, and both are scored in the same single session
+after 2 December. The fitting-period base-rate reference is applied unchanged; a season whose event frequency
+differs from the fitting period moves the reference's score too, so results are read as paired differences
+against that reference on identical cases, never as raw Brier scores compared across seasons.
+
 ## Data Capture And Provenance
 
 A scheduled workflow captures `lsdiag`, `stext`, public a-decks, and working b-decks at least weekly and once more

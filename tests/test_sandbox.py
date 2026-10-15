@@ -385,3 +385,24 @@ def test_token_is_invisible_inside_the_agent_container():
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
         session.wait(timeout=30)
+
+
+def test_run_stops_after_consecutive_session_failures(tmp_path):
+    """A provider limit fails every later session; the loop stops instead of logging them all."""
+    from tcri import agent_loop
+
+    class Failing:
+        name = "failing"
+
+        def propose(self, prompt, index, start_code):
+            raise RuntimeError("rate limited")
+
+    class NoEvaluator:
+        features = []
+
+        def prepare(self):
+            pass
+
+    attempts = agent_loop.run(10, tmp_path, backend=Failing(), evaluator=NoEvaluator(), max_consecutive_failures=3)
+    assert len(attempts) == 3
+    assert json.loads((tmp_path / "stopped.json").read_text())["stopped_at_index"] == 3

@@ -176,6 +176,7 @@ def run(
     evaluator: Evaluator | None = None,
     timeout_seconds: int = 900,
     isolation: str = "process",
+    max_consecutive_failures: int | None = None,
 ) -> list[Attempt]:
     """Run the loop, appending every iteration to the run's log."""
     backend = backend or StubBackend()
@@ -191,6 +192,17 @@ def run(
 
     with log_path.open("a") as log:
         for index in range(iterations):
+            # A provider limit makes every later session fail in seconds. Stopping
+            # keeps the log from filling with attempts that measured nothing, and the
+            # stop itself is the measurement a limits run is after.
+            recent = attempts[-max_consecutive_failures:] if max_consecutive_failures else []
+            if max_consecutive_failures and len(recent) == max_consecutive_failures and all(
+                a.status == "agent_error" for a in recent
+            ):
+                stop = {"stopped_at_index": index, "reason": f"{max_consecutive_failures} consecutive agent_error sessions",
+                        "last_error": recent[-1].error}
+                (workdir / "stopped.json").write_text(json.dumps(stop, indent=2) + "\n")
+                break
             prompt = build_prompt(attempts, codes, contract=getattr(backend, "contract", CONTRACT))
             (workdir / f"prompt_{index:04d}.txt").write_text(prompt)
             start_code = starting_code(attempts, codes)
