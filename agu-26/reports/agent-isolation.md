@@ -143,6 +143,14 @@ An adversarial review of the first implementation found two high-severity holes,
 
 Lower-severity findings also closed: an audit-failed session's rationale no longer appears in later prompts; one candidate that crashes the evaluator no longer ends a run; scratch directories are owner-only and containers run as the host user; transcripts are kept out of Git and redacted of the token as a second layer; base images are pinned by digest.
 
+### Unlock Audit Entries
+
+The unlock audit at `~/.tcri/unlock-audit.jsonl` holds two entries, at 2026-10-15 01:47 and 02:31 UTC, both with reason `test`.
+They were written while a builder was developing `tests/test_final_scoring.py`, by an earlier version of that test that unlocked a synthetic evaluator without redirecting the audit path.
+The synthetic evaluator replaces the case table with generated data, so no real locked partition was materialized; the current tests leave the real audit unchanged, verified by hashing it before and after a run.
+A repository-wide test fixture now redirects the audit, ledger, and final-scoring paths for every test, so this cannot recur.
+No locked partition has been opened.
+
 ### What Remains Open
 
 * **The colima VM's SSH port is reachable from the agent network.**
