@@ -36,12 +36,12 @@ HURDAT2_FILES = {
     "EP": HURDAT2_DIR / "hurdat2-nepac-1949-2025-02272026.txt",
 }
 
-# Chronological partitions. Bounds are inclusive season years.
+# Chronological partitions of the developmental record. Bounds are inclusive season
+# years. The 2026 partitions are not season ranges; see REALTIME_PARTITIONS.
 PARTITIONS: dict[str, tuple[int, int]] = {
     "fit": (1982, 2015),
     "validation": (2016, 2020),
     "locked_test": (2021, 2023),
-    "prospective": (2026, 2026),
 }
 
 # The two 2026 analyses, built from the real-time path rather than the developmental

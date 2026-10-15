@@ -107,10 +107,6 @@ def ensure_egress() -> None:
     _docker("network", "connect", config.SANDBOX_NETWORK, config.SANDBOX_EGRESS_CONTAINER)
 
 
-def egress_log_tail(lines: int = 50) -> str:
-    return _docker("logs", "--tail", str(lines), config.SANDBOX_EGRESS_CONTAINER, check=False).stderr
-
-
 def new_scratch(prefix: str) -> Path:
     """A private directory for one container run. Each run gets its own; none is reused."""
     config.SANDBOX_SCRATCH_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)

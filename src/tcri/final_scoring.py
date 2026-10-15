@@ -13,21 +13,27 @@ Rules that make the locked result auditable:
 * Each candidate is scored on a locked partition at most once. The ledger sits beside
   the unlock audit, outside the repository, and its key is a hash of the candidate's
   parsed syntax tree (so whitespace and comment edits do not make a "new" candidate),
-  the partition, the fit variant, and the label set. The entry is written, under a
-  file lock, before any prediction is made, so a session that crashes mid-scoring
-  still consumes its one scoring; recovering from that is an investigator decision,
-  recorded by hand, not a retry.
+  the partition, the fit variant, and the label set. Everything that can refuse a
+  session without touching a candidate runs first: the source tables and runner image
+  (`check_ready`, also run by the CLI before it unlocks), the ledger check, and the
+  partition read. Only then is each candidate's entry written, under a file lock,
+  immediately before that candidate's own predictions, and followed by a
+  `final_scoring_scored` or `final_scoring_failed` entry even when scoring raises. A
+  session that crashes mid-scoring still consumes the scoring of the candidate it was
+  on, and of no other; recovering from that is an investigator decision, recorded by
+  hand, not a retry.
 * Every unlock in the audit must be accounted for in the ledger, either by the scoring
-  session that made it (its `unlock_utc`) or by an explicit `audit_reconciled` event
-  written by `tcri reconcile-audit`. An unaccounted unlock refuses locked scoring, so
-  the record of past scorings cannot be reset by deleting the ledger, and an unlock
-  that never reached scoring (a crash, a test) has to be acknowledged by name.
+  session that made it (its `unlock_utc`, on a session, refusal, or abort event) or by
+  an explicit `audit_reconciled` event written by `tcri reconcile-audit`. An
+  unaccounted unlock refuses locked scoring, so the record of past scorings cannot be
+  reset by deleting the ledger, and an unlock that never reached scoring (a crash, a
+  test) has to be acknowledged by name.
 * The CLI holds the ledger lock from its pre-check through the unlock and the
   scoring, so concurrent sessions run one after another instead of each finding the
   others' unlocks unaccounted.
 * The frozen baseline is scored once per partition, fit variant, and label set. Its
   predictions are stored beside the ledger and reused by later invocations (the
-  scripted arm, the null finals), so a second arm is not refused for sharing it. A
+  scripted arm, a second null run), so a second arm is not refused for sharing it. A
   selected candidate whose syntax tree equals the baseline's reuses the baseline's
   predictions, so an arm that never beat the baseline can still be reported. A
   baseline that failed is recorded, and later arms are refused with that reason.
@@ -37,11 +43,16 @@ Rules that make the locked result auditable:
   prevent that; it is detectable afterwards, because each scoring output records the
   audit and ledger it was written under and its unlock time, which the canonical
   audit would lack.
-* Locked outputs are never overwritten and never written inside the repository, and
-  locked candidates run in the runner container unless the caller says otherwise.
+* Locked outputs are never overwritten and never written inside the repository.
+* Every partition, validation included, is scored in the runner container, so both
+  halves of the primary estimand come from one boundary; `primary_estimand` refuses a
+  pair that does not record it.
 * The 25 and 35 kt sensitivity labels are always scored in the same pass as the 30 kt
   primary labels. The modern-era refit (fit seasons from `MODERN_ERA_START`) is a
   different fitted model and carries its own ledger key.
+* An evaluator built with `null_replicate=k` scores label set `null-k`: the 30 kt null
+  labels from the frozen generator, on historical partitions only, with the plan's
+  false-claim rule applied to each candidate against the null base-rate reference.
 
 The fitting-period base-rate reference is the frozen 1982-2015 per-basin event
 frequency for both fit variants: the reference is protocol, not part of the model.
@@ -51,11 +62,12 @@ from __future__ import annotations
 
 import ast
 import fcntl
+import getpass
 import hashlib
 import json
 import os
 import threading
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -66,6 +78,11 @@ from tcri.evaluator import Evaluator, LockedPartitionError
 
 THRESHOLDS_KT = (config.RI_THRESHOLD_KT, *config.SENSITIVITY_THRESHOLDS_KT)
 FIT_VARIANTS = ("full", "modern")
+SCORABLE_PARTITIONS = tuple(sorted({*config.PARTITIONS, *config.REALTIME_PARTITIONS}))
+
+# The only boundary final scoring uses. The tests substitute "process" to run the
+# same code without containers; nothing else changes it.
+ISOLATION = "docker"
 
 
 class AlreadyScoredError(RuntimeError):
@@ -155,9 +172,11 @@ def unaccounted_unlocks(own_unlock_utc: str | None = None) -> list[dict]:
 def reconcile_audit(entry_utc: str, reason: str) -> dict:
     """Acknowledge one prior audit unlock in the ledger, with a recorded reason.
 
-    The entry must exist in the audit and must not already be accounted for. This is
-    the investigator's statement that the unlock scored nothing; it is a record, not
-    an erasure, and the audit entry itself is untouched.
+    The entry must exist in the audit and must not already be accounted for, and no
+    final-scoring output may record that unlock. Beyond that, reconciliation is the
+    investigator's attestation that the unlock scored nothing, with no evidence check;
+    it records who made it, it is a record rather than an erasure, and the audit entry
+    itself is untouched.
     """
     if not reason or not reason.strip():
         raise ValueError("reconciling an audit entry requires a reason")
@@ -167,14 +186,48 @@ def reconcile_audit(entry_utc: str, reason: str) -> dict:
             raise LedgerError(f"the unlock audit {config.UNLOCK_AUDIT_PATH} has no unlock at {entry_utc}")
         if not any(r.get("utc") == entry_utc for r in unaccounted_unlocks()):
             raise LedgerError(f"the unlock at {entry_utc} is already accounted for in {ledger_path()}")
+        for output in sorted(default_out_dir().glob("*.json")):
+            try:
+                recorded = json.loads(output.read_text()).get("unlock_utc")
+            except (ValueError, OSError):
+                recorded = None
+            if recorded == entry_utc:
+                raise LedgerError(f"the unlock at {entry_utc} produced {output}; it scored, so it cannot be reconciled")
         event = {
             "event": "audit_reconciled", "audit_utc": entry_utc, "audit_reason": matches[0].get("reason"),
-            "reason": reason.strip(), "audit_path": str(config.UNLOCK_AUDIT_PATH), "utc": _utc(),
+            "reason": reason.strip(), "audit_path": str(config.UNLOCK_AUDIT_PATH),
+            "user": getpass.getuser(), "utc": _utc(),
         }
-        ledger_path().parent.mkdir(parents=True, exist_ok=True)
-        with ledger_path().open("a") as handle:
-            handle.write(json.dumps(event, sort_keys=True) + "\n")
+        _append(event)
     return event
+
+
+def _append(*events: dict) -> None:
+    ledger_path().parent.mkdir(parents=True, exist_ok=True)
+    with ledger_path().open("a") as handle:
+        for event in events:
+            handle.write(json.dumps(event, sort_keys=True) + "\n")
+
+
+def check_ready(evaluator_class: type[Evaluator], partition: str, null_replicate: int | None = None) -> None:
+    """Refuse a final scoring that could not complete, before anything is unlocked.
+
+    Reads no label: the partition must be known, the prospective freeze set, a null
+    label set used only on historical partitions, the source tables present (for 2026,
+    a build matching the configured freeze), and the runner image current.
+    """
+    if partition not in SCORABLE_PARTITIONS:
+        raise ValueError(f"unknown partition {partition!r}")
+    if partition in config.REALTIME_PARTITIONS and null_replicate is not None:
+        raise ValueError("null labels exist only for the historical partitions")
+    if partition == "prospective" and config.PROSPECTIVE_FREEZE_UTC is None:
+        raise ValueError("the prospective partition is undefined until PROSPECTIVE_FREEZE_UTC is set")
+    evaluator_class.check_sources(partition)
+    if ISOLATION == "docker":
+        from tcri import sandbox
+
+        # A stale image would fail, and so consume, every scoring.
+        sandbox.require_current_runner()
 
 
 def check_locked(
@@ -247,13 +300,36 @@ def _fit_rows(evaluator: Evaluator, fit_variant: str) -> tuple[np.ndarray, np.nd
     return fit_x, fit_y
 
 
+def label_set_of(evaluator: Evaluator) -> str:
+    null_replicate = getattr(evaluator, "null_replicate", None)
+    return "real" if null_replicate is None else f"null-{null_replicate}"
+
+
+def _read_partition(evaluator: Evaluator, partition: str, fit_variant: str) -> dict:
+    """Everything scoring reads from the data, before any candidate's ledger entry."""
+    fit_x, fit_y = _fit_rows(evaluator, fit_variant)
+    target_x, primary, meta = evaluator.matrices(partition)
+    if getattr(evaluator, "null_replicate", None) is None:
+        labels = {t: evaluator.labels_at(partition, t) for t in THRESHOLDS_KT}
+    else:
+        # Sensitivity thresholds do not exist for null labels.
+        labels = {config.RI_THRESHOLD_KT: primary}
+    rates = evaluator.base_rate_reference()
+    return {
+        "fit_x": fit_x, "fit_y": fit_y, "target_x": target_x, "labels": labels, "rates": rates,
+        "reference": meta["basin"].map(lambda basin: rates.get(basin, rates["_all"])).to_numpy(dtype=float),
+        # Fixed-width strings, not object arrays, so the saved case file loads without pickle.
+        "clusters": meta["physical_id"].to_numpy(dtype=str),
+        "basins": meta["basin"].to_numpy(dtype=str),
+        "seasons": meta["season"].to_numpy(),
+    }
+
+
 def score_final(
     evaluator: Evaluator,
     candidates: dict[str, Path],
     partition: str,
     fit_variant: str = "full",
-    label_set: str = "real",
-    isolation: str | None = None,
     out_dir: Path | None = None,
     n_resamples: int = config.BOOTSTRAP_RESAMPLES,
 ) -> dict:
@@ -261,74 +337,77 @@ def score_final(
 
     `candidates` maps a name to a file and must contain `baseline`. Every candidate is
     compared with the frozen base-rate reference, and every other candidate with the
-    baseline, on identical cases. The returned record's `output` names the files.
+    baseline, on identical cases. The label set follows the evaluator: `real`, or
+    `null-k` for an evaluator built with `null_replicate=k`. The returned record's
+    `output` names the files.
     """
     if "baseline" not in candidates:
         raise ValueError("final scoring needs the frozen baseline under the name 'baseline'")
     if fit_variant not in FIT_VARIANTS:
         raise ValueError(f"fit_variant must be one of {FIT_VARIANTS}")
-    if partition not in config.PARTITIONS and partition not in config.REALTIME_PARTITIONS:
+    if partition not in SCORABLE_PARTITIONS:
         raise ValueError(f"unknown partition {partition!r}")
-    if label_set != "real":
-        # The key reserves room for null-label replicates; their label source is not wired in.
-        raise ValueError("only the real labels can be scored here")
+    label_set = label_set_of(evaluator)
     locked = partition in config.LOCKED_PARTITIONS
-    isolation = isolation or ("docker" if locked else "process")
-    if isolation == "docker":
-        from tcri import sandbox
-
-        # Before any ledger entry: a stale image would fail, and so consume, every scoring.
-        sandbox.require_current_runner()
     out_dir = Path(out_dir or default_out_dir())
-    stamp = _stamp()
-    stem = out_dir / f"{partition}-{fit_variant}-{label_set}-{stamp}"
+    stem = out_dir / f"{partition}-{fit_variant}-{label_set}-{_stamp()}"
     # The baseline goes first, so a candidate identical to it can take its predictions.
     candidates = {"baseline": candidates["baseline"], **{k: v for k, v in candidates.items() if k != "baseline"}}
     hashes = {name: code_hash(path) for name, path in candidates.items()}
     plan = {name: "baseline" if name != "baseline" and hashes[name] == hashes["baseline"] else "score"
             for name in candidates}
     unlock_utc = getattr(evaluator, "unlock_utc", None)
+    context = {"partition": partition, "fit_variant": fit_variant, "label_set": label_set, "output": str(stem)}
 
-    if locked:
-        if not (evaluator.allow_locked and os.environ.get(config.UNLOCK_ENV_VAR)):
-            raise LockedPartitionError(
-                f"partition {partition!r} is locked; final scoring needs the evaluator's recorded unlock"
-            )
-        with ledger_lock():
-            plan = check_locked(candidates, partition, fit_variant, label_set, out_dir, own_unlock_utc=unlock_utc)
-            if stem.with_suffix(".json").exists() or stem.with_suffix(".npz").exists():
-                raise FileExistsError(f"refusing to overwrite locked output {stem}")
-            ledger_path().parent.mkdir(parents=True, exist_ok=True)
-            with ledger_path().open("a") as handle:
-                # Accounts for this session's unlock even when every candidate is reused.
-                handle.write(json.dumps({
-                    "event": "final_scoring_session", "unlock_utc": unlock_utc, "partition": partition,
-                    "fit_variant": fit_variant, "label_set": label_set, "output": str(stem), "utc": _utc(),
-                }, sort_keys=True) + "\n")
-                for name, action in plan.items():
-                    if action in ("score", "baseline"):
-                        event = "final_scoring_started" if action == "score" else "final_scoring_identical_to_baseline"
-                        handle.write(json.dumps({
-                            "event": event, "candidate": name,
-                            "candidate_path": str(candidates[name]), "code_hash": hashes[name],
-                            "partition": partition, "fit_variant": fit_variant, "label_set": label_set,
-                            "output": str(stem), "unlock_utc": unlock_utc, "utc": _utc(),
-                        }, sort_keys=True) + "\n")
+    with ledger_lock() if locked else nullcontext():
+        try:
+            if locked and not (evaluator.allow_locked and os.environ.get(config.UNLOCK_ENV_VAR)):
+                raise LockedPartitionError(
+                    f"partition {partition!r} is locked; final scoring needs the evaluator's recorded unlock"
+                )
+            check_ready(type(evaluator), partition, getattr(evaluator, "null_replicate", None))
+            if locked:
+                plan = check_locked(candidates, partition, fit_variant, label_set, out_dir, own_unlock_utc=unlock_utc)
+                if stem.with_suffix(".json").exists() or stem.with_suffix(".npz").exists():
+                    raise FileExistsError(f"refusing to overwrite locked output {stem}")
+            data = _read_partition(evaluator, partition, fit_variant)
+        except Exception as exc:
+            # A refusal after this session's unlock accounts for the unlock, which
+            # scored nothing, so it does not block every later session.
+            if locked and unlock_utc and any(r.get("utc") == unlock_utc for r in unaccounted_unlocks()):
+                _append({"event": "final_scoring_refused", "unlock_utc": unlock_utc,
+                         "reason": f"{type(exc).__name__}: {exc}"[:400], "utc": _utc(), **context})
+            raise
+        if locked:
+            # Accounts for this session's unlock even when every candidate is reused.
+            _append({"event": "final_scoring_session", "unlock_utc": unlock_utc, "utc": _utc(), **context})
+        try:
+            record = _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, unlock_utc,
+                                      context, n_resamples)
+        except BaseException as exc:
+            if locked:
+                _append({"event": "final_scoring_aborted", "reason": f"{type(exc).__name__}: {exc}"[:400],
+                         "unlock_utc": unlock_utc, "utc": _utc(), **context})
+            raise
+        if locked:
+            _append({"event": "final_scoring_completed", "failures": sorted(record["failures"]), "utc": _utc(),
+                      **context})
+    return record
 
-    fit_x, fit_y = _fit_rows(evaluator, fit_variant)
-    target_x, _, meta = evaluator.matrices(partition)
-    labels = {t: evaluator.labels_at(partition, t) for t in THRESHOLDS_KT}
-    rates = evaluator.base_rate_reference()
-    reference = meta["basin"].map(lambda basin: rates.get(basin, rates["_all"])).to_numpy(dtype=float)
-    # Fixed-width strings, not object arrays, so the saved case file loads without pickle.
-    clusters = meta["physical_id"].to_numpy(dtype=str)
-    basins = meta["basin"].to_numpy(dtype=str)
-    seasons = meta["season"].to_numpy()
+
+def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, unlock_utc, context, n_resamples) -> dict:
+    fit_x, fit_y, target_x = data["fit_x"], data["fit_y"], data["target_x"]
+    clusters, basins, seasons, reference = data["clusters"], data["basins"], data["seasons"], data["reference"]
+    labels, label_set, partition = data["labels"], context["label_set"], context["partition"]
 
     predictions: dict[str, np.ndarray] = {}
     failures: dict[str, dict] = {}
     for name, path in candidates.items():
+        entry = {"candidate": name, "candidate_path": str(path), "code_hash": hashes[name],
+                 "unlock_utc": unlock_utc, **context}
         if plan[name] == "baseline":
+            if locked:
+                _append({"event": "final_scoring_identical_to_baseline", "utc": _utc(), **entry})
             if "baseline" in predictions:
                 predictions[name] = predictions["baseline"]
             else:
@@ -336,7 +415,7 @@ def score_final(
                                   "detail": {"reason": "identical to the baseline, which failed"}, "stderr_tail": ""}
             continue
         if plan[name] == "reuse":
-            store = _baseline_store(hashes[name], partition, fit_variant, label_set)
+            store = _baseline_store(hashes[name], partition, context["fit_variant"], label_set)
             if not store.exists():
                 raise LedgerError(
                     f"the ledger records a baseline scoring but {store} is missing; that scoring was "
@@ -347,16 +426,29 @@ def score_final(
                 raise LedgerError("stored baseline predictions do not align with this partition's cases")
             predictions[name] = stored["predictions"]
             continue
-        p, failure = evaluator.predict(Path(path), fit_x, fit_y, target_x, clusters, isolation=isolation)
-        if failure is not None:
-            failures[name] = {"status": failure.status, "detail": failure.detail, "stderr_tail": failure.stderr_tail}
-            continue
-        predictions[name] = p
-        if locked and name == "baseline":
-            store = _baseline_store(hashes[name], partition, fit_variant, label_set)
-            store.parent.mkdir(parents=True, exist_ok=True)
-            with store.open("xb") as handle:
-                np.savez(handle, predictions=p, clusters=clusters)
+        if locked:
+            # Written immediately before this candidate's own scoring, and closed by a
+            # scored or failed entry whatever happens.
+            _append({"event": "final_scoring_started", "utc": _utc(), **entry})
+        status = "exception"
+        try:
+            p, failure = evaluator.predict(Path(path), fit_x, fit_y, target_x, clusters, isolation=ISOLATION)
+            if failure is not None:
+                status = failure.status
+                failures[name] = {"status": failure.status, "detail": failure.detail,
+                                  "stderr_tail": failure.stderr_tail}
+            else:
+                predictions[name] = p
+                if locked and name == "baseline":
+                    store = _baseline_store(hashes[name], partition, context["fit_variant"], label_set)
+                    store.parent.mkdir(parents=True, exist_ok=True)
+                    with store.open("xb") as handle:
+                        np.savez(handle, predictions=p, clusters=clusters)
+                status = "ok"
+        finally:
+            if locked:
+                event = "final_scoring_scored" if status == "ok" else "final_scoring_failed"
+                _append({"event": event, "status": status, "utc": _utc(), **entry})
 
     boot = {"n_resamples": n_resamples}
     results: dict = {}
@@ -370,6 +462,11 @@ def score_final(
                 "jackknife_vs_reference": analysis.leave_one_season_out(p, reference, y, seasons),
                 "reliability": analysis.reliability(p, y, clusters, **boot),
             }
+            if label_set != "real":
+                # The plan's false-claim rule: the cyclone-cluster interval on the paired
+                # Brier difference against the null base-rate reference lies wholly below zero.
+                interval = analysis.paired_difference(p, reference, y, clusters, **boot)
+                entry["null_false_claim"] = {**interval, "false_claim": bool(interval["upper"] < 0)}
             if name != "baseline" and "baseline" in predictions:
                 base = predictions["baseline"]
                 entry["vs_baseline"] = analysis.by_basin(p, base, y, clusters, basins, **boot)
@@ -380,13 +477,11 @@ def score_final(
 
     scored_utc = _utc()
     record = {
-        "partition": partition,
-        "fit_variant": fit_variant,
-        "label_set": label_set,
+        **{key: context[key] for key in ("partition", "fit_variant", "label_set")},
         "scored_utc": scored_utc,
         "output": str(stem),
         "fit_rows": int(len(fit_y)),
-        "isolation": isolation,
+        "isolation": ISOLATION,
         "candidates": {
             name: {"path": str(path), "code_hash": hashes[name], "baseline_reused": plan[name] == "reuse",
                    "identical_to_baseline": plan[name] == "baseline"}
@@ -396,39 +491,26 @@ def score_final(
         "unlock_audit": str(config.UNLOCK_AUDIT_PATH),
         "unlock_utc": unlock_utc,
         "failures": failures,
-        "reference": rates,
+        "reference": data["rates"],
         "bootstrap": {"resamples": n_resamples, "seed": config.BOOTSTRAP_SEED, "level": config.INTERVAL_LEVEL},
         "reliability_bin_edges": list(config.RELIABILITY_BIN_EDGES),
         "results": results,
     }
-    out_dir.mkdir(parents=True, exist_ok=True)
+    stem.parent.mkdir(parents=True, exist_ok=True)
     mode = "x" if locked else "w"
     with stem.with_suffix(".json").open(mode) as handle:
         handle.write(json.dumps(record, indent=2, default=float) + "\n")
     with stem.with_suffix(".npz").open(mode + "b") as handle:
         np.savez(
             handle,
-            partition=np.array(partition), fit_variant=np.array(fit_variant),
-            label_set=np.array(label_set), scored_utc=np.array(scored_utc),
+            partition=np.array(partition), fit_variant=np.array(context["fit_variant"]),
+            label_set=np.array(label_set), scored_utc=np.array(scored_utc), isolation=np.array(ISOLATION),
             failed=np.array(sorted(failures), dtype=str),
             clusters=clusters, basins=basins, seasons=seasons, reference=reference,
             candidate_hashes=np.array([f"{name}={sha}" for name, sha in sorted(hashes.items())]),
             **{f"labels_{t}kt": y for t, y in labels.items()},
             **{f"pred_{name}": p for name, p in predictions.items()},
         )
-    if locked:
-        with ledger_lock(), ledger_path().open("a") as handle:
-            for name in sorted(failures):
-                if plan[name] == "score":
-                    handle.write(json.dumps({
-                        "event": "final_scoring_failed", "candidate": name, "code_hash": hashes[name],
-                        "partition": partition, "fit_variant": fit_variant, "label_set": label_set,
-                        "output": str(stem), "status": failures[name]["status"], "utc": _utc(),
-                    }, sort_keys=True) + "\n")
-            handle.write(json.dumps({
-                "event": "final_scoring_completed", "partition": partition, "fit_variant": fit_variant,
-                "label_set": label_set, "output": str(stem), "failures": sorted(failures), "utc": _utc(),
-            }, sort_keys=True) + "\n")
     return record
 
 
@@ -442,7 +524,8 @@ def primary_estimand(
 
     Reads two `score_final` outputs and refuses any pair that does not define the
     estimand: the first must be validation and the second the locked test, from two
-    different files, with the same fit variant, label set, and candidate code.
+    different files, with the same fit variant, label set, and candidate code, both
+    scored in the runner container.
     """
     if Path(validation_npz).resolve() == Path(locked_npz).resolve():
         raise ValueError("validation and locked inputs are the same file")
@@ -455,6 +538,10 @@ def primary_estimand(
     for field in ("fit_variant", "label_set"):
         if str(val[field]) != str(lock[field]):
             raise ValueError(f"{field} differs: {val[field]} versus {lock[field]}")
+    for data, tag in ((val, "validation"), (lock, "locked")):
+        recorded = str(data["isolation"]) if "isolation" in data.files else "unrecorded"
+        if recorded != ISOLATION:
+            raise ValueError(f"the {tag} input was scored under {recorded} isolation, not {ISOLATION}")
     if sorted(val["candidate_hashes"].tolist()) != sorted(lock["candidate_hashes"].tolist()):
         raise ValueError("validation and locked results come from different candidate files")
     for data, label in ((val, "validation"), (lock, "locked")):

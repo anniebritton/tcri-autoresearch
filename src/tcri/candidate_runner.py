@@ -15,20 +15,22 @@ into the study data.
 
 Fitting and prediction are separate processes on purpose. The evaluator fits once,
 then calls `predict` on batches that each hold at most one case per physical cyclone,
-every batch in a fresh process that sees only its own rows. A candidate handed all
+every batch in a fresh process with its own copy of the model. A candidate handed all
 target rows at once can link a case to a later case of the same storm by content (the
 next day of year at a nearby position) and read that case's initial intensity, which
 is its own 24-hour outcome. Within one batch no such partner exists, and a fresh
-process per batch means nothing read from one batch survives into the next.
+process per batch means nothing held in memory survives into the next. Only in the
+runner container does the batch also see no file but its own mount; run directly on
+the host, a candidate that writes a file in one batch can read it in a later one.
 
 The model crosses from the fit process to the predict processes as a pickle. Only
 candidate processes ever unpickle it; the evaluator copies the bytes and never loads
 them, so candidate code still never runs inside the evaluator.
 
-This process is a boundary, not a security sandbox. It limits address space and wall
-time and keeps locked arrays out of reach, but candidate code is still ordinary Python
-running as the invoking user. The protocol's threat model is investigator error and
-accidental leakage, not a hostile candidate.
+Run on the host, this process is not a security sandbox. It limits address space and
+wall time and keeps locked arrays out of reach, but candidate code is still ordinary
+Python running as the invoking user, which is why every reported result runs it in the
+runner container instead.
 """
 
 from __future__ import annotations

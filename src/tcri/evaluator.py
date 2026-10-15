@@ -7,8 +7,14 @@ The boundary is enforced by construction, not by convention:
 
 * Candidate code runs in separate processes. One fits the model from an array bundle
   holding fitting features and fitting labels. Others predict target cases in
-  batches, each holding at most one case per physical cyclone, each in a fresh process
-  that sees only its own batch. Target labels are never written to any bundle.
+  batches, each holding at most one case per physical cyclone, each in a fresh
+  process with its own copy of the model and its own temporary directory. Target
+  labels are never written to any bundle.
+* Only the runner container (`isolation="docker"`) keeps one batch's rows out of every
+  other batch's reach: each step sees one private mount and nothing else. The
+  `process` path runs candidate code as the invoking user, so a candidate can still
+  write a file in one batch and read it in a later one. It is a development tool;
+  every reported result is produced in the container.
 * The candidate returns probabilities. The evaluator scores them and returns a single
   rounded aggregate number.
 * Locked partitions are never materialized into arrays without an explicit unlock and
@@ -58,7 +64,7 @@ FORBIDDEN_IMPORTS = frozenset(
         "os", "sys", "io", "glob", "pathlib", "shutil", "subprocess", "socket",
         "urllib", "requests", "http", "ftplib", "importlib", "pickle", "sqlite3",
         "ctypes", "multiprocessing", "tempfile", "builtins", "runpy", "pkgutil",
-        "tcri", "pyarrow", "fastparquet",
+        "tcri", "pyarrow", "fastparquet", "atexit",
     }
 )
 
@@ -72,27 +78,38 @@ FORBIDDEN_NAMES = frozenset(
     }
 )
 
-# Reader attributes matter more than module names. `pandas` stays available because
-# candidates legitimately use it, but `pd.read_parquet` never mentions pyarrow in the
-# candidate's own syntax tree, so blocking the import list alone leaves the answer key
-# one call away.
+# Reader and writer attributes matter more than module names. `pandas` stays available
+# because candidates legitimately use it, but `pd.read_parquet` never mentions pyarrow
+# in the candidate's own syntax tree, so blocking the import list alone leaves the
+# answer key one call away. Writers are blocked because a file written in one predict
+# call and read in a later one pools cases across batches outside the container.
 FORBIDDEN_ATTRIBUTES = frozenset(
     {
         "read_text", "read_bytes", "system", "popen", "glob", "iglob", "listdir", "walk",
         "read_parquet", "read_csv", "read_table", "read_pickle", "read_feather",
         "read_hdf", "read_json", "read_excel", "read_orc", "read_sql",
         "load", "loadtxt", "genfromtxt", "fromfile", "memmap",
+        "save", "savez", "savez_compressed", "savetxt", "tofile", "dump",
+        "to_pickle", "to_csv", "to_parquet", "to_feather", "to_hdf", "to_json", "to_excel",
+        "to_orc", "to_sql", "to_stata", "to_xml", "to_html", "to_latex", "to_markdown",
     }
 )
+
+
+def _forbidden_attribute(name: str) -> bool:
+    # `write_text`, `write_bytes`, and every other `write_*` method writes a file.
+    return name in FORBIDDEN_ATTRIBUTES or name.startswith("write_")
 
 
 def static_check(candidate_path: Path) -> str | None:
     """Reject a candidate that reaches outside its arrays, before executing it.
 
     This is a cheap, deterministic gate, not a sandbox. It parses the candidate and
-    refuses obvious escape routes: filesystem and network imports, dynamic execution,
-    and literal path separators. A determined candidate can defeat it; an ordinary one
-    that wanders toward the answer key cannot.
+    refuses obvious escape routes: filesystem and network imports, file readers and
+    writers whether reached as attributes or imported by name (`from numpy import
+    load`), dynamic execution, `global` and `nonlocal`, and literal path separators. A
+    determined candidate can defeat it; an ordinary one that wanders toward the answer
+    key cannot. The runner container is the control that does not depend on it.
 
     Returns a reason string when the candidate is rejected, or None when it passes.
     """
@@ -124,9 +141,12 @@ def static_check(candidate_path: Path) -> str | None:
             root = (node.module or "").split(".")[0]
             if root in FORBIDDEN_IMPORTS:
                 return f"forbidden import from: {node.module}"
+            for alias in node.names:
+                if alias.name in FORBIDDEN_NAMES or _forbidden_attribute(alias.name):
+                    return f"forbidden import: {alias.name} from {node.module}"
         elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
             return f"forbidden name: {node.id}"
-        elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
+        elif isinstance(node, ast.Attribute) and _forbidden_attribute(node.attr):
             return f"forbidden attribute access: .{node.attr}"
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
             if "/" in node.value or "\\" in node.value:
@@ -135,7 +155,7 @@ def static_check(candidate_path: Path) -> str | None:
             # State carried from one predict call to the next is how a candidate would
             # pool cases across batches. This catches only the trivially visible form;
             # a mutable module-level container defeats it. The control is that every
-            # batch runs in a fresh process, where no such state survives.
+            # batch runs in a fresh process or container, where no such state survives.
             return f"forbidden statement: {type(node).__name__.lower()} {', '.join(node.names)}"
     return None
 
@@ -202,6 +222,25 @@ def _run_step(
     if completed.returncode != 0 or not produced.exists():
         return "error", completed.stderr
     return None
+
+
+def _read_predictions(path: Path) -> np.ndarray | str:
+    """A returned prediction file as a float64 array, or the reason it is not one.
+
+    The file is candidate-controlled. `np.load` returns an `NpzFile` for a zip archive,
+    so anything other than a plain float64 `.npy` array is a candidate failure.
+    """
+    try:
+        values = np.load(path, allow_pickle=False)
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"[:200]
+    if not isinstance(values, np.ndarray):
+        if hasattr(values, "close"):
+            values.close()
+        return f"not a .npy array: {type(values).__name__}"
+    if values.dtype != np.float64:
+        return f"dtype {values.dtype}, expected float64"
+    return values
 
 
 @dataclass
@@ -278,6 +317,12 @@ class Ladder:
             self.best_losses = losses
             return LadderStep(released=self.released, improved=True, threshold=threshold)
         return LadderStep(released=self.released, improved=False, threshold=threshold)
+
+    def restore(self, losses: np.ndarray, released: float) -> None:
+        """Resume from a logged best: its rescored per-case losses and the value released then."""
+        self.best_losses = np.asarray(losses, dtype=np.float64)
+        self.best_raw = float(np.mean(self.best_losses))
+        self.released = released
 
 
 class Evaluator:
@@ -405,6 +450,23 @@ class Evaluator:
             self._apply_null_labels()
         return self._frame
 
+    @classmethod
+    def check_sources(cls, partition: str) -> None:
+        """Raise unless the tables a partition is read from exist. Reads no label.
+
+        Final scoring calls this before it unlocks, so a missing table refuses the
+        session instead of failing after the unlock is recorded.
+        """
+        if partition in config.REALTIME_PARTITIONS:
+            from tcri import realtime
+
+            realtime.check_build()
+            return
+        mapping = config.DERIVED_DIR / "identity_mapping.parquet"
+        for path in (dataset.CASE_TABLE, dataset.BEST_TRACK_TABLE, mapping):
+            if not path.exists():
+                raise FileNotFoundError(f"{path} is missing; run `tcri build-dataset` and `tcri resolve-identity`")
+
     def _readable_partitions(self) -> set[str]:
         return set(config.PARTITIONS) if self.allow_locked else set(config.OPEN_PARTITIONS)
 
@@ -482,6 +544,10 @@ class Evaluator:
         if partition in config.REALTIME_PARTITIONS:
             from tcri import realtime
 
+            # Null labels replace labels in `self.frame` only; the 2026 tables would
+            # hand a null evaluator the real outcomes.
+            if getattr(self, "null_replicate", None) is not None:
+                raise ValueError("null labels exist only for the historical partitions")
             if partition == "prospective" and config.PROSPECTIVE_FREEZE_UTC is None:
                 raise ValueError("the prospective partition is undefined until PROSPECTIVE_FREEZE_UTC is set")
             frame = realtime.read_locked(self)
@@ -499,11 +565,11 @@ class Evaluator:
     ) -> CandidateResult:
         """Fit and score one candidate on validation behind the process or container boundary.
 
-        `process` runs the candidate as subprocesses of the evaluator: a boundary against
-        accidental leakage, not a sandbox, since the candidate can still read the host
+        `process` runs the candidate as subprocesses of the evaluator: a development
+        tool, not a boundary, since the candidate can still read and write the host
         filesystem. `docker` runs each step in a runner container with no network and
-        only that step's label-free bundle mounted, which is the control the agent arm
-        relies on.
+        only that step's label-free bundle mounted. Every reported result, in every arm
+        and in final scoring, uses `docker`.
         """
         fit_x, fit_y, _ = self.matrices("fit")
         val_x, val_y, meta = self.matrices("validation")
@@ -584,6 +650,7 @@ class Evaluator:
                                 model, fit_dir, timeout_seconds, memory_limit_mb)
             if outcome is not None:
                 return None, failed(outcome[0], outcome[1], step="fit")
+            model.chmod(0o400)
 
             batches = cyclone_batches(groups)
             deadline = time.time() + timeout_seconds
@@ -594,28 +661,31 @@ class Evaluator:
                 if problems:
                     return
                 rows = batches[index]
-                batch_dir = work / f"batch-{index:04d}"
-                batch_dir.mkdir()
+                # A directory of its own, outside `work`, holding its own copy of the
+                # model: no sibling batch or shared pickle is reachable through `..`.
+                batch_dir = Path(tempfile.mkdtemp(prefix="tcri-batch-"))
                 try:
-                    # Only this batch's rows are written, and only while its process runs.
+                    shutil.copyfile(model, batch_dir / "model.pkl")
                     np.savez(batch_dir / "batch.npz", x=target_x[rows], feature_names=names)
                     output = batch_dir / "predictions.npy"
                     outcome = _run_step(
-                        isolation, candidate_path, ["predict", model, batch_dir / "batch.npz", output],
+                        isolation, candidate_path,
+                        ["predict", batch_dir / "model.pkl", batch_dir / "batch.npz", output],
                         output, batch_dir, max(1, int(deadline - time.time())), memory_limit_mb,
                     )
                     if outcome is not None:
                         problems.append(failed(outcome[0], outcome[1], step="predict"))
                         return
-                    try:
-                        values = np.load(output, allow_pickle=False)
-                    except (ValueError, OSError, EOFError) as exc:
-                        problems.append(failed("invalid_output", reason=f"{type(exc).__name__}: {exc}"[:200]))
+                    values = _read_predictions(output)
+                    if isinstance(values, str):
+                        problems.append(failed("invalid_output", reason=values))
                         return
                     if values.shape != (len(rows),):
                         problems.append(failed("invalid_shape", returned=list(values.shape), expected=[len(rows)]))
                         return
                     predictions[rows] = values
+                except Exception as exc:  # one batch's failure is the candidate's failure, never a crash
+                    problems.append(failed("error", f"{type(exc).__name__}: {exc}", step="predict"))
                 finally:
                     shutil.rmtree(batch_dir, ignore_errors=True)
 

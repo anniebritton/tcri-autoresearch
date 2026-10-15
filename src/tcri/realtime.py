@@ -24,7 +24,7 @@ TAU, latitude, longitude, VMAX, MSLP, TY, then wind-radii fields. A time with 34
 and 64 kt radii has one line per threshold, with identical position and intensity.
 
 Each build goes to its own directory, `derived/rt2026/<build UTC>/`, and is never
-overwritten. It holds two tables and a record of how they were made:
+overwritten. It holds four tables and a record of how they were made:
 
 * `index.parquet`: identifiers, times, basin, genesis time, and partition flags only.
   No intensity, predictor, or outcome column, because the working-best-track wind at
@@ -32,6 +32,9 @@ overwritten. It holds two tables and a record of how they were made:
   for consecutive cases holds the labels.
 * `locked.parquet`: everything else, predictors and intensities included. It is read
   only by `read_locked`, behind the evaluator's unlock.
+* `track.parquet`: the working best track the labels came from, read only by
+  `read_locked` to check label provenance.
+* `identity.parquet`: the physical-cyclone mapping.
 * `build.json`: `as_of`, the freeze and last-initialization values, counts, and the
   version path and sha256 of every input file.
 
@@ -198,7 +201,6 @@ def build_cases(lsdiag_paths: dict[str, Path], bdeck_paths: dict[str, Path]) -> 
     track["physical_id"] = track["physical_id"].fillna(track["atcf_id"])
     joined = joined.join(landmask.land_flags(joined, track))
 
-
     # The last eligible initialization is fixed by the protocol so its outcome falls
     # inside the season; later cases never enter either 2026 analysis.
     last = pd.to_datetime(config.LAST_ELIGIBLE_INIT_UTC, utc=True)
@@ -209,6 +211,12 @@ def build_cases(lsdiag_paths: dict[str, Path], bdeck_paths: dict[str, Path]) -> 
     eligibility.counts["excluded_after_last_eligible_initialization"] = int(late.sum())
     frame = cases.add_derived_fields(eligibility.frame)
     frame = frame[frame["season"] == 2026].assign(full_season_2026=True)
+    # The label-free seeded-defect checks, as in `Evaluator.prepare`. Real-time files
+    # carry no header position or `LAT`/`LON` rows, so alignment uses `TLAT`/`TLON`.
+    # Provenance and label identity read outcomes and run in `read_locked`.
+    dataset.check_wind_units(frame)
+    dataset.check_outcome_interval(frame, labels=False)
+    check_alignment(frame)
 
     genesis = genesis_times(track)
     frame["genesis_utc"] = frame["physical_id"].map(genesis)
@@ -235,6 +243,36 @@ def build_cases(lsdiag_paths: dict[str, Path], bdeck_paths: dict[str, Path]) -> 
         "prospective_cyclones": int(frame.loc[frame["prospective"], "physical_id"].nunique()),
     }
     return frame, mapping, counts
+
+
+# Real-time `TLAT`/`TLON` at hour 0 is the operational initial position, which differs
+# from the later working best track by a median of 0.3 degrees in the 2026 capture as
+# of 2026-10-15; 79 percent of positions lie within 0.5 degrees at the stated time
+# against at most 22 percent when shifted 6 h either way. The check catches a record
+# joined to the wrong time, not small position revisions.
+REALTIME_POSITION_TOLERANCE_DEG = 0.5
+MIN_REALTIME_POSITION_AGREEMENT = 0.6
+
+
+def check_alignment(cases_frame: pd.DataFrame) -> None:
+    """Real-time positions at hour 0 must describe the storm at the stated initialization."""
+    if cases_frame.empty or "TLAT_h+000" not in cases_frame:
+        return
+    present = cases_frame["TLAT_h+000"].notna() & cases_frame["bt_lat_init"].notna()
+    if not present.any():
+        return
+    lat = cases_frame["TLAT_h+000"] / 10
+    lon = -cases_frame["TLON_h+000"] / 10
+    lon_gap = ((lon - cases_frame["bt_lon_init"] + 180) % 360 - 180).abs()
+    agree = ((lat - cases_frame["bt_lat_init"]).abs() <= REALTIME_POSITION_TOLERANCE_DEG) & (
+        lon_gap <= REALTIME_POSITION_TOLERANCE_DEG
+    )
+    share = float(agree[present].mean())
+    if share < MIN_REALTIME_POSITION_AGREEMENT:
+        raise AssertionError(
+            f"time alignment: only {share:.1%} of real-time TLAT/TLON hour-0 positions lie within "
+            f"{REALTIME_POSITION_TOLERANCE_DEG} degrees of the working best track at their stated time"
+        )
 
 
 def genesis_times(track: pd.DataFrame) -> dict[str, str]:
@@ -283,6 +321,8 @@ def build(as_of: str | None = None, root: Path | None = None, out: Path | None =
     directory.mkdir(parents=True, exist_ok=False)  # a build is never overwritten
     frame[list(INDEX_COLUMNS)].to_parquet(directory / "index.parquet", index=False)
     frame.to_parquet(directory / "locked.parquet", index=False)
+    # The working best track holds every outcome wind, so it is as locked as the cases.
+    build_working_track(bdeck_paths).to_parquet(directory / "track.parquet", index=False)
     mapping.to_parquet(directory / "identity.parquet", index=False)
     metadata = {
         "built_utc": built,
@@ -315,13 +355,28 @@ def read_locked(evaluator, build: Path | None = None) -> pd.DataFrame:
     but any code can set the attribute. Keeping the tables off agent-reachable disks
     is the protection.
 
-    The build must carry its `build.json`, and its freeze value must equal the current
-    configuration, so a table built before the freeze cannot be scored as if after it.
+    The build must pass `check_build`. The seeded-defect checks that read outcomes,
+    label provenance against the working best track and label identity, run here,
+    behind the lock, on every read.
     """
     from tcri.evaluator import LockedPartitionError
 
     if not getattr(evaluator, "allow_locked", False):
         raise LockedPartitionError("the 2026 tables are locked; they are read once, after the protocol freeze")
+    build = check_build(build)
+    frame = pd.read_parquet(build / "locked.parquet")
+    dataset.check_label_provenance(frame, pd.read_parquet(build / "track.parquet"))
+    dataset.check_outcome_interval(frame)
+    return frame
+
+
+def check_build(build: Path | None = None) -> Path:
+    """The build final scoring would read, or an error saying why it cannot. Reads no label.
+
+    The build must carry its `build.json`, its freeze value must equal the current
+    configuration, so a table built before the freeze cannot be scored as if after it,
+    and it must hold the locked table and the working best track.
+    """
     build = build or latest_build()
     metadata = json.loads((build / "build.json").read_text())
     if metadata["prospective_freeze_utc"] != config.PROSPECTIVE_FREEZE_UTC:
@@ -329,4 +384,7 @@ def read_locked(evaluator, build: Path | None = None) -> pd.DataFrame:
             f"build {build.name} used freeze {metadata['prospective_freeze_utc']!r}, "
             f"configuration says {config.PROSPECTIVE_FREEZE_UTC!r}; rebuild"
         )
-    return pd.read_parquet(build / "locked.parquet")
+    for name in ("locked.parquet", "track.parquet"):
+        if not (build / name).exists():
+            raise FileNotFoundError(f"build {build.name} has no {name}; rebuild with `tcri build-realtime`")
+    return build

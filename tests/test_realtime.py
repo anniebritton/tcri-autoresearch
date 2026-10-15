@@ -252,3 +252,63 @@ def test_unlocked_read_aligns_features_and_checks_the_freeze(tmp_path, at_sea, m
     monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-11-01T00:00:00Z")
     with pytest.raises(ValueError, match="rebuild"):
         Evaluator.matrices(evaluator, "prospective")
+
+
+# ------------------------------------------------------- seeded-defect checks
+
+
+def _positions(shift_deg: float) -> pd.DataFrame:
+    """Ten cases whose real-time hour-0 position (tenths, degrees west) sits `shift_deg` from best track."""
+    lat = np.linspace(12.0, 21.0, 10)
+    lon = np.linspace(-100.0, -110.0, 10)
+    return pd.DataFrame({"TLAT_h+000": np.round((lat + shift_deg) * 10), "TLON_h+000": np.round(-lon * 10),
+                         "bt_lat_init": lat, "bt_lon_init": lon})
+
+
+def test_realtime_alignment_check_catches_a_record_joined_to_the_wrong_time():
+    realtime.check_alignment(_positions(0.3))  # an operational position revision passes
+    with pytest.raises(AssertionError, match="time alignment"):
+        realtime.check_alignment(_positions(1.0))  # about one 6 h step of motion
+
+
+def test_label_free_checks_run_at_build_time(tmp_path, at_sea, monkeypatch):
+    from tcri import dataset
+
+    def wrong_units(frame):
+        raise AssertionError("units: seeded")
+
+    monkeypatch.setattr(dataset, "check_wind_units", wrong_units)
+    with pytest.raises(AssertionError, match="units: seeded"):
+        _build(tmp_path)
+
+
+def test_label_provenance_is_checked_on_every_locked_read(tmp_path, at_sea, monkeypatch):
+    out = tmp_path / "builds"
+    build = Path(realtime.build(root=_capture_root(tmp_path), out=out)["build"])
+    evaluator = Evaluator.__new__(Evaluator)
+    evaluator.allow_locked = True
+    assert len(realtime.read_locked(evaluator, build)) == 1
+    locked = pd.read_parquet(build / "locked.parquet")
+    locked["bt_vmax_outcome"] += 5  # a label no longer reproducible from the working best track
+    locked.to_parquet(build / "locked.parquet", index=False)
+    with pytest.raises(AssertionError, match="provenance"):
+        realtime.read_locked(evaluator, build)
+
+
+def test_full_season_2026_scores_through_final_scoring(tmp_path, at_sea, monkeypatch):
+    """Review finding H2: the partition was unreachable from score-final, and untested there."""
+    from test_final_scoring import MEAN_CANDIDATE, SyntheticEvaluator
+
+    from tcri import final_scoring
+
+    out = tmp_path / "builds"
+    realtime.build(root=_capture_root(tmp_path), out=out)
+    monkeypatch.setattr(realtime, "BUILD_ROOT", out)
+    monkeypatch.setattr(final_scoring, "ISOLATION", "process")
+    monkeypatch.setenv(config.UNLOCK_ENV_VAR, "test: synthetic data only")
+    evaluator = SyntheticEvaluator(allow_locked=True, unlock_reason="test")
+    evaluator.prepare()
+    record = final_scoring.score_final(evaluator, {"baseline": MEAN_CANDIDATE, "copy": MEAN_CANDIDATE},
+                                       "full_season_2026", n_resamples=10)
+    assert record["failures"] == {} and record["partition"] == "full_season_2026"
+    assert [r["event"] for r in final_scoring._read_jsonl(final_scoring.ledger_path())][-1] == "final_scoring_completed"

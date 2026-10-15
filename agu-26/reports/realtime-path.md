@@ -135,8 +135,12 @@ This rules out a gross scaling error only; the field-level comparison the protoc
   This is a provenance difference the prospective result cannot separate from overfitting.
 * Invest-stage files of systems later numbered are excluded, as they are historically, because invest identifiers are excluded.
 * A-decks are retained but not parsed; no 2026 analysis reads them.
-  The SHIPS-RII comparison for 2026 needs an `stext` parser for the matched subset, which is not built.
-* `config.PARTITIONS` still maps season 2026 to `prospective` for the developmental table, which has no 2026 rows; the 2026 partitions come only from this path.
+  The `stext` parser exists (`src/tcri/parse/stext.py`, used for 2016-2023); the 2026 matched SHIPS-RII comparison that would apply it to the capture is not built.
+* The 2026 partitions come only from this path; `config.PARTITIONS` holds the three developmental season ranges and no 2026 entry.
+* The seeded-defect checks that read no outcome (wind units, outcome interval timing, and position alignment) run at build time.
+  Real-time files carry no header position or `LAT`/`LON` rows, so alignment compares `TLAT`/`TLON` at hour 0 with the working best track at a 0.5 degree tolerance, against the 0.1 degree developmental tolerance: operational initial positions differ from the later working best track by a median of 0.3 degrees in the capture as of 2026-10-15.
+  Label provenance and label identity read outcomes, so they run on every locked read, against the build's `track.parquet`.
+  Builds made before 2026-10-15 lack that table and are refused by `score-final` until rebuilt.
 * The capture is a local launchd job, not a workflow on the default branch; its alert is a non-zero exit and a durable log line, which someone has to watch, and a run that never starts leaves no trace.
   Installing it, and choosing the second storage location, is the study lead's decision.
 * The manifest is append-only by convention; `verify` catches damaged, missing, and unrecorded versions, but a coordinated edit of bytes and manifest is caught only by the committed `files.sha256` history.

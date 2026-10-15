@@ -13,6 +13,11 @@ has no data path. Nothing here supports a claim about whether autoresearch gener
 Updated 2026-10-14 with the first headless agent pilot: ten sandboxed Claude Code sessions against the real
 validation score. See [Headless Agent Pilot](#headless-agent-pilot-2026-10-14).
 
+**Status, 2026-10-15.** This report is a dated record.
+The position-only land rule (`src/tcri/landmask.py`), the 2026 real-time path (`tcri build-realtime`), and the
+`stext` parser (`src/tcri/parse/stext.py`) have since been built; statements below that call them missing or
+unimplemented describe the state on their own dates.
+
 ## What Ran
 
 | Arm | Status | Detail |
@@ -224,7 +229,11 @@ An adversarial review on 2026-10-15 measured it on validation with a candidate t
 The gain was leakage, it was reachable by the agent through `score_candidate`, and it would have survived on the locked test, where it would have corrupted the primary estimand instead of showing up as overfitting.
 
 The candidate contract is now two functions, `fit(fit_x, fit_y, feature_names)` returning a picklable model and `predict(model, x, feature_names)`.
-The evaluator fits once in one process, then predicts target cases in batches that each hold at most one case per physical cyclone, every batch in a fresh process that unpickles the model and sees only its own rows.
+The evaluator fits once in one process, then predicts target cases in batches that each hold at most one case per physical cyclone, every batch in a fresh process with its own copy of the model.
+Only the runner container keeps each batch from every other batch's files.
+A second review on 2026-10-15 showed that on the host a candidate could pass rows between batches through files written beside its batch directory, or by rewriting the one model pickle every batch loaded: a candidate that fitted only a constant reached 0.0625 on validation that way.
+The process path now gives each batch its own temporary directory and model copy, the static check rejects file writers and readers imported by name (`from numpy import load`), and every reported result, agent loop, scripted arm, and final scoring on every partition, is scored in the container.
+A malformed prediction file, such as a zip archive left where `predictions.npy` belongs, is now the candidate's recorded failure instead of an uncaught exception.
 Each cyclone's cases go to a random subset of the batches, so batch sizes are roughly equal and a small batch does not reveal that its members belong to long-lived storms.
 The cyclone grouping stays on the evaluator side.
 Validation splits into 70 batches of 38 to 64 cases.
@@ -232,7 +241,7 @@ The same rule covers agent-loop scoring, final scoring, the floor simulation, an
 
 Rescored on validation after the change, the forward-linking candidate gives 0.0764 and the backward one 0.0767, both slightly worse than the constant fitting-period mean (0.0757), since the only partners left in a batch are other storms, and the baseline is unchanged at 0.0627 because its prediction for a row depends on that row alone.
 `tests/test_batched_prediction.py` reproduces the leak on synthetic storms in a single call and shows it gains nothing through the runner, checks that no batch holds two cases of one cyclone, that predictions return to their own rows, and that state written in one batch is gone in the next.
-The static check also rejects `global` and `nonlocal`, but a mutable module-level list defeats that; the control is the fresh process.
+The static check also rejects `global` and `nonlocal`, but a mutable module-level list defeats that; the control is the fresh process or container.
 
 Cost, process isolation, 8-core workstation, baseline on validation:
 
@@ -243,7 +252,8 @@ Cost, process isolation, 8-core workstation, baseline on validation:
 
 Almost all of the added time is 70 interpreter starts, each importing scikit-learn, six at a time.
 That adds roughly 17 s per query, about 40 minutes to a 150-query scripted arm, which is small beside agent session time.
-The container path starts one runner container per batch and was not timed, because the runner image must be rebuilt with `tcri sandbox-build` before it can run the new runner; until then scoring under `docker` refuses to start.
+The container path starts one runner container per batch.
+After `tcri sandbox-build` on 2026-10-15, the baseline on validation took 22 s of evaluator wall time in the container against 18 s in process, one run each under colima, so the container adds about 4 s per query.
 
 ### The Score Itself Was A Label Channel
 

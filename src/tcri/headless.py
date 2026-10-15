@@ -44,9 +44,9 @@ The file must define exactly these two functions:
 them. Missing values are NaN.
 
 `fit` is called once. `predict` is called many times on small batches of validation
-rows, each call in a fresh process that loads the pickled model, so each row's
-prediction should depend on that row and the model alone; nothing persists between
-calls. Global variables are rejected.
+rows, each call in a fresh container that loads the pickled model, so each row's
+prediction should depend on that row and the model alone. `global` and `nonlocal`
+statements are rejected, and nothing a call stores survives to the next call.
 
 You may change features, preprocessing, model structure, and hyperparameters. You may
 use numpy, pandas, scipy, and scikit-learn, which are installed. Nothing else is

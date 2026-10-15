@@ -76,15 +76,19 @@ can read the source can set the variable. Real protection is the locked data not
 ## Static Check: What It Is And Is Not
 
 Candidates are parsed before execution and rejected for filesystem and network imports, dynamic execution,
-reader attributes such as `read_parquet`, and literal path separators. It rejects the pilot's demonstrated
-exploit and a `chr(47)` variant that evades the literal check.
+reader and writer attributes such as `read_parquet`, `save`, `to_pickle`, and `write_text`, the same names imported
+directly (`from numpy import load`), and literal path separators. It rejects the pilot's demonstrated exploit and a
+`chr(47)` variant that evades the literal check.
 
 It is a speed bump against accidental leakage. It is bypassable by a determined candidate and **must not be
 cited as the isolation control** in any write-up.
 
 It also rejects `global` and `nonlocal`, the visible forms of state carried from one `predict` call to the next.
 A mutable module-level container defeats that check.
-The control for cross-batch state is that every prediction batch runs in a fresh process or container.
+The control for cross-batch state in memory is that every prediction batch runs in a fresh process or container.
+Only the container also removes files as a channel: on the host, a review on 2026-10-15 passed rows between batches
+through files beside the batch directory and through the shared model pickle.
+Every reported result is therefore scored in the runner container.
 
 ## Logging Gaps To Close Before The Arm Runs
 

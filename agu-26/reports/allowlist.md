@@ -118,6 +118,6 @@ thirteen `X*` rows above demonstrate.
 3. Rule on `NAGE` and `OAGE`, which are analysis-age metadata rather than geophysical predictors.
 4. Confirm that exposing basin and day of year is acceptable.
 5. Choose the modern-era subset before the locked test opens.
-6. Confirm the initial-over-water test, and supply the land mask for the major-land-crossing rule, which is
-   currently **not implemented** in `src/tcri/cases.py`.
+6. Confirm the position-only land rule, decided 2026-10-15 and in force in `src/tcri/landmask.py` against
+   Natural Earth 1:10m land.
 7. Produce the per-field table above.

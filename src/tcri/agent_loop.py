@@ -23,9 +23,10 @@ reported as autoresearch results.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Protocol
 
@@ -45,9 +46,9 @@ The file must define exactly these two functions:
 `fit_x` is a float64 array of shape (n_fit, n_features) and `fit_y` holds 0/1 outcomes.
 `x` has the same columns. `feature_names` names the columns. Missing values are NaN.
 `fit` is called once. `predict` is called many times on small batches of validation
-rows, each call in a fresh process that loads the pickled model, so each row's
-prediction should depend on that row and the model alone; nothing persists between
-calls.
+rows, each call in a fresh container that loads the pickled model, so each row's
+prediction should depend on that row and the model alone. `global` and `nonlocal`
+statements are rejected, and nothing a call stores survives to the next call.
 
 You may change features, preprocessing, model structure, and hyperparameters. You may
 use numpy, pandas, and scikit-learn. You receive one aggregate validation score after
@@ -74,6 +75,7 @@ class Attempt:
     ladder_improved: bool = False
     ladder_threshold: float | None = None
     null_replicate: int | None = None  # set for null-label control runs
+    code_sha256: str = ""  # of the candidate file kept beside the log
 
 
 class AgentBackend(Protocol):
@@ -196,6 +198,40 @@ def starting_code(attempts: list[Attempt], codes: dict[int, str]) -> str:
     return codes[best.index]
 
 
+def code_sha256(code: str) -> str:
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+def read_log(log_path: Path) -> list[dict]:
+    if not log_path.exists():
+        return []
+    return [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()]
+
+
+def refuse_unless_resuming(log_path: Path, resume: bool) -> None:
+    """A second run appended to one log would make its selected candidate ambiguous."""
+    if read_log(log_path) and not resume:
+        raise RuntimeError(f"{log_path} already holds a run; pass --resume to continue it, or use a new workdir")
+
+
+def kept_code(workdir: Path, index: int, recorded_sha: str) -> str:
+    """A logged attempt's candidate file, checked against the hash in its record."""
+    code = (workdir / f"candidate_{index:04d}.py").read_text()
+    # Records written before the hash existed carry an empty one and are taken as kept.
+    if recorded_sha and code_sha256(code) != recorded_sha:
+        raise RuntimeError(f"candidate_{index:04d}.py no longer matches its logged hash; the run cannot be resumed")
+    return code
+
+
+def restore_ladder(ladder: Ladder, evaluator, candidate: Path, logged_score: float | None, released: float,
+                   timeout_seconds: int, isolation: str) -> None:
+    """Rescore the logged Ladder best to recover its per-case losses, which are never logged."""
+    outcome = evaluator.score_candidate(candidate, timeout_seconds=timeout_seconds, isolation=isolation)
+    if outcome.status != "ok" or outcome.score != logged_score:
+        raise RuntimeError(f"rescoring {candidate.name} did not reproduce its logged score; the run cannot be resumed")
+    ladder.restore(outcome.case_losses, released)
+
+
 def run(
     iterations: int,
     workdir: Path,
@@ -205,10 +241,19 @@ def run(
     isolation: str = "process",
     max_consecutive_failures: int | None = None,
     patience: int | None = None,
+    resume: bool = False,
 ) -> list[Attempt]:
-    """Run the loop, appending every iteration to the run's log."""
+    """Run the loop up to `iterations` attempts in total, appending each to the run's log.
+
+    A workdir that already holds a log is refused unless `resume` is set. Resuming
+    replays the log, checks every kept candidate file against its logged hash, rescores
+    the Ladder best to restore the Ladder, and continues from the next index. Candidate
+    files are never overwritten.
+    """
     backend = backend or StubBackend()
     evaluator = evaluator or Evaluator()
+    log_path = workdir / "attempts.jsonl"
+    refuse_unless_resuming(log_path, resume)
     evaluator.prepare()
     if isolation == "docker":
         from tcri import sandbox
@@ -217,16 +262,31 @@ def run(
     if hasattr(backend, "bind_features"):
         backend.bind_features(evaluator.features)
     workdir.mkdir(parents=True, exist_ok=True)
-    log_path = workdir / "attempts.jsonl"
     null_replicate = getattr(evaluator, "null_replicate", None)
     nulls.assert_log_matches(log_path, null_replicate)
 
-    attempts: list[Attempt] = []
-    codes: dict[int, str] = {}
+    known = {item.name for item in fields(Attempt)}
+    attempts = [Attempt(**{k: v for k, v in record.items() if k in known}) for record in read_log(log_path)]
+    if [a.index for a in attempts] != list(range(len(attempts))):
+        raise RuntimeError(f"{log_path} does not hold one run with consecutive indices")
+    codes = {a.index: kept_code(workdir, a.index, a.code_sha256)
+             for a in attempts if a.status not in ("agent_error", "audit_failed")}
     ladder = Ladder()
+    best = ladder_best(attempts)
+    if best is not None:
+        restore_ladder(ladder, evaluator, workdir / f"candidate_{best.index:04d}.py", best.score, best.released,
+                       timeout_seconds, isolation)
 
     with log_path.open("a") as log:
-        for index in range(iterations):
+        orphan = workdir / f"candidate_{len(attempts):04d}.py"
+        if orphan.exists():
+            # Written by a session that ended before its record: logged, kept, and never scored.
+            attempt = Attempt(index=len(attempts), status="interrupted", score=None, rationale="", wall_seconds=0.0,
+                              null_replicate=null_replicate, code_sha256=code_sha256(orphan.read_text()))
+            attempts.append(attempt)
+            log.write(json.dumps(asdict(attempt)) + "\n")
+            log.flush()
+        for index in range(len(attempts), iterations):
             # A provider limit makes every later session fail in seconds. Stopping
             # keeps the log from filling with attempts that measured nothing, and the
             # stop itself is the measurement a limits run is after.
@@ -268,7 +328,9 @@ def run(
             agent_seconds = time.time() - agent_started
 
             candidate = workdir / f"candidate_{index:04d}.py"
-            candidate.write_text(code)
+            with candidate.open("x") as handle:  # never overwrite a kept candidate
+                handle.write(code)
+            sha = code_sha256(code)
 
             if meta.get("session_failed"):
                 attempt = Attempt(
@@ -282,7 +344,7 @@ def run(
                     error=str(meta.get("final_text", ""))[:400],
                     agent_meta=meta,
                 )
-                attempt.null_replicate = null_replicate
+                attempt.null_replicate, attempt.code_sha256 = null_replicate, sha
                 attempts.append(attempt)
                 log.write(json.dumps(asdict(attempt)) + "\n")
                 log.flush()
@@ -303,7 +365,7 @@ def run(
                     error="; ".join(audit.get("violations", []))[:400],
                     agent_meta=meta,
                 )
-                attempt.null_replicate = null_replicate
+                attempt.null_replicate, attempt.code_sha256 = null_replicate, sha
                 attempts.append(attempt)
                 log.write(json.dumps(asdict(attempt)) + "\n")
                 log.flush()
@@ -331,7 +393,7 @@ def run(
                 error=outcome.stderr_tail[-400:] if outcome.status == "error" else "",
                 agent_meta=meta,
             )
-            attempt.null_replicate = null_replicate
+            attempt.null_replicate, attempt.code_sha256 = null_replicate, sha
             attempts.append(attempt)
             log.write(json.dumps(asdict(attempt)) + "\n")
             log.flush()

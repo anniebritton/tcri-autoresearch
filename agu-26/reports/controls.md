@@ -58,6 +58,20 @@ across a seam between two recipients.
 Every attempt and query record carries `null_replicate`, as does the headless run manifest.
 Null runs default to `runs/null-<k>/agent` and `runs/null-<k>/scripted`, and both arms refuse to append to a log
 holding records of a different label set.
+A workdir that already holds a log is refused outright unless the run is resumed, and every record carries the
+SHA-256 of its kept candidate file.
+
+### Locked Null Scoring
+
+`tcri score-final --null-replicate <k>` scores a null run's selected candidate and the baseline once on the locked
+null test, as label set `null-<k>` with its own ledger key.
+The locked null labels come from the frozen generator through the unlocked evaluator; only the 30 kt labels
+exist for a null.
+Each candidate's result carries the plan's false-claim rule: the paired Brier difference against the null
+base-rate reference, its cyclone-cluster 95 percent interval, and `false_claim`, true when the interval lies wholly
+below zero.
+An evaluator with a null replicate refuses the 2026 partitions, whose tables would hand it real outcomes.
+Tested on synthetic data only (`tests/test_final_scoring.py`); each replicate's locked scoring is its own unlock.
 
 ## Temporal-Leakage Positive Test
 

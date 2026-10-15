@@ -14,9 +14,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from tcri import config
-from tcri.evaluator import Evaluator, brier_score, cyclone_batches
+from tcri.evaluator import Evaluator, brier_score, cyclone_batches, static_check
 
 FIXTURES = Path(__file__).parent / "fixtures" / "batched_prediction"
 LINK = FIXTURES / "link_candidate.py"
@@ -24,6 +25,7 @@ CONTROL = FIXTURES / "control_candidate.py"
 ROW_FUNCTION = FIXTURES / "row_function_candidate.py"
 STATE = FIXTURES / "state_candidate.py"
 BATCH_SIZE = FIXTURES / "batch_size_candidate.py"
+MODEL_WRITE = FIXTURES / "model_write_candidate.py"
 FEATURES = ["day_of_year", "init_lat", "init_lon", "init_intensity_kt"]
 
 
@@ -170,3 +172,49 @@ def test_a_model_that_cannot_be_pickled_fails_at_fit(tmp_path):
     assert result.status == "error"
     assert result.detail["step"] == "fit"
     assert "pickle" in result.stderr_tail.lower()
+
+
+def test_a_rewritten_model_pickle_reaches_no_later_batch(monkeypatch):
+    """Review finding: every predict process loaded one shared model.pkl, which a candidate could rewrite."""
+    from tcri import evaluator as evaluator_module
+
+    monkeypatch.setattr(evaluator_module, "static_check", lambda path: None)
+    evaluator = _evaluator()
+    fit_x, fit_y, _ = evaluator.matrices("fit")
+    val_x, _, meta = evaluator.matrices("validation")
+    p, failure = evaluator.predict(MODEL_WRITE, fit_x, fit_y, val_x, meta["physical_id"].to_numpy())
+    assert failure is None
+    assert np.all(p == 0.01), "a later batch loaded a model rewritten by an earlier one"
+
+
+@pytest.mark.parametrize("source", [
+    "from numpy import load\n",
+    "from numpy import save as keep\n",
+    "from pandas import read_csv\n",
+    "import numpy as np\nnp.save('x', np.zeros(1))\n",
+    "import numpy as np\nnp.savez('x', a=1)\n",
+    "import numpy as np\nnp.zeros(1).tofile('x')\n",
+    "import pandas as pd\npd.DataFrame().to_pickle('x')\n",
+    "import pandas as pd\npd.DataFrame().to_csv('x')\n",
+    "import pandas as pd\npd.DataFrame().to_parquet('x')\n",
+    "import joblib\njoblib.dump(1, 'x')\n",
+    "def f(p):\n    p.write_text('x')\n",
+    "def f(p):\n    p.write_bytes(b'x')\n",
+    "import atexit\n",
+])
+def test_static_check_rejects_readers_and_writers_however_they_are_named(tmp_path, source):
+    candidate = tmp_path / "candidate.py"
+    candidate.write_text(source)
+    assert static_check(candidate) is not None
+
+
+def test_static_check_still_passes_every_candidate_the_study_writes(tmp_path):
+    from tcri import agent_loop, scripted_search
+
+    sources = [agent_loop.BASELINE_CANDIDATE.read_text()]
+    sources += [agent_loop.StubBackend().propose("", index, "")[0] for index in range(len(agent_loop.StubBackend.VARIANTS))]
+    sources += [scripted_search.TEMPLATE.format(params={"kind": kind}) for kind in scripted_search.FAMILY]
+    for number, source in enumerate(sources):
+        candidate = tmp_path / f"candidate_{number}.py"
+        candidate.write_text(source)
+        assert static_check(candidate) is None, source[:200]

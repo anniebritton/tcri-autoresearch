@@ -24,6 +24,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "final_scoring"
 MEAN_CANDIDATE = FIXTURES / "mean_candidate.py"
 LOOKAHEAD_CANDIDATE = FIXTURES / "lookahead_candidate.py"
 FAILING_CANDIDATE = FIXTURES / "failing_candidate.py"
+ZIP_OUTPUT_CANDIDATE = FIXTURES / "zip_output_candidate.py"
 BASELINE = config.REPO_ROOT / "candidates" / "baseline.py"
 
 
@@ -63,7 +64,21 @@ class SyntheticEvaluator(Evaluator):
             frame.loc[frame["season"].between(start, end), "partition"] = name
         self._frame = frame
         self._features = ["SYN0_h+000", "SYN1_h+000", "SYN2_h+000"]
-        return frame
+        if self.null_replicate is not None:
+            self._apply_null_labels()
+        return self._frame
+
+    @classmethod
+    def check_sources(cls, partition: str) -> None:
+        # The synthetic table needs no derived file; the 2026 builds are checked for real.
+        if partition in config.REALTIME_PARTITIONS:
+            super().check_sources(partition)
+
+
+@pytest.fixture(autouse=True)
+def process_isolation(monkeypatch):
+    """The production code, minus containers: tests score in subprocesses."""
+    monkeypatch.setattr(final_scoring, "ISOLATION", "process")
 
 
 def _open() -> SyntheticEvaluator:
@@ -87,8 +102,6 @@ def _candidates(tmp_path: Path, name: str = "agent_run1", body: str | None = Non
 
 def _score(evaluator, candidates, partition, **kwargs):
     kwargs.setdefault("n_resamples", 20)
-    if partition in config.LOCKED_PARTITIONS:
-        kwargs.setdefault("isolation", "process")
     return final_scoring.score_final(evaluator, candidates, partition, **kwargs)
 
 
@@ -169,12 +182,15 @@ def test_locked_output_inside_the_repository_is_refused(tmp_path, monkeypatch):
     evaluator = _unlocked(monkeypatch)
     with pytest.raises(LockedPartitionError, match="inside the repository"):
         _score(evaluator, _candidates(tmp_path), "locked_test", out_dir=config.REPO_ROOT / "runs" / "x")
-    assert _ledger() == []
+    # The refusal accounts for its own unlock and consumes no candidate.
+    assert [(r["event"], r["unlock_utc"]) for r in _ledger()] == [("final_scoring_refused", evaluator.unlock_utc)]
+    assert final_scoring.unaccounted_unlocks() == []
 
 
-def test_locked_scoring_defaults_to_the_runner_container(tmp_path, monkeypatch):
+def test_every_partition_is_scored_in_the_runner_container_only(tmp_path, monkeypatch):
+    """Validation included, so both halves of the estimand share one boundary."""
     evaluator = _unlocked(monkeypatch)
-    seen = []
+    seen, checked = [], []
 
     def fake_predict(path, fit_x, fit_y, target_x, groups, isolation):
         seen.append(isolation)
@@ -182,10 +198,22 @@ def test_locked_scoring_defaults_to_the_runner_container(tmp_path, monkeypatch):
 
     from tcri import sandbox
 
+    monkeypatch.setattr(final_scoring, "ISOLATION", "docker")
     monkeypatch.setattr(evaluator, "predict", fake_predict)
-    monkeypatch.setattr(sandbox, "require_current_runner", lambda: None)
-    final_scoring.score_final(evaluator, _candidates(tmp_path), "locked_test", n_resamples=10)
-    assert set(seen) == {"docker"}
+    monkeypatch.setattr(sandbox, "require_current_runner", lambda: checked.append(True))
+    for partition in ("validation", "locked_test"):
+        record = final_scoring.score_final(evaluator, _candidates(tmp_path), partition, n_resamples=10)
+        assert record["isolation"] == "docker"
+        assert str(np.load(record["output"] + ".npz")["isolation"]) == "docker"
+    assert set(seen) == {"docker"} and len(checked) == 2
+    assert "isolation" not in {action.dest for action in _subparser("score-final")._actions}
+    for command in ("agent-loop", "scripted-search"):
+        assert "isolation" not in {action.dest for action in _subparser(command)._actions}
+
+
+def _subparser(command: str):
+    parser = cli.build_parser()
+    return parser._subparsers._group_actions[0].choices[command]
 
 
 # ---------------------------------------------------------------- the ledger
@@ -211,18 +239,65 @@ def test_locked_partition_is_scored_once_per_candidate(tmp_path, monkeypatch):
     assert _ledger() == ledger, "a refusal wrote to the ledger"
 
 
-def test_ledger_entry_is_written_before_predictions(tmp_path, monkeypatch):
-    """A crash mid-scoring still consumes the one scoring."""
+def test_a_crash_consumes_only_the_candidate_being_scored(tmp_path, monkeypatch):
+    """Each key is written immediately before that candidate's scoring and always closed."""
     evaluator = _unlocked(monkeypatch)
+    original = evaluator.predict
 
-    def crash(*args, **kwargs):
-        raise RuntimeError("simulated crash")
+    def crash_on_second(path, *args, **kwargs):
+        if Path(path).name == "second.py":
+            raise RuntimeError("simulated crash")
+        return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(evaluator, "predict", crash)
+    monkeypatch.setattr(evaluator, "predict", crash_on_second)
+    candidates = {**_candidates(tmp_path, "second"), "third": _candidates(tmp_path, "third", LOOKAHEAD_CANDIDATE.read_text())["third"]}
     with pytest.raises(RuntimeError):
+        _score(evaluator, candidates, "locked_test")
+    events = [(r["event"], r.get("candidate")) for r in _ledger()]
+    assert ("final_scoring_scored", "baseline") in events
+    assert events.index(("final_scoring_started", "second")) < events.index(("final_scoring_failed", "second"))
+    assert not any(name == "third" for _, name in events), "a crash consumed a candidate it never reached"
+    assert events[-1][0] == "final_scoring_aborted"
+    with pytest.raises(final_scoring.AlreadyScoredError, match="second"):
+        _score(_unlocked(monkeypatch), _candidates(tmp_path, "second"), "locked_test")
+    record = _score(_unlocked(monkeypatch), {"baseline": BASELINE, "third": candidates["third"]}, "locked_test")
+    assert record["failures"] == {} and record["candidates"]["baseline"]["baseline_reused"]
+
+
+def test_a_partition_read_that_fails_after_the_unlock_consumes_nothing(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    original = evaluator.matrices
+
+    def unreadable(partition):
+        if partition == "locked_test":
+            raise FileNotFoundError("locked table missing")
+        return original(partition)
+
+    monkeypatch.setattr(evaluator, "matrices", unreadable)
+    with pytest.raises(FileNotFoundError):
         _score(evaluator, _candidates(tmp_path), "locked_test")
-    with pytest.raises(final_scoring.AlreadyScoredError):
-        _score(_unlocked(monkeypatch), _candidates(tmp_path), "locked_test")
+    assert [r["event"] for r in _ledger()] == ["final_scoring_refused"]
+    assert final_scoring.unaccounted_unlocks() == []
+    monkeypatch.setattr(evaluator, "matrices", original)
+    assert _score(_unlocked(monkeypatch), _candidates(tmp_path), "locked_test")["failures"] == {}
+
+
+def test_a_zip_prediction_file_is_one_candidates_recorded_failure(tmp_path, monkeypatch):
+    """Review finding: an npz written over predictions.npy aborted the session and consumed every candidate."""
+    from tcri import evaluator as evaluator_module
+
+    # The fixture uses `atexit` and a writer, which the static check now rejects; the
+    # evaluator must still fail it cleanly if a candidate got past the check.
+    monkeypatch.setattr(evaluator_module, "static_check", lambda path: None)
+    evaluator = _unlocked(monkeypatch)
+    candidates = {"baseline": BASELINE, "good": MEAN_CANDIDATE, "crash": ZIP_OUTPUT_CANDIDATE}
+    record = _score(evaluator, candidates, "locked_test")
+    assert set(record["failures"]) == {"crash"}
+    assert record["failures"]["crash"]["status"] == "invalid_output"
+    assert "NpzFile" in record["failures"]["crash"]["detail"]["reason"]
+    closing = {r["candidate"]: r["event"] for r in _ledger() if r["event"] in ("final_scoring_scored", "final_scoring_failed")}
+    assert closing == {"baseline": "final_scoring_scored", "good": "final_scoring_scored", "crash": "final_scoring_failed"}
+    assert _ledger()[-1]["event"] == "final_scoring_completed"
 
 
 def test_missing_ledger_is_refused_after_earlier_unlocks(tmp_path, monkeypatch):
@@ -275,7 +350,7 @@ def test_cli_refuses_a_repeat_before_unlocking(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "Evaluator", SyntheticEvaluator)
     args = argparse.Namespace(
         baseline=str(BASELINE), candidate=[f"agent_run1={candidates['agent_run1']}"], partition="locked_test",
-        fit_variant="full", isolation="process", unlock_reason="repeat", out_dir=None,
+        fit_variant="full", unlock_reason="repeat", out_dir=None, null_replicate=None,
     )
     with pytest.raises(final_scoring.AlreadyScoredError):
         cli.cmd_score_final(args)
@@ -350,7 +425,7 @@ def _cli_args(candidates: dict[str, Path], partition: str = "locked_test") -> ar
     return argparse.Namespace(
         baseline=str(candidates["baseline"]),
         candidate=[f"{name}={path}" for name, path in candidates.items() if name != "baseline"],
-        partition=partition, fit_variant="full", isolation="process", unlock_reason="synthetic", out_dir=None,
+        partition=partition, fit_variant="full", unlock_reason="synthetic", out_dir=None, null_replicate=None,
     )
 
 
@@ -464,3 +539,85 @@ def test_outputs_record_the_audit_and_ledger_they_were_written_under(tmp_path, m
     assert record["ledger"] == str(final_scoring.ledger_path())
     assert record["unlock_utc"] == evaluator.unlock_utc
     assert json.loads(_audit_lines()[-1])["utc"] == evaluator.unlock_utc
+
+
+# ------------------------------------------------------------ readiness and 2026
+
+
+def test_score_final_offers_both_2026_partitions():
+    choices = next(a for a in _subparser("score-final")._actions if a.dest == "partition").choices
+    assert {"validation", "locked_test", "full_season_2026", "prospective"} <= set(choices)
+
+
+@pytest.mark.parametrize("partition", ["prospective", "full_season_2026"])
+def test_a_2026_session_that_cannot_complete_is_refused_before_the_unlock(tmp_path, monkeypatch, partition):
+    """Review finding H1: a failed read after the unlock used up the one locked scoring."""
+    from tcri import realtime
+
+    monkeypatch.setenv(config.UNLOCK_ENV_VAR, "test: synthetic data only")
+    monkeypatch.setattr(cli, "Evaluator", SyntheticEvaluator)
+    monkeypatch.setattr(realtime, "BUILD_ROOT", tmp_path / "no-builds")
+    with pytest.raises((ValueError, FileNotFoundError)):
+        cli.cmd_score_final(_cli_args(_candidates(tmp_path), partition))
+    assert not config.UNLOCK_AUDIT_PATH.exists(), "a refused session unlocked anyway"
+    assert _ledger() == []
+
+
+def test_null_labels_are_refused_on_2026_partitions():
+    with pytest.raises(ValueError, match="historical"):
+        final_scoring.check_ready(SyntheticEvaluator, "full_season_2026", null_replicate=0)
+    evaluator = Evaluator.__new__(Evaluator)
+    evaluator.allow_locked, evaluator.null_replicate = True, 0
+    with pytest.raises(ValueError, match="historical"):
+        evaluator._partition_frame("full_season_2026")
+
+
+# ------------------------------------------------------------- null finals
+
+
+def test_a_null_run_is_scored_on_locked_null_labels_with_the_false_claim_rule(tmp_path, monkeypatch):
+    monkeypatch.setenv(config.UNLOCK_ENV_VAR, "test: synthetic data only")
+    null = SyntheticEvaluator(allow_locked=True, unlock_reason="test", null_replicate=3)
+    null.prepare()
+    record = _score(null, _candidates(tmp_path), "locked_test", n_resamples=50)
+    assert record["label_set"] == "null-3" and set(record["results"]) == {"30kt"}
+    data = np.load(record["output"] + ".npz")
+    _, null_y, _ = null.matrices("locked_test")
+    assert np.array_equal(data["labels_30kt"], null_y)
+    assert record["reference"] == null.base_rate_reference()
+    for name in ("baseline", "agent_run1"):
+        rule = record["results"]["30kt"][name]["null_false_claim"]
+        assert rule["false_claim"] == (rule["upper"] < 0)
+        expected = analysis.paired_difference(data[f"pred_{name}"], data["reference"], null_y, data["clusters"],
+                                              n_resamples=50)
+        assert rule["difference"] == pytest.approx(expected["difference"])
+    # The null key is its own: the same candidates still score once on the real labels.
+    real = _score(_unlocked(monkeypatch), _candidates(tmp_path), "locked_test")
+    assert real["label_set"] == "real" and "null_false_claim" not in real["results"]["30kt"]["agent_run1"]
+    null_again = SyntheticEvaluator(allow_locked=True, unlock_reason="test", null_replicate=3)
+    null_again.prepare()
+    with pytest.raises(final_scoring.AlreadyScoredError):
+        _score(null_again, _candidates(tmp_path), "locked_test")
+
+
+# -------------------------------------------- reconciliation and the estimand
+
+
+def test_reconciliation_records_the_user_and_refuses_an_unlock_that_scored(tmp_path, monkeypatch):
+    import getpass
+
+    _stray_unlocks("2026-10-15T01:47:00Z", "2026-10-15T02:31:00Z")
+    event = final_scoring.reconcile_audit("2026-10-15T01:47:00Z", "test fixture")
+    assert event["user"] == getpass.getuser()
+    final_scoring.default_out_dir().mkdir(parents=True, exist_ok=True)
+    (final_scoring.default_out_dir() / "locked_test-full-real-X.json").write_text(
+        json.dumps({"unlock_utc": "2026-10-15T02:31:00Z"}))
+    with pytest.raises(final_scoring.LedgerError, match="it scored"):
+        final_scoring.reconcile_audit("2026-10-15T02:31:00Z", "claims it scored nothing")
+
+
+def test_primary_estimand_refuses_a_half_scored_outside_the_container(tmp_path, monkeypatch):
+    _, val, locked = _pair(tmp_path, monkeypatch, _candidates(tmp_path))
+    monkeypatch.setattr(final_scoring, "ISOLATION", "docker")
+    with pytest.raises(ValueError, match="isolation"):
+        final_scoring.primary_estimand(val, locked, n_resamples=20)

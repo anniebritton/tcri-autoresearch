@@ -53,6 +53,11 @@ def cmd_prepare(args: argparse.Namespace) -> None:
 
 
 def cmd_score(args: argparse.Namespace) -> None:
+    if args.isolation == "process":
+        print("warning: process isolation is a development tool, not a boundary; "
+              "every reported result is scored with --isolation docker")
+    else:
+        sandbox.require_current_runner()
     evaluator = Evaluator(null_replicate=args.null_replicate)
     evaluator.prepare()
     result = evaluator.score_candidate(Path(args.candidate), isolation=args.isolation)
@@ -78,7 +83,7 @@ def _workdir(args: argparse.Namespace, arm: str) -> Path:
 def cmd_scripted_search(args: argparse.Namespace) -> None:
     results = scripted_search.run(
         budget=args.budget, workdir=_workdir(args, "scripted"), patience=args.patience,
-        evaluator=Evaluator(null_replicate=args.null_replicate),
+        evaluator=Evaluator(null_replicate=args.null_replicate), isolation="docker", resume=args.resume,
     )
     scored = [item for item in results if item.score is not None]
     print(f"queries: {len(results)}  scored: {len(scored)}")
@@ -89,32 +94,32 @@ def cmd_scripted_search(args: argparse.Namespace) -> None:
 
 def cmd_agent_loop(args: argparse.Namespace) -> None:
     workdir = _workdir(args, "agent")
+    # Before the manifest, so a refused restart leaves the workdir untouched.
+    loop_module.refuse_unless_resuming(workdir / "attempts.jsonl", args.resume)
     backend = loop_module.make_backend(args.backend, model=args.model, workdir=workdir)
-    isolation = args.isolation or ("docker" if args.backend == "headless" else "process")
-    if args.backend == "headless" and isolation != "docker":
-        raise SystemExit("the headless backend scores candidates in the runner container only")
-    if isolation == "docker":
-        workdir.mkdir(parents=True, exist_ok=True)
-        manifest = {
-            "null_replicate": args.null_replicate,
-            "backend": backend.name,
-            "model": getattr(backend, "model", None),
-            "isolation": isolation,
-            "iterations_requested": args.iterations,
-            "sandbox": sandbox.describe(),
-            "contract_sha256": hashlib.sha256(getattr(backend, "contract", "").encode()).hexdigest(),
-            "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        }
-        with (workdir / "manifests.jsonl").open("a") as handle:
-            handle.write(json.dumps(manifest, sort_keys=True) + "\n")
+    workdir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "null_replicate": args.null_replicate,
+        "backend": backend.name,
+        "model": getattr(backend, "model", None),
+        "isolation": "docker",
+        "iterations_requested": args.iterations,
+        "resume": args.resume,
+        "sandbox": sandbox.describe(),
+        "contract_sha256": hashlib.sha256(getattr(backend, "contract", "").encode()).hexdigest(),
+        "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    with (workdir / "manifests.jsonl").open("a") as handle:
+        handle.write(json.dumps(manifest, sort_keys=True) + "\n")
     attempts = loop_module.run(
         iterations=args.iterations,
         workdir=workdir,
         backend=backend,
         evaluator=Evaluator(null_replicate=args.null_replicate),
-        isolation=isolation,
+        isolation="docker",
         max_consecutive_failures=args.max_consecutive_failures,
         patience=args.patience,
+        resume=args.resume,
     )
     scored = [item for item in attempts if item.score is not None]
     print(f"iterations: {len(attempts)}  scored: {len(scored)}  backend: {backend.name}")
@@ -182,16 +187,20 @@ def cmd_score_final(args: argparse.Namespace) -> None:
         candidates[name] = Path(path)
     out_dir = Path(args.out_dir) if args.out_dir else final_scoring.default_out_dir()
     locked = args.partition in config.LOCKED_PARTITIONS
+    null = args.null_replicate
+    label_set = "real" if null is None else f"null-{null}"
 
     def run() -> dict:
+        # Before the unlock, so a session that could not complete, or a refused
+        # repeat, leaves no unlock record.
+        final_scoring.check_ready(Evaluator, args.partition, null)
         if locked:
-            # Before the unlock, so a refused repeat leaves no unlock record.
-            final_scoring.check_locked(candidates, args.partition, args.fit_variant, "real", out_dir)
-        evaluator = Evaluator(allow_locked=locked, unlock_reason=args.unlock_reason if locked else None)
+            final_scoring.check_locked(candidates, args.partition, args.fit_variant, label_set, out_dir)
+        evaluator = Evaluator(allow_locked=locked, unlock_reason=args.unlock_reason if locked else None,
+                              null_replicate=null)
         evaluator.prepare()
         return final_scoring.score_final(
-            evaluator, candidates, args.partition, fit_variant=args.fit_variant,
-            isolation=args.isolation, out_dir=out_dir,
+            evaluator, candidates, args.partition, fit_variant=args.fit_variant, out_dir=out_dir,
         )
 
     if locked:
@@ -278,21 +287,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     score = subparsers.add_parser("score", help="score one candidate file")
     score.add_argument("candidate")
-    score.add_argument("--isolation", default="process", choices=["process", "docker"])
+    score.add_argument("--isolation", default="process", choices=["process", "docker"],
+                       help="process is a development tool; reported results use docker")
     score.set_defaults(func=cmd_score)
 
-    scripted = subparsers.add_parser("scripted-search", help="run the non-agent comparator arm")
+    resume_help = "continue the run logged in the workdir instead of refusing to start there"
+    scripted = subparsers.add_parser("scripted-search", help="run the non-agent comparator arm (runner container)")
     scripted.add_argument("--budget", type=int, default=config.MAX_ROUNDS)
     scripted.add_argument("--patience", type=int, default=config.PATIENCE_ROUNDS,
                           help="stop after this many queries without a Ladder improvement (0 disables)")
     scripted.add_argument("--workdir", default=None, help="default runs/scripted, or runs/null-<k>/scripted")
+    scripted.add_argument("--resume", action="store_true", help=resume_help)
     scripted.set_defaults(func=cmd_scripted_search)
 
-    agent = subparsers.add_parser("agent-loop", help="run the autoresearch loop")
-    agent.add_argument("--iterations", type=int, default=10)
+    agent = subparsers.add_parser("agent-loop", help="run the autoresearch loop (runner container)")
+    agent.add_argument("--iterations", type=int, default=10, help="total attempts in the run, resumed ones included")
     agent.add_argument("--backend", default="stub", choices=["stub", "headless"])
-    agent.add_argument("--isolation", default=None, choices=["process", "docker"],
-                       help="candidate scoring boundary; headless runs always use docker")
+    agent.add_argument("--resume", action="store_true", help=resume_help)
     agent.add_argument("--patience", type=int, default=config.PATIENCE_ROUNDS,
                        help="stop after this many rounds without a Ladder improvement (0 disables)")
     agent.add_argument("--max-consecutive-failures", type=int, default=3,
@@ -308,7 +319,7 @@ def build_parser() -> argparse.ArgumentParser:
     for sub in (score, scripted, agent):
         sub.add_argument("--null-replicate", type=int, default=None, metavar="N", help=null_help)
 
-    demo = subparsers.add_parser("split-demo", help="fixed baseline under three splits of the fitting period")
+    demo = subparsers.add_parser("split-demo", help="fixed baseline under three splits of the fitting period (in process)")
     demo.set_defaults(func=cmd_split_demo)
 
     capture_parser = subparsers.add_parser("capture", help="versioned capture of the NHC real-time sources")
@@ -325,12 +336,13 @@ def build_parser() -> argparse.ArgumentParser:
     realtime_parser.set_defaults(func=cmd_build_realtime)
 
     final = subparsers.add_parser("score-final", help="score frozen final candidates on one partition")
-    final.add_argument("--partition", required=True, choices=sorted(config.PARTITIONS))
+    final.add_argument("--partition", required=True, choices=sorted({*config.PARTITIONS, *config.REALTIME_PARTITIONS}),
+                       help="prospective is refused until PROSPECTIVE_FREEZE_UTC is set; always scored in the runner container")
     final.add_argument("--candidate", action="append", default=[], help="NAME=PATH of a selected candidate")
     final.add_argument("--baseline", default=str(config.REPO_ROOT / "candidates" / "baseline.py"))
     final.add_argument("--fit-variant", default="full", choices=["full", "modern"])
-    final.add_argument("--isolation", default=None, choices=["process", "docker"],
-                       help="default: docker for locked partitions, process otherwise")
+    final.add_argument("--null-replicate", type=int, default=None, metavar="N",
+                       help="score a null run's selected candidate on null-label replicate N (historical partitions)")
     final.add_argument("--unlock-reason", default=None, help="required for a locked partition")
     final.add_argument("--out-dir", default=None, help="default: final-scoring/ beside the unlock audit")
     final.set_defaults(func=cmd_score_final)
@@ -349,7 +361,7 @@ def build_parser() -> argparse.ArgumentParser:
     estimand.add_argument("--out", default=None)
     estimand.set_defaults(func=cmd_estimand)
 
-    floor = subparsers.add_parser("floor-simulation", help="set the prospective floors from fitting data only")
+    floor = subparsers.add_parser("floor-simulation", help="set the prospective floors from fitting data only (frozen baseline, process isolation)")
     floor.add_argument("--candidate", default=str(config.REPO_ROOT / "candidates" / "baseline.py"))
     floor.add_argument("--workers", type=int, default=4)
     floor.add_argument("--replicates", type=int, default=1000)

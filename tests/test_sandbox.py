@@ -7,6 +7,7 @@ The audit tests run anywhere. The container tests need Docker and the built imag
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -196,12 +197,18 @@ def _images_available() -> bool:
         return False
 
 
-docker = pytest.mark.skipif(not _images_available(), reason="docker or sandbox images unavailable")
+# Container tests start containers, and some reach the network through the egress
+# proxy, so they run only when asked for (see conftest.py). Docker is not even queried
+# otherwise.
+OPTED_IN = os.environ.get("TCRI_DOCKER_TESTS") == "1"
+docker = pytest.mark.skipif(
+    not (OPTED_IN and _images_available()), reason="set TCRI_DOCKER_TESTS=1 with the sandbox images built"
+)
 # Runner tests need an image built from this checkout's runner; a stale image is reported
 # by `sandbox.require_current_runner` wherever scoring would use it.
 runner = pytest.mark.skipif(
-    not (_images_available() and sandbox.runner_is_current()),
-    reason="runner image unavailable or built from an older candidate_runner.py; run `tcri sandbox-build`",
+    not (OPTED_IN and _images_available() and sandbox.runner_is_current()),
+    reason="set TCRI_DOCKER_TESTS=1 with a runner image built from this candidate_runner.py",
 )
 
 
@@ -334,7 +341,8 @@ def test_agent_shell_has_no_second_session_on_path():
 @runner
 def test_runner_cannot_return_a_symlink_to_a_host_file():
     """Review finding: a planted symlink at the output path was followed on the host."""
-    host_file = Path.home() / ".tcri" / "symlink-probe.npy"
+    # A host file outside the container's mount, beside the redirected scratch root.
+    host_file = config.SANDBOX_SCRATCH_ROOT.parent / "symlink-probe.npy"
     host_file.parent.mkdir(parents=True, exist_ok=True)
     np.save(host_file, np.full(3, 0.25))
     candidate_source = (

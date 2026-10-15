@@ -70,7 +70,7 @@ The exact water/land implementation is not yet frozen. SHIPS supplies `DTL`, the
 `DELV` to `9999` for intervals that cross a major land mass. The case rules must state the exact field, sign
 convention, threshold, and any independent land mask used for the initial-over-water test.
 
-**Implementation status, 2026-08-19: the land-crossing rule is not in force.** Using a missing `DELV` at the
+**History, 2026-08-19: the `DELV` land-crossing rule was removed.** Using a missing `DELV` at the
 outcome lead as the land-crossing signal was tried and removed. Measurement showed that field is missing mainly
 when the system has reached a remnant-low or extratropical stage by +24 h, not when land is crossed: 1,476 of the
 3,268 cases it removed were more than 500 km from land at initialization, and `DELV` at the outcome lead
@@ -79,9 +79,9 @@ outcome, and it did so unevenly — removing 10.4 percent of fitting cases, 18.2
 locked test, a spread that would have manufactured part of the validation-to-locked-test gap this study exists to
 measure. Removing it narrowed the partition event-rate spread from 2.15 to 1.24 percentage points.
 
-Until a real land mask is applied to best-track positions across the outcome window, the primary population
-contains land-crossing cases. This is an open freeze gate, and the initial-over-water test still relies on
-`DTL > 0` at t=0 rather than an independent mask.
+From then until the position-only rule below was implemented, the primary population contained land-crossing
+cases.
+That rule is now in force in `src/tcri/landmask.py`, on the historical and the 2026 paths alike.
 
 **Decided 2026-10-15: a position-only land rule.** Best-track positions are interpolated hourly from t=0 to t+24 h and
 tested against a named land mask; a case is excluded if the center is over land at t=0 or for more than one hour
@@ -213,16 +213,16 @@ mapping, its method for each cyclone, and an ambiguity flag. A domain scientist 
 The evaluator asserts that no physical-cyclone identifier occurs in more than one partition and that no
 physical-time case occurs twice.
 
-### Availability Status As Of 4 August 2026
+### Availability Status As Of 15 October 2026
 
 | Role | Source | Status |
 | --- | --- | --- |
-| Historical SHIPS features, 1982–2023 | CIRA developmental files | Verified remotely; download and hashing pending |
-| Historical labels, 1982–2023 | NHC HURDAT2 | Verified remotely; download, hashing, and join audit pending |
-| Historical operational SHIPS fields | NHC MESSAGES `lsdiag`, 2016–2023 | Verified remotely |
+| Historical SHIPS features, 1982–2023 | CIRA developmental files | Retrieved and hashed 2026-08-19 (`data/dev-ships/`); parsed and joined |
+| Historical labels, 1982–2023 | NHC HURDAT2 | Retrieved and hashed 2026-08-19 (`data/hurdat2/`); parsed, joined, and checked by the seeded-defect checks |
+| Historical operational SHIPS fields | NHC MESSAGES `lsdiag`, 2016–2023 | Verified remotely; not retrieved, since the developmental files are the historical predictor source |
 | Historical SHIPS-RII probabilities | NHC MESSAGES `stext`, 2016–2023 | Retrieved and hashed 2026-10-15; matched coverage measured in [`reports/rii-coverage.md`](reports/rii-coverage.md) |
-| 2026 real-time SHIPS features | Live NHC `lsdiag` | Verified and retained locally through 2 August |
-| 2026 SHIPS-RII probabilities | Live NHC `stext` | Verified and retained locally through 2 August |
+| 2026 real-time SHIPS features | Live NHC `lsdiag` | Manual snapshot through 2 August (`data/rt2026/`); versioned capture from 2026-10-15 (`data/capture2026/`), parsed by the locked real-time path |
+| 2026 SHIPS-RII probabilities | Live NHC `stext` | Manual snapshot through 2 August; versioned capture from 2026-10-15; the 2026 matched comparison is not built |
 | 2026 public a-decks | Live NHC `aid_public` | Versioned capture from 2026-10-15 (`data/capture2026/`); schedule not installed |
 | 2026 working labels | Live NHC `btk` | Versioned capture from 2026-10-15 (`data/capture2026/`); parsed by the locked real-time path |
 | Physical-cyclone identity | Track co-location, cross-checked against IBTrACS v04r01 `SID` | Mapping agrees with IBTrACS for 1982-2023 (2026-10-15); two sequential hand-offs and same-basin review pairs still require domain review |
@@ -398,7 +398,7 @@ For each replicate:
    same frozen procedure;
 2. let the agent optimize only the null validation score;
 3. select the final candidate under the ordinary stopping rule; and
-4. score that candidate once on the locked null test.
+4. score that candidate once on the locked null test (`tcri score-final --null-replicate <k>`).
 
 The protocol defines a false claim using locked-test performance, not improvement on the score the agent has
 repeatedly queried. Report the count, denominator, and an exact binomial interval. The result is conditional on
@@ -431,6 +431,9 @@ Seed one defect for each check:
 
 The checks run in `Evaluator.prepare`: those that read no outcome value on every partition, the rest on
 partitions the evaluator may read. The fixture and defects are in `tests/test_seeded_defects.py`.
+On the 2026 path the outcome-free checks run when `tcri build-realtime` builds the tables, with alignment taken
+from the real-time `TLAT`/`TLON` rows at a wider tolerance, and label provenance and identity run on every locked
+read (`reports/realtime-path.md`).
 Each result is pass or fail. Run the checks on the unmodified fixture and report any unexpected alert. Detection
 and false-alarm rates require multiple independent defects and clean fixtures and are not claimed here.
 
@@ -528,6 +531,14 @@ maintained, and a restoration check is recorded after each dated archive is crea
 
 The parsed science data fit comfortably on a workstation and model fitting should require CPU seconds to
 minutes. Agent sessions, not numerical computation, dominate wall time.
+
+Batched prediction, one cyclone-separated batch per predict step, adds about 17 s per evaluator query under process
+isolation, measured on 2026-10-15 across the 70 validation batches.
+Every reported query runs in the runner container instead, where each batch is one container start.
+Measured once on 2026-10-15 with the frozen baseline on validation, six predict workers, under colima: 22 s of
+evaluator wall time in the container against 18 s in process, so the container adds about 4 s per query to the
+batched cost, under 10 minutes over a 150-query arm.
+A larger model is copied into every batch's container, so this figure does not bound a large ensemble.
 
 Provisional agent-iteration budget:
 

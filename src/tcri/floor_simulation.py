@@ -26,7 +26,9 @@ Three steps:
    every one of several independent simulation seeds.
 
 Validation, locked, and prospective data are never read: the only partition requested
-from the evaluator is `fit`.
+from the evaluator is `fit`. The candidate is the frozen baseline, written by the
+investigators, so the folds run under `process` isolation; the container boundary
+guards against an adversarial candidate, which this is not.
 """
 
 from __future__ import annotations

@@ -66,9 +66,10 @@ def test_partition_boundaries_match_protocol():
     seasons = pd.Series([1982, 2015, 2016, 2020, 2021, 2023, 2024, 2026])
     assigned = cases.assign_partition(seasons).tolist()
     assert assigned[:6] == ["fit", "fit", "validation", "validation", "locked_test", "locked_test"]
-    # 2024 and 2025 belong to no partition and must not silently join one.
+    # 2024 and 2025 belong to no partition and must not silently join one. 2026 cases
+    # come from the real-time path, which assigns them by genesis time, not season.
     assert pd.isna(assigned[6])
-    assert assigned[7] == "prospective"
+    assert pd.isna(assigned[7])
 
 
 def test_partition_integrity_rejects_a_straddling_cyclone():
@@ -297,9 +298,18 @@ def test_misaligned_descriptor_column_raises():
 
 def test_outcome_lead_delv_is_not_used_for_eligibility():
     """The land-crossing filter conditioned the population on the outcome."""
-    assert cases.LAND_CROSSING_FIELD is None
-    source = Path("src/tcri/cases.py").read_text()
-    assert "DELV_h+024" not in source.split("LAND_CROSSING_FIELD = None")[1]
+    import ast
+
+    from tcri import landmask
+
+    for module in (cases, landmask):
+        tree = ast.parse(Path(module.__file__).read_text())
+        docstrings = {id(node.body[0].value) for node in ast.walk(tree)
+                      if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef))
+                      and node.body and isinstance(node.body[0], ast.Expr)}
+        used = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)
+                and isinstance(node.value, str) and "DELV" in node.value and id(node) not in docstrings]
+        assert used == [], f"{module.__name__} names DELV in code"
 
 
 def test_static_check_allows_slashes_in_docstrings_only(tmp_path):

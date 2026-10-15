@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import json
 import random
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from tcri import nulls
+from tcri.agent_loop import code_sha256, kept_code, read_log, refuse_unless_resuming, restore_ladder
 from tcri.evaluator import Evaluator, Ladder
 
 SEED = 20260819
@@ -120,6 +121,7 @@ class Query:
     released: float | None = None
     ladder_improved: bool = False
     null_replicate: int | None = None
+    code_sha256: str = ""
 
 
 def sample_params(rng: random.Random) -> dict:
@@ -130,21 +132,44 @@ def sample_params(rng: random.Random) -> dict:
     return params
 
 
-def run(budget: int, workdir: Path, evaluator: Evaluator | None = None, patience: int | None = None) -> list[Query]:
-    """Run the scripted search and append each query to a JSONL log."""
+def run(
+    budget: int, workdir: Path, evaluator: Evaluator | None = None, patience: int | None = None,
+    isolation: str = "docker", resume: bool = False, timeout_seconds: int = 600,
+) -> list[Query]:
+    """Run the scripted search up to `budget` queries in total, appending each to a JSONL log.
+
+    A workdir that already holds a log is refused unless `resume` is set. Resuming
+    replays the seeded draws against the logged parameters, checks every kept candidate
+    against its logged hash, and rescores the Ladder best to restore the Ladder.
+    """
     evaluator = evaluator or Evaluator()
-    evaluator.prepare()
-    workdir.mkdir(parents=True, exist_ok=True)
     log_path = workdir / "scripted_search.jsonl"
+    refuse_unless_resuming(log_path, resume)
+    evaluator.prepare()
+    if isolation == "docker":
+        from tcri import sandbox
+
+        sandbox.require_current_runner()
+    workdir.mkdir(parents=True, exist_ok=True)
     nulls.assert_log_matches(log_path, evaluator.null_replicate)
     rng = random.Random(SEED)
 
-    results: list[Query] = []
+    known = {item.name for item in fields(Query)}
+    results = [Query(**{k: v for k, v in record.items() if k in known}) for record in read_log(log_path)]
+    for position, query in enumerate(results):
+        if query.index != position or sample_params(rng) != query.params:
+            raise RuntimeError(f"{log_path} does not replay from seed {SEED}; it cannot be resumed")
+        kept_code(workdir, query.index, query.code_sha256)
     # The scripted arm selects through the same Ladder as the agent arm, so both
     # arms' final candidates are chosen by one rule: the last significant improvement.
     ladder = Ladder()
+    improved = [q for q in results if q.ladder_improved]
+    if improved:
+        best = improved[-1]
+        restore_ladder(ladder, evaluator, workdir / f"candidate_{best.index:04d}.py", best.score, best.released,
+                       timeout_seconds, isolation)
     with log_path.open("a") as log:
-        for index in range(budget):
+        for index in range(len(results), budget):
             # The same stopping rule as the agent arm, so arms differ only in how they search.
             if patience and index >= patience and not any(q.ladder_improved for q in results[-patience:]):
                 (workdir / "stopped.json").write_text(json.dumps(
@@ -152,9 +177,14 @@ def run(budget: int, workdir: Path, evaluator: Evaluator | None = None, patience
                     indent=2) + "\n")
                 break
             params = sample_params(rng)
+            code = TEMPLATE.format(params=params)
             candidate = workdir / f"candidate_{index:04d}.py"
-            candidate.write_text(TEMPLATE.format(params=params))
-            outcome = evaluator.score_candidate(candidate)
+            # Never overwrite a kept candidate. One left by an interrupted query is
+            # the same seeded draw, so it is scored as it stands.
+            if not (candidate.exists() and candidate.read_text() == code):
+                with candidate.open("x") as handle:
+                    handle.write(code)
+            outcome = evaluator.score_candidate(candidate, timeout_seconds=timeout_seconds, isolation=isolation)
             step = ladder.submit(outcome.case_losses) if outcome.status == "ok" else None
             query = Query(
                 index=index,
@@ -165,6 +195,7 @@ def run(budget: int, workdir: Path, evaluator: Evaluator | None = None, patience
                 released=step.released if step else None,
                 ladder_improved=bool(step and step.improved),
                 null_replicate=evaluator.null_replicate,
+                code_sha256=code_sha256(code),
             )
             results.append(query)
             log.write(json.dumps(asdict(query)) + "\n")

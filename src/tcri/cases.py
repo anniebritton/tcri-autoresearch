@@ -41,7 +41,6 @@ from tcri import config, landmask
 # whose best-track center is over land at t=0, or over land for more than one hour
 # of the outcome window, against Natural Earth 1:10m land. It never looks at the
 # system's stage or intensity inside the window.
-LAND_CROSSING_FIELD = None
 
 # The SHIPS DTL field is no longer an eligibility test. No source supports DTL > 0 as
 # an over-water test, and DTL measures distance to major land only. It remains a

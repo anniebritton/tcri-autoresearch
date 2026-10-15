@@ -219,7 +219,3 @@ def _finish(record: StextRecord, value: float | None, missing: str | None) -> St
     record.status = "ok" if value is not None else "missing_probability"
     record.reason = missing or ""
     return record
-
-
-def parse_directory(directory: Path) -> list[StextRecord]:
-    return [parse_file(path) for path in sorted(directory.glob("*_ships.txt"))]
