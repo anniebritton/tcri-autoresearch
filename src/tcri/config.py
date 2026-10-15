@@ -83,6 +83,13 @@ MODERN_ERA_START = 2001
 PROSPECTIVE_TARGET_HALF_WIDTH = 0.01
 PROSPECTIVE_MIN_EVENTS = 10
 
+# Floors from the fitting-period subsampling simulation (`tcri floor-simulation`;
+# agu-26/reports/floor-simulation.md): the smallest simulated grid points from which the
+# expected half-width stays at or below PROSPECTIVE_TARGET_HALF_WIDTH. A skill claim
+# needs both, and the declared 10-event convention is the weaker of the event floors.
+PROSPECTIVE_SIMULATED_MIN_EVENTS = 60
+PROSPECTIVE_MIN_CYCLONES = 50
+
 # Every search run, agent, null, or scripted: at most this many rounds, stopping early
 # after this many consecutive rounds without a Ladder improvement.
 MAX_ROUNDS = 150
@@ -128,6 +135,14 @@ UNLOCK_ENV_VAR = "TCRI_UNLOCK_LOCKED_PARTITION"
 UNLOCK_AUDIT_PATH = Path(
     os.environ.get("TCRI_UNLOCK_AUDIT_PATH", Path.home() / ".tcri" / "unlock-audit.jsonl")
 )
+
+# Final scoring writes a ledger and its outputs beside the unlock audit, outside the
+# repository for the same reason: the agent's working tree must hold neither locked
+# case-level predictions nor the record that guards against scoring them twice.
+FINAL_SCORING_LEDGER_PATH = Path(
+    os.environ.get("TCRI_FINAL_SCORING_LEDGER_PATH", UNLOCK_AUDIT_PATH.parent / "final-scoring-ledger.jsonl")
+)
+FINAL_SCORING_DIR = UNLOCK_AUDIT_PATH.parent / "final-scoring"
 
 # `lsdiag` missing-value sentinel.
 MISSING_SENTINEL = 9999

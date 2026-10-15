@@ -17,5 +17,7 @@ here — the difference is only that this directory is not auto-loaded.
   found, known limitations carried forward, and an explicit list of what the pilot does not establish.
 * [`methods-basis.md`](methods-basis.md) — every non-agent method, its verified peer-reviewed or operational
   basis, whether that basis covers our use, and the changes required before the protocol freezes.
+* [`floor-simulation.md`](floor-simulation.md) — the fitting-period subsampling simulation that sets the
+  prospective event and cyclone floors.
 
 None of these opens the locked historical test or the prospective test.

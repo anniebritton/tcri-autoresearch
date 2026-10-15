@@ -109,6 +109,57 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
         print(f"best score: {best.score} at attempt {best.index}")
 
 
+def cmd_score_final(args: argparse.Namespace) -> None:
+    from tcri import final_scoring
+
+    candidates = {"baseline": Path(args.baseline)}
+    for item in args.candidate:
+        name, _, path = item.partition("=")
+        if not path or name == "baseline":
+            raise SystemExit("--candidate takes NAME=PATH, and NAME may not be 'baseline'")
+        candidates[name] = Path(path)
+    locked = args.partition in config.LOCKED_PARTITIONS
+    evaluator = Evaluator(allow_locked=locked, unlock_reason=args.unlock_reason if locked else None)
+    evaluator.prepare()
+    record = final_scoring.score_final(
+        evaluator, candidates, args.partition, fit_variant=args.fit_variant,
+        isolation=args.isolation, out_dir=Path(args.out_dir) if args.out_dir else None,
+    )
+    out_dir = Path(args.out_dir) if args.out_dir else config.FINAL_SCORING_DIR
+    print(f"written: {out_dir / f'{args.partition}-{args.fit_variant}.json'}")
+    if record["failures"]:
+        print("failures:", json.dumps(record["failures"], indent=2))
+
+
+def cmd_estimand(args: argparse.Namespace) -> None:
+    from tcri import final_scoring
+
+    result = final_scoring.primary_estimand(Path(args.validation), Path(args.locked), args.threshold)
+    text = json.dumps(result, indent=2)
+    if args.out:
+        Path(args.out).write_text(text + "\n")
+    print(text)
+
+
+def cmd_floor_simulation(args: argparse.Namespace) -> None:
+    from tcri import floor_simulation
+
+    evaluator = Evaluator()
+    evaluator.prepare()
+    oos = floor_simulation.out_of_sample(evaluator, Path(args.candidate), workers=args.workers)
+    result = floor_simulation.simulate(
+        oos["candidate"], oos["reference"], oos["y"], oos["clusters"],
+        replicates=args.replicates, n_resamples=args.resamples,
+    )
+    result["candidate"] = args.candidate
+    result["fold_scheme"] = "leave-one-season-out over fitting seasons"
+    text = json.dumps(result, indent=2)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(text + "\n")
+    print(text)
+
+
 def cmd_sandbox_build(args: argparse.Namespace) -> None:
     print(json.dumps(sandbox.build_images(), indent=2))
     sandbox.ensure_egress()
@@ -158,6 +209,31 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--model", default=None)
     agent.add_argument("--workdir", default=str(config.RUNS_DIR / "agent"))
     agent.set_defaults(func=cmd_agent_loop)
+
+    final = subparsers.add_parser("score-final", help="score frozen final candidates on one partition")
+    final.add_argument("--partition", required=True, choices=sorted(config.PARTITIONS))
+    final.add_argument("--candidate", action="append", default=[], help="NAME=PATH of a selected candidate")
+    final.add_argument("--baseline", default=str(config.REPO_ROOT / "candidates" / "baseline.py"))
+    final.add_argument("--fit-variant", default="full", choices=["full", "modern"])
+    final.add_argument("--isolation", default="process", choices=["process", "docker"])
+    final.add_argument("--unlock-reason", default=None, help="required for a locked partition")
+    final.add_argument("--out-dir", default=None, help=f"default {config.FINAL_SCORING_DIR}")
+    final.set_defaults(func=cmd_score_final)
+
+    estimand = subparsers.add_parser("estimand", help="primary difference of differences from two score-final runs")
+    estimand.add_argument("--validation", required=True, help="validation .npz from score-final")
+    estimand.add_argument("--locked", required=True, help="locked-test .npz from score-final")
+    estimand.add_argument("--threshold", type=int, default=config.RI_THRESHOLD_KT)
+    estimand.add_argument("--out", default=None)
+    estimand.set_defaults(func=cmd_estimand)
+
+    floor = subparsers.add_parser("floor-simulation", help="set the prospective floors from fitting data only")
+    floor.add_argument("--candidate", default=str(config.REPO_ROOT / "candidates" / "baseline.py"))
+    floor.add_argument("--workers", type=int, default=4)
+    floor.add_argument("--replicates", type=int, default=200)
+    floor.add_argument("--resamples", type=int, default=2000)
+    floor.add_argument("--out", default=None)
+    floor.set_defaults(func=cmd_floor_simulation)
 
     build_sandbox = subparsers.add_parser("sandbox-build", help="build the sandbox images and start the egress proxy")
     build_sandbox.set_defaults(func=cmd_sandbox_build)
