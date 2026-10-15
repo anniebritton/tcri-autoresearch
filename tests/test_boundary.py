@@ -216,15 +216,17 @@ def test_first_iteration_has_no_history():
 @pytest.mark.parametrize(
     "source",
     [
-        "import os\ndef fit_predict(a,b,c,d): return c[:,0]",
-        "import pathlib\ndef fit_predict(a,b,c,d): return c[:,0]",
-        "from subprocess import run\ndef fit_predict(a,b,c,d): return c[:,0]",
-        "import tcri.dataset\ndef fit_predict(a,b,c,d): return c[:,0]",
-        "def fit_predict(a,b,c,d):\n    f = open('/tmp/x')\n    return c[:,0]",
+        "import os\ndef predict(m,x,n): return x[:,0]",
+        "import pathlib\ndef predict(m,x,n): return x[:,0]",
+        "from subprocess import run\ndef predict(m,x,n): return x[:,0]",
+        "import tcri.dataset\ndef predict(m,x,n): return x[:,0]",
+        "def predict(m,x,n):\n    f = open('/tmp/x')\n    return x[:,0]",
         "def fit_predict(a,b,c,d):\n    p = 'agu-26/data/derived/cases.parquet'\n    return c[:,0]",
-        "import pandas as pd\ndef fit_predict(a,b,c,d):\n    return pd.read_parquet(x)",
-        "def fit_predict(a,b,c,d):\n    return __builtins__['open']",
-        "def fit_predict(a,b,c,d):\n    s = chr(47)\n    return c[:,0]",
+        "import pandas as pd\ndef predict(m,x,n):\n    return pd.read_parquet(x)",
+        "def predict(m,x,n):\n    return __builtins__['open']",
+        "def predict(m,x,n):\n    s = chr(47)\n    return x[:,0]",
+        "SEEN = []\ndef predict(m,x,n):\n    global SEEN\n    return x[:,0]",
+        "def fit(a,b,c):\n    k = 0\n    def inner():\n        nonlocal k\n    return k",
     ],
 )
 def test_static_check_rejects_escape_routes(tmp_path, source):
@@ -305,7 +307,7 @@ def test_static_check_allows_slashes_in_docstrings_only(tmp_path):
     from tcri.evaluator import static_check
 
     prose = tmp_path / "prose.py"
-    prose.write_text('"""A linear/boosted blend."""\n\ndef fit_predict(a, b, c, d):\n    """Fit/predict."""\n    return c\n')
+    prose.write_text('"""A linear/boosted blend."""\n\ndef predict(m, x, n):\n    """Fit/predict."""\n    return x\n')
     assert static_check(prose) is None
     path = tmp_path / "path.py"
     path.write_text('"""Doc."""\nP = "agu-26/data/derived/cases.parquet"\n')

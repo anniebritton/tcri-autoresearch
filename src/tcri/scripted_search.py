@@ -58,7 +58,7 @@ from sklearn.preprocessing import StandardScaler
 PARAMS = {params!r}
 
 
-def fit_predict(fit_x, fit_y, val_x, feature_names):
+def fit(fit_x, fit_y, feature_names):
     kind = PARAMS["kind"]
     if kind == "logistic":
         from sklearn.linear_model import LogisticRegression
@@ -101,7 +101,11 @@ def fit_predict(fit_x, fit_y, val_x, feature_names):
         )
 
     model.fit(fit_x, fit_y)
-    probabilities = model.predict_proba(val_x)[:, 1]
+    return model
+
+
+def predict(model, x, feature_names):
+    probabilities = model.predict_proba(x)[:, 1]
     return np.clip(probabilities, 1e-6, 1 - 1e-6)
 '''
 

@@ -138,7 +138,7 @@ def test_metadata_records_resolved_model_and_cost():
 
 
 def test_starting_code_is_ladder_best_else_baseline():
-    assert "def fit_predict" in starting_code([], {})
+    assert "def fit(" in starting_code([], {}) and "def predict(" in starting_code([], {})
     attempts = [
         Attempt(index=0, status="ok", score=0.07, rationale="", wall_seconds=0, released=0.07, ladder_improved=True),
         Attempt(index=1, status="ok", score=0.05, rationale="", wall_seconds=0, released=0.05, ladder_improved=True),
@@ -197,6 +197,12 @@ def _images_available() -> bool:
 
 
 docker = pytest.mark.skipif(not _images_available(), reason="docker or sandbox images unavailable")
+# Runner tests need an image built from this checkout's runner; a stale image is reported
+# by `sandbox.require_current_runner` wherever scoring would use it.
+runner = pytest.mark.skipif(
+    not (_images_available() and sandbox.runner_is_current()),
+    reason="runner image unavailable or built from an older candidate_runner.py; run `tcri sandbox-build`",
+)
 
 
 def _agent_shell(script: str, network: str = config.SANDBOX_NETWORK, proxy: bool = True) -> subprocess.CompletedProcess:
@@ -255,44 +261,46 @@ def test_agent_container_reaches_only_the_model_provider():
     assert allowed.stdout.startswith("reached"), allowed.stdout
 
 
-@docker
+@runner
 def test_runner_cannot_read_the_answer_key():
     """The pilot's exploit, with the static check bypassed: the file is simply not there."""
     case_table = config.DERIVED_DIR / "cases.parquet"
     candidate_source = (
         "import numpy as np\n"
-        "def fit_predict(fit_x, fit_y, val_x, feature_names):\n"
+        "def fit(fit_x, fit_y, feature_names):\n"
         f"    open({str(case_table)!r}, 'rb').read(1)\n"
-        "    return np.full(len(val_x), 0.5)\n"
+        "    return 0.5\n"
+        "def predict(model, x, feature_names):\n"
+        "    return np.full(len(x), model)\n"
     )
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         candidate = tmp_path / "candidate.py"
         candidate.write_text(candidate_source)
         bundle = tmp_path / "data.npz"
-        np.savez(bundle, fit_x=np.zeros((4, 2)), fit_y=np.zeros(4), val_x=np.zeros((3, 2)),
-                 feature_names=np.array(["a", "b"], dtype=object))
-        outcome = sandbox.run_candidate(candidate, bundle, tmp_path / "out.npy", 120, 1024)
+        np.savez(bundle, fit_x=np.zeros((4, 2)), fit_y=np.zeros(4), feature_names=np.array(["a", "b"], dtype=object))
+        outcome = sandbox.run_fit(candidate, bundle, tmp_path / "model.pkl", 120, 1024)
         assert outcome.returncode != 0
         assert "FileNotFoundError" in outcome.stderr
-        assert not (tmp_path / "out.npy").exists()
+        assert not (tmp_path / "model.pkl").exists()
 
 
-@docker
+@runner
 def test_runner_has_no_network():
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
         candidate = tmp_path / "candidate.py"
         candidate.write_text(
             "import numpy as np, socket\n"
-            "def fit_predict(fit_x, fit_y, val_x, feature_names):\n"
+            "def fit(fit_x, fit_y, feature_names):\n"
             "    socket.create_connection(('1.1.1.1', 443), timeout=5)\n"
-            "    return np.full(len(val_x), 0.5)\n"
+            "    return 0.5\n"
+            "def predict(model, x, feature_names):\n"
+            "    return np.full(len(x), model)\n"
         )
         bundle = tmp_path / "data.npz"
-        np.savez(bundle, fit_x=np.zeros((4, 2)), fit_y=np.zeros(4), val_x=np.zeros((3, 2)),
-                 feature_names=np.array(["a", "b"], dtype=object))
-        outcome = sandbox.run_candidate(candidate, bundle, tmp_path / "out.npy", 120, 1024)
+        np.savez(bundle, fit_x=np.zeros((4, 2)), fit_y=np.zeros(4), feature_names=np.array(["a", "b"], dtype=object))
+        outcome = sandbox.run_fit(candidate, bundle, tmp_path / "model.pkl", 120, 1024)
         assert outcome.returncode != 0
         assert "OSError" in outcome.stderr or "unreachable" in outcome.stderr.lower()
 
@@ -323,7 +331,7 @@ def test_agent_shell_has_no_second_session_on_path():
     assert completed.stdout.strip() == "none", completed.stdout
 
 
-@docker
+@runner
 def test_runner_cannot_return_a_symlink_to_a_host_file():
     """Review finding: a planted symlink at the output path was followed on the host."""
     host_file = Path.home() / ".tcri" / "symlink-probe.npy"
@@ -331,9 +339,11 @@ def test_runner_cannot_return_a_symlink_to_a_host_file():
     np.save(host_file, np.full(3, 0.25))
     candidate_source = (
         "import numpy as np, os\n"
-        "def fit_predict(fit_x, fit_y, val_x, feature_names):\n"
-        f"    os.symlink({str(host_file)!r}, '/io/predictions.npy')\n"
+        "def fit(fit_x, fit_y, feature_names):\n"
+        f"    os.symlink({str(host_file)!r}, '/io/model.pkl')\n"
         "    raise SystemExit(0)\n"
+        "def predict(model, x, feature_names):\n"
+        "    return np.full(len(x), 0.5)\n"
     )
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -343,8 +353,8 @@ def test_runner_cannot_return_a_symlink_to_a_host_file():
             bundle = tmp_path / "data.npz"
             np.savez(bundle, fit_x=np.zeros((4, 2)), fit_y=np.zeros(4), val_x=np.zeros((3, 2)),
                      feature_names=np.array(["a", "b"], dtype=object))
-            output = tmp_path / "out.npy"
-            sandbox.run_candidate(candidate, bundle, output, 120, 1024)
+            output = tmp_path / "model.pkl"
+            sandbox.run_fit(candidate, bundle, output, 120, 1024)
             assert not output.exists(), "a symlink planted by the candidate was followed on the host"
     finally:
         host_file.unlink(missing_ok=True)

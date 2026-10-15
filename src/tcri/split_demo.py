@@ -2,7 +2,11 @@
 
 Descriptive only (RESEARCHPLAN.md, "Split Demonstration"). It uses fitting-partition
 labels, runs no agent, and does not choose the core partition rule. The fixed model is
-`candidates/baseline.py`, scored out of fold with five folds under:
+`candidates/baseline.py`, scored out of fold with five folds under the three schemes
+below. It is fitted and applied in this process rather than through the candidate
+boundary: the baseline is fixed, evaluator-owned code whose prediction for a row
+depends on that row alone, so the batching that guards against cross-case linkage in
+arbitrary candidates changes nothing here. The schemes:
 
 * random case splitting, which lets adjacent cases from one cyclone sit on both sides;
 * random splitting grouped by physical cyclone; and
@@ -65,7 +69,8 @@ def run(evaluator: Evaluator | None = None) -> dict:
         predictions = np.empty(len(y))
         for k in range(FOLDS):
             held = fold == k
-            predictions[held] = baseline.fit_predict(x[~held], y[~held], x[held], evaluator.features)
+            model = baseline.fit(x[~held], y[~held], evaluator.features)
+            predictions[held] = baseline.predict(model, x[held], evaluator.features)
         losses[scheme] = (predictions - y) ** 2
 
     clusters = meta["physical_id"].to_numpy()

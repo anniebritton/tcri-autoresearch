@@ -7,7 +7,7 @@ Cameron et al. 2008 on few clusters). The floors are therefore set by asking, on
 fitting-period data only, how wide that interval is expected to be at a given number
 of events or cyclones.
 
-Two steps:
+Three steps:
 
 1. Out-of-sample forecasts on the fitting partition by leave-one-season-out: for each
    fitting season, the baseline candidate is refitted on the other seasons and
@@ -61,13 +61,16 @@ def out_of_sample(
     fit_x, fit_y, meta = evaluator.matrices("fit")
     seasons = meta["season"].to_numpy()
     basins = meta["basin"].astype(str).to_numpy()
+    clusters = meta["physical_id"].astype(str).to_numpy()
     candidate = np.full(len(fit_y), np.nan)
     reference = np.full(len(fit_y), np.nan)
 
     def fold(season: int) -> None:
         held = seasons == season
         train = ~held
-        p, failure = evaluator.predict(candidate_path, fit_x[train], fit_y[train], fit_x[held], isolation=isolation)
+        p, failure = evaluator.predict(
+            candidate_path, fit_x[train], fit_y[train], fit_x[held], clusters[held], isolation=isolation
+        )
         if failure is not None:
             raise RuntimeError(f"fold {season} failed: {failure.status} {failure.stderr_tail[-500:]}")
         candidate[held] = p
@@ -83,7 +86,7 @@ def out_of_sample(
         "candidate": candidate,
         "reference": reference,
         "y": fit_y,
-        "clusters": meta["physical_id"].astype(str).to_numpy(),
+        "clusters": clusters,
         "seasons": seasons,
         "basins": basins,
         "init_iso": meta["init_iso"].astype(str).to_numpy(),

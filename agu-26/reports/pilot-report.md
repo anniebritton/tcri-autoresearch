@@ -215,6 +215,36 @@ and an outcome was far likelier when its neighbour's was — 0.742 against a 0.0
 encoded basin, storm number, season, and time, four things the protocol says are not exposed. Rows are now
 permuted with a recorded seed before crossing the boundary.
 
+### Batched Prediction
+
+The permutation removed row order but not row content.
+A candidate still received every validation case in one call, and `day_of_year`, `init_lat`, `init_lon`, and `init_intensity_kt` are allowed features.
+For each case it could find the case one day later within a few degrees, which is the same storm, and read that case's initial intensity, which is its own 24-hour outcome.
+An adversarial review on 2026-10-15 measured it on validation with a candidate that fits nothing: Brier 0.0562 against the baseline's 0.0627, while the same candidate looking one day backward, which is legitimate persistence, scored 0.0819.
+The gain was leakage, it was reachable by the agent through `score_candidate`, and it would have survived on the locked test, where it would have corrupted the primary estimand instead of showing up as overfitting.
+
+The candidate contract is now two functions, `fit(fit_x, fit_y, feature_names)` returning a picklable model and `predict(model, x, feature_names)`.
+The evaluator fits once in one process, then predicts target cases in batches that each hold at most one case per physical cyclone, every batch in a fresh process that unpickles the model and sees only its own rows.
+Each cyclone's cases go to a random subset of the batches, so batch sizes are roughly equal and a small batch does not reveal that its members belong to long-lived storms.
+The cyclone grouping stays on the evaluator side.
+Validation splits into 70 batches of 38 to 64 cases.
+The same rule covers agent-loop scoring, final scoring, the floor simulation, and the scripted arm.
+
+Rescored on validation after the change, the forward-linking candidate gives 0.0764 and the backward one 0.0767, both slightly worse than the constant fitting-period mean (0.0757), since the only partners left in a batch are other storms, and the baseline is unchanged at 0.0627 because its prediction for a row depends on that row alone.
+`tests/test_batched_prediction.py` reproduces the leak on synthetic storms in a single call and shows it gains nothing through the runner, checks that no batch holds two cases of one cyclone, that predictions return to their own rows, and that state written in one batch is gone in the next.
+The static check also rejects `global` and `nonlocal`, but a mutable module-level list defeats that; the control is the fresh process.
+
+Cost, process isolation, 8-core workstation, baseline on validation:
+
+| Quantity | Before | After |
+|---|---|---|
+| Evaluator wall time, warm, three runs | 1.2-1.4 s | 17.5-19.7 s |
+| Evaluator wall time, first `tcri score` run | 8.0 s | 17.3 s |
+
+Almost all of the added time is 70 interpreter starts, each importing scikit-learn, six at a time.
+That adds roughly 17 s per query, about 40 minutes to a 150-query scripted arm, which is small beside agent session time.
+The container path starts one runner container per batch and was not timed, because the runner image must be rebuilt with `tcri sandbox-build` before it can run the new runner; until then scoring under `docker` refuses to start.
+
 ### The Score Itself Was A Label Channel
 
 Brier expands to `mean(p²) − 2·mean(p·y) + mean(y)`, so each query returns a chosen linear functional of the

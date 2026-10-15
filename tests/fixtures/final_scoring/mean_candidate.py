@@ -3,5 +3,9 @@
 import numpy as np
 
 
-def fit_predict(fit_x, fit_y, val_x, feature_names):
-    return np.full(len(val_x), float(np.mean(fit_y)))
+def fit(fit_x, fit_y, feature_names):
+    return float(np.mean(fit_y))
+
+
+def predict(model, x, feature_names):
+    return np.full(len(x), model)

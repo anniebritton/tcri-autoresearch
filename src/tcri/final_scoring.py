@@ -17,11 +17,26 @@ Rules that make the locked result auditable:
   file lock, before any prediction is made, so a session that crashes mid-scoring
   still consumes its one scoring; recovering from that is an investigator decision,
   recorded by hand, not a retry.
-* A missing ledger is refused when the unlock audit shows an earlier unlock: the
-  record of past scorings cannot be reset by deleting a file.
+* Every unlock in the audit must be accounted for in the ledger, either by the scoring
+  session that made it (its `unlock_utc`) or by an explicit `audit_reconciled` event
+  written by `tcri reconcile-audit`. An unaccounted unlock refuses locked scoring, so
+  the record of past scorings cannot be reset by deleting the ledger, and an unlock
+  that never reached scoring (a crash, a test) has to be acknowledged by name.
+* The CLI holds the ledger lock from its pre-check through the unlock and the
+  scoring, so concurrent sessions run one after another instead of each finding the
+  others' unlocks unaccounted.
 * The frozen baseline is scored once per partition, fit variant, and label set. Its
   predictions are stored beside the ledger and reused by later invocations (the
-  scripted arm, the null finals), so a second arm is not refused for sharing it.
+  scripted arm, the null finals), so a second arm is not refused for sharing it. A
+  selected candidate whose syntax tree equals the baseline's reuses the baseline's
+  predictions, so an arm that never beat the baseline can still be reported. A
+  baseline that failed is recorded, and later arms are refused with that reason.
+* The ledger is a local file and so is the audit. The unlock audit is the
+  authoritative record: every unlock writes it. A different `HOME` or
+  `TCRI_UNLOCK_AUDIT_PATH` starts a second audit and ledger, and nothing here can
+  prevent that; it is detectable afterwards, because each scoring output records the
+  audit and ledger it was written under and its unlock time, which the canonical
+  audit would lack.
 * Locked outputs are never overwritten and never written inside the repository, and
   locked candidates run in the runner container unless the caller says otherwise.
 * The 25 and 35 kt sensitivity labels are always scored in the same pass as the 30 kt
@@ -39,6 +54,7 @@ import fcntl
 import hashlib
 import json
 import os
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -91,16 +107,74 @@ def _baseline_store(sha: str, partition: str, fit_variant: str, label_set: str) 
     return default_out_dir() / f"baseline-{sha[:16]}-{partition}-{fit_variant}-{label_set}.npz"
 
 
+_lock_depth = threading.local()
+
+
 @contextmanager
-def _ledger_lock():
+def ledger_lock():
+    """Exclusive lock on the ledger, re-entrant within one thread.
+
+    `flock` belongs to an open file, so a nested acquisition in the same thread would
+    wait on itself; the depth counter lets the CLI hold the lock around `score_final`,
+    which takes it again. Other threads and processes still wait.
+    """
+    depth = getattr(_lock_depth, "value", 0)
+    if depth:
+        _lock_depth.value = depth + 1
+        try:
+            yield
+        finally:
+            _lock_depth.value = depth
+        return
     lock = ledger_path().with_suffix(".lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
+        _lock_depth.value = 1
         try:
             yield
         finally:
+            _lock_depth.value = 0
             fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def _audit_unlocks() -> list[dict]:
+    return [r for r in _read_jsonl(config.UNLOCK_AUDIT_PATH) if r.get("event") == "locked_partition_unlock"]
+
+
+def unaccounted_unlocks(own_unlock_utc: str | None = None) -> list[dict]:
+    """Audit unlocks that no ledger event accounts for."""
+    ledger = _read_jsonl(ledger_path())
+    accounted = {r["unlock_utc"] for r in ledger if r.get("unlock_utc")}
+    accounted |= {r["audit_utc"] for r in ledger if r.get("event") == "audit_reconciled"}
+    if own_unlock_utc:
+        accounted.add(own_unlock_utc)
+    return [r for r in _audit_unlocks() if r.get("utc") not in accounted]
+
+
+def reconcile_audit(entry_utc: str, reason: str) -> dict:
+    """Acknowledge one prior audit unlock in the ledger, with a recorded reason.
+
+    The entry must exist in the audit and must not already be accounted for. This is
+    the investigator's statement that the unlock scored nothing; it is a record, not
+    an erasure, and the audit entry itself is untouched.
+    """
+    if not reason or not reason.strip():
+        raise ValueError("reconciling an audit entry requires a reason")
+    with ledger_lock():
+        matches = [r for r in _audit_unlocks() if r.get("utc") == entry_utc]
+        if not matches:
+            raise LedgerError(f"the unlock audit {config.UNLOCK_AUDIT_PATH} has no unlock at {entry_utc}")
+        if not any(r.get("utc") == entry_utc for r in unaccounted_unlocks()):
+            raise LedgerError(f"the unlock at {entry_utc} is already accounted for in {ledger_path()}")
+        event = {
+            "event": "audit_reconciled", "audit_utc": entry_utc, "audit_reason": matches[0].get("reason"),
+            "reason": reason.strip(), "audit_path": str(config.UNLOCK_AUDIT_PATH), "utc": _utc(),
+        }
+        ledger_path().parent.mkdir(parents=True, exist_ok=True)
+        with ledger_path().open("a") as handle:
+            handle.write(json.dumps(event, sort_keys=True) + "\n")
+    return event
 
 
 def check_locked(
@@ -109,30 +183,43 @@ def check_locked(
     fit_variant: str,
     label_set: str,
     out_dir: Path,
-    unlocks_this_session: int = 0,
+    own_unlock_utc: str | None = None,
 ) -> dict[str, str]:
-    """Refuse a locked scoring the ledger forbids; otherwise return `score` or `reuse` per candidate.
+    """Refuse a locked scoring the ledger forbids; otherwise plan each candidate.
 
-    Run once before the evaluator is unlocked, so a refused repeat leaves no unlock
-    record, and again under the ledger lock, counting that session's own unlock.
+    The plan is `score`, `reuse` (the baseline's stored predictions), or `baseline`
+    (a candidate identical to the baseline takes the baseline's predictions). Run once
+    before the evaluator is unlocked, so a refused repeat leaves no unlock record, and
+    again under the ledger lock, accounting for that session's own unlock.
     """
     repo = config.REPO_ROOT.resolve()
     if Path(out_dir).resolve().is_relative_to(repo):
         raise LockedPartitionError(f"locked outputs may not be written inside the repository ({repo})")
-    unlocks = [r for r in _read_jsonl(config.UNLOCK_AUDIT_PATH) if r.get("event") == "locked_partition_unlock"]
-    if not ledger_path().exists() and len(unlocks) > unlocks_this_session:
+    stray = unaccounted_unlocks(own_unlock_utc)
+    if stray:
+        state = "is missing" if not ledger_path().exists() else "does not account for them"
         raise LedgerError(
-            f"the unlock audit records {len(unlocks)} unlock(s) but the final-scoring ledger "
-            f"{ledger_path()} is missing; reconcile the record before scoring"
+            f"the unlock audit records {len(stray)} unlock(s) at {', '.join(r.get('utc', '?') for r in stray)} "
+            f"and the final-scoring ledger {ledger_path()} {state}; acknowledge each with "
+            "`tcri reconcile-audit --entry-utc <utc> --reason <text>` before scoring"
         )
+    ledger = _read_jsonl(ledger_path())
     started = {
         (r["code_hash"], r["partition"], r["fit_variant"], r["label_set"])
-        for r in _read_jsonl(ledger_path()) if r.get("event") == "final_scoring_started"
+        for r in ledger if r.get("event") == "final_scoring_started"
     }
+    failed = {
+        (r["code_hash"], r["partition"], r["fit_variant"], r["label_set"]): r.get("output")
+        for r in ledger if r.get("event") == "final_scoring_failed"
+    }
+    baseline_hash = code_hash(candidates["baseline"]) if "baseline" in candidates else None
+    baseline_key = (baseline_hash, partition, fit_variant, label_set)
     plan, repeats = {}, []
     for name, path in candidates.items():
         key = (code_hash(path), partition, fit_variant, label_set)
-        if key not in started:
+        if name != "baseline" and key[0] == baseline_hash:
+            plan[name] = "baseline"
+        elif key not in started:
             plan[name] = "score"
         elif name == "baseline":
             plan[name] = "reuse"
@@ -142,6 +229,12 @@ def check_locked(
         raise AlreadyScoredError(
             f"already scored on {partition} ({fit_variant} fit, {label_set} labels): "
             f"{', '.join(sorted(repeats))}; a locked partition is scored once per candidate"
+        )
+    if baseline_key in failed:
+        raise LedgerError(
+            f"the frozen baseline failed on {partition} ({fit_variant} fit, {label_set} labels) in "
+            f"{failed[baseline_key]}; no selected candidate can be compared with it there, so the "
+            "estimand is undefined and nothing further is scored"
         )
     return plan
 
@@ -181,30 +274,45 @@ def score_final(
         raise ValueError("only the real labels can be scored here")
     locked = partition in config.LOCKED_PARTITIONS
     isolation = isolation or ("docker" if locked else "process")
+    if isolation == "docker":
+        from tcri import sandbox
+
+        # Before any ledger entry: a stale image would fail, and so consume, every scoring.
+        sandbox.require_current_runner()
     out_dir = Path(out_dir or default_out_dir())
     stamp = _stamp()
     stem = out_dir / f"{partition}-{fit_variant}-{label_set}-{stamp}"
+    # The baseline goes first, so a candidate identical to it can take its predictions.
+    candidates = {"baseline": candidates["baseline"], **{k: v for k, v in candidates.items() if k != "baseline"}}
     hashes = {name: code_hash(path) for name, path in candidates.items()}
-    plan = {name: "score" for name in candidates}
+    plan = {name: "baseline" if name != "baseline" and hashes[name] == hashes["baseline"] else "score"
+            for name in candidates}
+    unlock_utc = getattr(evaluator, "unlock_utc", None)
 
     if locked:
         if not (evaluator.allow_locked and os.environ.get(config.UNLOCK_ENV_VAR)):
             raise LockedPartitionError(
                 f"partition {partition!r} is locked; final scoring needs the evaluator's recorded unlock"
             )
-        with _ledger_lock():
-            plan = check_locked(candidates, partition, fit_variant, label_set, out_dir, unlocks_this_session=1)
+        with ledger_lock():
+            plan = check_locked(candidates, partition, fit_variant, label_set, out_dir, own_unlock_utc=unlock_utc)
             if stem.with_suffix(".json").exists() or stem.with_suffix(".npz").exists():
                 raise FileExistsError(f"refusing to overwrite locked output {stem}")
             ledger_path().parent.mkdir(parents=True, exist_ok=True)
             with ledger_path().open("a") as handle:
+                # Accounts for this session's unlock even when every candidate is reused.
+                handle.write(json.dumps({
+                    "event": "final_scoring_session", "unlock_utc": unlock_utc, "partition": partition,
+                    "fit_variant": fit_variant, "label_set": label_set, "output": str(stem), "utc": _utc(),
+                }, sort_keys=True) + "\n")
                 for name, action in plan.items():
-                    if action == "score":
+                    if action in ("score", "baseline"):
+                        event = "final_scoring_started" if action == "score" else "final_scoring_identical_to_baseline"
                         handle.write(json.dumps({
-                            "event": "final_scoring_started", "candidate": name,
+                            "event": event, "candidate": name,
                             "candidate_path": str(candidates[name]), "code_hash": hashes[name],
                             "partition": partition, "fit_variant": fit_variant, "label_set": label_set,
-                            "output": str(stem), "utc": _utc(),
+                            "output": str(stem), "unlock_utc": unlock_utc, "utc": _utc(),
                         }, sort_keys=True) + "\n")
 
     fit_x, fit_y = _fit_rows(evaluator, fit_variant)
@@ -220,16 +328,26 @@ def score_final(
     predictions: dict[str, np.ndarray] = {}
     failures: dict[str, dict] = {}
     for name, path in candidates.items():
+        if plan[name] == "baseline":
+            if "baseline" in predictions:
+                predictions[name] = predictions["baseline"]
+            else:
+                failures[name] = {"status": "baseline_failed",
+                                  "detail": {"reason": "identical to the baseline, which failed"}, "stderr_tail": ""}
+            continue
         if plan[name] == "reuse":
             store = _baseline_store(hashes[name], partition, fit_variant, label_set)
             if not store.exists():
-                raise LedgerError(f"the ledger records a baseline scoring but {store} is missing")
+                raise LedgerError(
+                    f"the ledger records a baseline scoring but {store} is missing; that scoring was "
+                    "interrupted, and recovering from it is an investigator decision"
+                )
             stored = np.load(store)
             if not np.array_equal(stored["clusters"], clusters):
                 raise LedgerError("stored baseline predictions do not align with this partition's cases")
             predictions[name] = stored["predictions"]
             continue
-        p, failure = evaluator.predict(Path(path), fit_x, fit_y, target_x, isolation=isolation)
+        p, failure = evaluator.predict(Path(path), fit_x, fit_y, target_x, clusters, isolation=isolation)
         if failure is not None:
             failures[name] = {"status": failure.status, "detail": failure.detail, "stderr_tail": failure.stderr_tail}
             continue
@@ -270,9 +388,13 @@ def score_final(
         "fit_rows": int(len(fit_y)),
         "isolation": isolation,
         "candidates": {
-            name: {"path": str(path), "code_hash": hashes[name], "baseline_reused": plan[name] == "reuse"}
+            name: {"path": str(path), "code_hash": hashes[name], "baseline_reused": plan[name] == "reuse",
+                   "identical_to_baseline": plan[name] == "baseline"}
             for name, path in candidates.items()
         },
+        "ledger": str(ledger_path()),
+        "unlock_audit": str(config.UNLOCK_AUDIT_PATH),
+        "unlock_utc": unlock_utc,
         "failures": failures,
         "reference": rates,
         "bootstrap": {"resamples": n_resamples, "seed": config.BOOTSTRAP_SEED, "level": config.INTERVAL_LEVEL},
@@ -295,7 +417,14 @@ def score_final(
             **{f"pred_{name}": p for name, p in predictions.items()},
         )
     if locked:
-        with _ledger_lock(), ledger_path().open("a") as handle:
+        with ledger_lock(), ledger_path().open("a") as handle:
+            for name in sorted(failures):
+                if plan[name] == "score":
+                    handle.write(json.dumps({
+                        "event": "final_scoring_failed", "candidate": name, "code_hash": hashes[name],
+                        "partition": partition, "fit_variant": fit_variant, "label_set": label_set,
+                        "output": str(stem), "status": failures[name]["status"], "utc": _utc(),
+                    }, sort_keys=True) + "\n")
             handle.write(json.dumps({
                 "event": "final_scoring_completed", "partition": partition, "fit_variant": fit_variant,
                 "label_set": label_set, "output": str(stem), "failures": sorted(failures), "utc": _utc(),

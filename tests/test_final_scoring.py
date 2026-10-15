@@ -114,20 +114,20 @@ def test_validation_scoring_writes_all_thresholds_metadata_and_no_ledger(tmp_pat
     assert np.all(data["labels_25kt"] >= data["labels_30kt"]) and np.all(data["labels_30kt"] >= data["labels_35kt"])
 
 
-def test_predict_permutes_rows_so_order_carries_no_lookahead():
+def test_predict_batches_rows_so_order_carries_no_lookahead():
     """Regression: predict once passed rows in cyclone-time order, which a candidate could read ahead in."""
     evaluator = _open()
     fit_x, fit_y, _ = evaluator.matrices("fit")
-    target_x, y, _ = evaluator.matrices("validation")
+    target_x, y, meta = evaluator.matrices("validation")
     module = {}
     exec(LOOKAHEAD_CANDIDATE.read_text(), module)
-    in_order = analysis.brier(module["fit_predict"](fit_x, fit_y, target_x, None), y)
+    in_order = analysis.brier(module["predict"](module["fit"](fit_x, fit_y, None), target_x, None), y)
 
-    p, failure = evaluator.predict(LOOKAHEAD_CANDIDATE, fit_x, fit_y, target_x)
+    p, failure = evaluator.predict(LOOKAHEAD_CANDIDATE, fit_x, fit_y, target_x, meta["physical_id"].to_numpy())
     assert failure is None
     through_predict = analysis.brier(p, y)
     scored = evaluator.score_candidate(LOOKAHEAD_CANDIDATE)
-    # The exploit works on ordered rows, and predict gives exactly the shuffled score.
+    # The exploit works on ordered rows, and predict gives exactly the batched score.
     assert in_order < 0.2 < through_predict
     assert through_predict == pytest.approx(float(np.mean(scored.case_losses)))
 
@@ -176,11 +176,14 @@ def test_locked_scoring_defaults_to_the_runner_container(tmp_path, monkeypatch):
     evaluator = _unlocked(monkeypatch)
     seen = []
 
-    def fake_predict(path, fit_x, fit_y, target_x, isolation):
+    def fake_predict(path, fit_x, fit_y, target_x, groups, isolation):
         seen.append(isolation)
         return np.full(len(target_x), 0.1), None
 
+    from tcri import sandbox
+
     monkeypatch.setattr(evaluator, "predict", fake_predict)
+    monkeypatch.setattr(sandbox, "require_current_runner", lambda: None)
     final_scoring.score_final(evaluator, _candidates(tmp_path), "locked_test", n_resamples=10)
     assert set(seen) == {"docker"}
 
@@ -238,7 +241,7 @@ def test_existing_locked_output_is_never_overwritten(tmp_path, monkeypatch):
     before = _ledger()
     with pytest.raises(FileExistsError):
         _score(evaluator, {"baseline": BASELINE, "second": _candidates(tmp_path, "second", "import numpy as np\n"
-               "def fit_predict(a, b, c, d):\n    return np.full(len(c), 0.2)\n")["second"]}, "locked_test")
+               "def fit(a, b, c):\n    return 0.2\n\n\ndef predict(m, x, n):\n    return np.full(len(x), m)\n")["second"]}, "locked_test")
     assert _ledger() == before
 
 
@@ -338,3 +341,126 @@ def test_floor_simulation_folds_read_only_the_fit_partition_and_hold_out_the_ref
         expected = np.mean(fit_seasons[fit_seasons != season] >= config.MODERN_ERA_START)
         assert np.allclose(oos["reference"][held], expected)
         assert np.allclose(oos["candidate"][held], expected)
+
+
+# ------------------------------------------------------- audit reconciliation
+
+
+def _cli_args(candidates: dict[str, Path], partition: str = "locked_test") -> argparse.Namespace:
+    return argparse.Namespace(
+        baseline=str(candidates["baseline"]),
+        candidate=[f"{name}={path}" for name, path in candidates.items() if name != "baseline"],
+        partition=partition, fit_variant="full", isolation="process", unlock_reason="synthetic", out_dir=None,
+    )
+
+
+def _stray_unlocks(*utcs: str) -> None:
+    config.UNLOCK_AUDIT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with config.UNLOCK_AUDIT_PATH.open("a") as handle:
+        for utc in utcs:
+            handle.write(json.dumps({"event": "locked_partition_unlock", "reason": "test", "utc": utc}) + "\n")
+
+
+def _audit_lines() -> list[str]:
+    return config.UNLOCK_AUDIT_PATH.read_text().splitlines()
+
+
+def test_stray_unlocks_refuse_locked_scoring_until_each_is_reconciled(tmp_path, monkeypatch):
+    """The two 2026-10-15 `test` entries, reproduced: scoring is refused before any new unlock."""
+    monkeypatch.setenv(config.UNLOCK_ENV_VAR, "test: synthetic data only")
+    monkeypatch.setattr(cli, "Evaluator", SyntheticEvaluator)
+    stray = ("2026-10-15T01:47:00Z", "2026-10-15T02:31:00Z")
+    _stray_unlocks(*stray)
+    args = _cli_args(_candidates(tmp_path))
+
+    with pytest.raises(final_scoring.LedgerError, match="reconcile-audit"):
+        cli.cmd_score_final(args)
+    assert len(_audit_lines()) == 2, "a refused scoring unlocked anyway"
+
+    cli.cmd_reconcile_audit(argparse.Namespace(entry_utc=stray[0], reason="test fixture, synthetic evaluator"))
+    with pytest.raises(final_scoring.LedgerError, match=stray[1]):
+        cli.cmd_score_final(args)
+    cli.cmd_reconcile_audit(argparse.Namespace(entry_utc=stray[1], reason="test fixture, synthetic evaluator"))
+    cli.cmd_score_final(args)
+    assert final_scoring.unaccounted_unlocks() == []
+    reconciled = [r for r in _ledger() if r["event"] == "audit_reconciled"]
+    assert [r["audit_utc"] for r in reconciled] == list(stray)
+    assert all(r["audit_reason"] == "test" for r in reconciled)
+
+
+def test_reconciliation_names_one_existing_unaccounted_entry_and_needs_a_reason():
+    _stray_unlocks("2026-10-15T01:47:00Z")
+    with pytest.raises(final_scoring.LedgerError, match="no unlock"):
+        final_scoring.reconcile_audit("2026-10-15T01:48:00Z", "typo")
+    with pytest.raises(ValueError, match="reason"):
+        final_scoring.reconcile_audit("2026-10-15T01:47:00Z", "  ")
+    final_scoring.reconcile_audit("2026-10-15T01:47:00Z", "test fixture")
+    with pytest.raises(final_scoring.LedgerError, match="already accounted"):
+        final_scoring.reconcile_audit("2026-10-15T01:47:00Z", "again")
+    assert config.UNLOCK_AUDIT_PATH.read_text().count("locked_partition_unlock") == 1, "the audit was edited"
+
+
+def test_concurrent_first_runs_through_the_cli_all_score(tmp_path, monkeypatch):
+    """Review finding: four concurrent first runs each unlocked, then all refused one another."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setenv(config.UNLOCK_ENV_VAR, "test: synthetic data only")
+    monkeypatch.setattr(cli, "Evaluator", SyntheticEvaluator)
+    runs = [_candidates(tmp_path, f"arm{i}", MEAN_CANDIDATE.read_text() + f"\nX = {i}\n") for i in range(3)]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(lambda c: cli.cmd_score_final(_cli_args(c)), runs))
+    ledger = _ledger()
+    assert sum(r["event"] == "final_scoring_completed" for r in ledger) == 3
+    assert sum(r["event"] == "final_scoring_started" and r["candidate"] == "baseline" for r in ledger) == 1
+    assert len(_audit_lines()) == 3 and final_scoring.unaccounted_unlocks() == []
+
+
+def test_an_unlock_that_never_reached_scoring_must_be_reconciled(tmp_path, monkeypatch):
+    _unlocked(monkeypatch)  # unlocks, then the session ends without scoring
+    with pytest.raises(final_scoring.LedgerError, match="missing"):
+        _score(_unlocked(monkeypatch), _candidates(tmp_path), "locked_test")
+
+
+# ------------------------------------------------------ baseline-identical arms
+
+
+def test_an_arm_identical_to_the_baseline_reuses_its_predictions(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    first = _score(evaluator, _candidates(tmp_path, "agent_run1"), "locked_test")
+    source = BASELINE.read_text()
+    arms = {"baseline": BASELINE, "null_arm": tmp_path / "null_arm.py", "scripted": tmp_path / "scripted.py"}
+    arms["null_arm"].write_text(source)
+    arms["scripted"].write_text(source.replace("import numpy as np", "import numpy as np  # copied") + "\n# end\n")
+    second = _score(evaluator, arms, "locked_test")
+    assert second["failures"] == {}
+    assert second["candidates"]["null_arm"]["identical_to_baseline"]
+    assert second["candidates"]["scripted"]["identical_to_baseline"]
+    data = np.load(second["output"] + ".npz")
+    assert np.array_equal(data["pred_null_arm"], np.load(first["output"] + ".npz")["pred_baseline"])
+    assert np.array_equal(data["pred_scripted"], data["pred_baseline"])
+    assert sum(r["event"] == "final_scoring_identical_to_baseline" for r in _ledger()) == 2
+
+
+def test_an_arm_identical_to_the_baseline_has_an_estimand_of_exactly_zero(tmp_path, monkeypatch):
+    copy = tmp_path / "null_arm.py"
+    copy.write_text(BASELINE.read_text())
+    _, val, locked = _pair(tmp_path, monkeypatch, {"baseline": BASELINE, "null_arm": copy})
+    pooled = final_scoring.primary_estimand(val, locked, n_resamples=20)["estimand"]["null_arm"]["pooled"]
+    assert pooled["estimand"] == 0.0
+
+
+def test_a_failed_baseline_refuses_later_arms_with_a_clear_error(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    first = _score(evaluator, {"baseline": FAILING_CANDIDATE, "agent_run1": MEAN_CANDIDATE}, "locked_test")
+    assert "baseline" in first["failures"]
+    with pytest.raises(final_scoring.LedgerError, match="baseline failed"):
+        _score(evaluator, {"baseline": FAILING_CANDIDATE, "scripted": LOOKAHEAD_CANDIDATE}, "locked_test")
+
+
+def test_outputs_record_the_audit_and_ledger_they_were_written_under(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    record = _score(evaluator, _candidates(tmp_path), "locked_test")
+    assert record["unlock_audit"] == str(config.UNLOCK_AUDIT_PATH)
+    assert record["ledger"] == str(final_scoring.ledger_path())
+    assert record["unlock_utc"] == evaluator.unlock_utc
+    assert json.loads(_audit_lines()[-1])["utc"] == evaluator.unlock_utc

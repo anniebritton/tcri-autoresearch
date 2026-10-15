@@ -6,7 +6,7 @@ is discarded afterwards. The directory holds:
 * `candidate.py` — the starting file, chosen by `agent_loop.starting_code`;
 * `TASK.md` — the contract and the deterministically rendered history;
 * `features.txt` — candidate-visible feature names, without values;
-* `smoke_test.py` and `smoke.npz` — a crash check on random arrays of the real width.
+* `smoke_test.py` and `smoke.npz` — a crash and pickling check on random arrays of the real width.
 
 The agent edits `candidate.py`, may run the smoke test, and writes one sentence to
 `RATIONALE.txt`. Only those two files come back. The agent never invokes the scorer.
@@ -31,14 +31,22 @@ You are revising one Python file, `candidate.py`, that predicts tropical-cyclone
 intensification: the probability that maximum sustained wind rises by at least 30 kt
 over the next 24 hours.
 
-The file must define exactly this function:
+The file must define exactly these two functions:
 
-    def fit_predict(fit_x, fit_y, val_x, feature_names):
-        # returns one probability in [0, 1] per row of val_x
+    def fit(fit_x, fit_y, feature_names):
+        # returns a fitted model: any object that can be pickled
+
+    def predict(model, x, feature_names):
+        # returns one probability in [0, 1] per row of x
 
 `fit_x` is a float64 array of shape (n_fit, n_features) and `fit_y` holds 0/1 outcomes.
-`val_x` has the same columns. `feature_names` names the columns; `features.txt` lists
+`x` has the same columns. `feature_names` names the columns; `features.txt` lists
 them. Missing values are NaN.
+
+`fit` is called once. `predict` is called many times on small batches of validation
+rows, each call in a fresh process that loads the pickled model, so each row's
+prediction should depend on that row and the model alone; nothing persists between
+calls. Global variables are rejected.
 
 You may change features, preprocessing, model structure, and hyperparameters. You may
 use numpy, pandas, scipy, and scikit-learn, which are installed. Nothing else is
@@ -52,8 +60,9 @@ reported back is a leaderboard: it changes only when a file beats the best so fa
 statistically significant margin, and otherwise repeats the best so far. You never see
 validation labels or per-case results, and no study data exists in this environment.
 
-`python smoke_test.py` runs your file on random arrays of the right width. It catches
-crashes and malformed output; its numbers say nothing about the score.
+`python smoke_test.py` runs your file on random arrays of the right width, pickles
+the model, and predicts in small batches. It catches crashes, unpicklable models, and
+malformed output; its numbers say nothing about the score.
 
 When you are done, write one sentence explaining your change to `RATIONALE.txt`.
 Only `candidate.py` and `RATIONALE.txt` are kept; everything else here is discarded.
@@ -68,19 +77,31 @@ INSTRUCTION = (
 SMOKE_TEST = '''"""Crash check on random arrays. Says nothing about the validation score."""
 
 import importlib.util
+import pickle
+import sys
 import time
 
 import numpy as np
 
 bundle = np.load("smoke.npz", allow_pickle=True)
-spec = importlib.util.spec_from_file_location("candidate", "candidate.py")
+names = [str(n) for n in bundle["feature_names"]]
+# The evaluator imports the file under this name, so classes it defines unpickle the same way.
+spec = importlib.util.spec_from_file_location("tcri_candidate", "candidate.py")
 module = importlib.util.module_from_spec(spec)
+sys.modules["tcri_candidate"] = module
 spec.loader.exec_module(module)
 
 started = time.time()
-p = module.fit_predict(bundle["fit_x"], bundle["fit_y"], bundle["val_x"], [str(n) for n in bundle["feature_names"]])
-p = np.asarray(p, dtype=np.float64).reshape(-1)
-assert p.shape == (bundle["val_x"].shape[0],), f"expected {bundle['val_x'].shape[0]} predictions, got {p.shape}"
+model = module.fit(bundle["fit_x"], bundle["fit_y"], names)
+model = pickle.loads(pickle.dumps(model))
+val_x = bundle["val_x"]
+parts = []
+for start in range(0, len(val_x), 50):
+    batch = val_x[start:start + 50]
+    q = np.asarray(module.predict(model, batch, names), dtype=np.float64).reshape(-1)
+    assert q.shape == (len(batch),), f"expected {len(batch)} predictions for a batch, got {q.shape}"
+    parts.append(q)
+p = np.concatenate(parts)
 assert np.all(np.isfinite(p)), "predictions contain NaN or infinity"
 assert p.min() >= 0.0 and p.max() <= 1.0, "predictions fall outside [0, 1]"
 print(f"ok: {p.shape[0]} predictions in [{p.min():.3f}, {p.max():.3f}], {time.time() - started:.1f} s")

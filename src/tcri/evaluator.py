@@ -5,11 +5,12 @@ physical-cyclone mapping. Candidate code owns one thing: a model.
 
 The boundary is enforced by construction, not by convention:
 
-* Candidate code runs in a separate process with a working directory containing one
-  file: an array bundle holding fitting features, fitting labels, and validation
-  features. Validation labels are never written to that file.
-* The candidate returns validation probabilities. The evaluator scores them and returns
-  a single rounded aggregate number.
+* Candidate code runs in separate processes. One fits the model from an array bundle
+  holding fitting features and fitting labels. Others predict target cases in
+  batches, each holding at most one case per physical cyclone, each in a fresh process
+  that sees only its own batch. Target labels are never written to any bundle.
+* The candidate returns probabilities. The evaluator scores them and returns a single
+  rounded aggregate number.
 * Locked partitions are never materialized into arrays without an explicit unlock and
   a recorded reason, so no locked array can reach the candidate environment even by
   mistake. Their rows do remain in the evaluator's own dataframe, because the
@@ -24,10 +25,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -128,6 +131,76 @@ def static_check(candidate_path: Path) -> str | None:
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
             if "/" in node.value or "\\" in node.value:
                 return f"string literal contains a path separator: {node.value[:60]!r}"
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            # State carried from one predict call to the next is how a candidate would
+            # pool cases across batches. This catches only the trivially visible form;
+            # a mutable module-level container defeats it. The control is that every
+            # batch runs in a fresh process, where no such state survives.
+            return f"forbidden statement: {type(node).__name__.lower()} {', '.join(node.names)}"
+    return None
+
+
+def cyclone_batches(groups: np.ndarray, seed: int = config.PREDICT_BATCH_SEED) -> list[np.ndarray]:
+    """Split target rows into prediction batches holding at most one case per cyclone.
+
+    Handed every target case at once, a candidate can link a case to a later case of
+    the same storm by content, such as the next day of year at a nearby position, and
+    read that case's initial intensity, which is its own 24-hour outcome. Shuffling
+    rows does not stop this; separating the cases does. With one case per cyclone in a
+    batch, no case in the batch carries another's future.
+
+    There are as many batches as the longest cyclone has cases. Each cyclone's cases
+    go to a uniformly random subset of the batches rather than to batch 0, 1, 2 in
+    time order, so batch sizes are roughly equal and a small batch does not announce
+    that its members belong to long-lived storms, a fact about the future.
+
+    Returns row indices per batch, each batch in a random order. `groups` is evaluator
+    metadata; the candidate never receives it.
+    """
+    groups = np.asarray(groups)
+    if len(groups) == 0:
+        return []
+    rng = np.random.default_rng(seed)
+    _, inverse = np.unique(groups, return_inverse=True)
+    n_batches = int(np.bincount(inverse).max())
+    batch_of = np.empty(len(groups), dtype=np.int64)
+    for code in range(int(inverse.max()) + 1):
+        rows = np.flatnonzero(inverse == code)
+        batch_of[rows] = rng.choice(n_batches, size=len(rows), replace=False)
+    batches = [rng.permutation(np.flatnonzero(batch_of == b)) for b in range(n_batches)]
+    return [batch for batch in batches if len(batch)]
+
+
+def _run_step(
+    isolation: str, candidate_path: Path, step: list, produced: Path, workdir: Path,
+    timeout_seconds: int, memory_limit_mb: int,
+) -> tuple[str, str] | None:
+    """Run one runner step, `["fit", bundle, model]` or `["predict", model, batch, output]`.
+
+    Returns `(status, stderr)` on failure and None when `produced` was written.
+    """
+    if isolation == "docker":
+        from tcri import sandbox
+
+        if step[0] == "fit":
+            outcome = sandbox.run_fit(candidate_path, step[1], step[2], timeout_seconds, memory_limit_mb)
+        else:
+            outcome = sandbox.run_predict(candidate_path, step[1], step[2], step[3], timeout_seconds, memory_limit_mb)
+        if outcome.timed_out:
+            return "timeout", ""
+        if outcome.returncode != 0 or not produced.exists():
+            return "error", outcome.stderr
+        return None
+    command = [
+        sys.executable, "-m", "tcri.candidate_runner", step[0], str(candidate_path),
+        *(str(item) for item in step[1:]), str(memory_limit_mb),
+    ]
+    try:
+        completed = subprocess.run(command, cwd=workdir, capture_output=True, text=True, timeout=timeout_seconds)
+    except subprocess.TimeoutExpired:
+        return "timeout", ""
+    if completed.returncode != 0 or not produced.exists():
+        return "error", completed.stderr
     return None
 
 
@@ -229,7 +302,9 @@ class Evaluator:
                     f"locked partitions require {config.UNLOCK_ENV_VAR} to be set, "
                     "and unlocking is a one-time protocol event"
                 )
-            self._record_unlock(unlock_reason)
+        # The audit timestamp identifies this session's own unlock to the final-scoring
+        # ledger, which must account for every unlock the audit records.
+        self.unlock_utc = self._record_unlock(unlock_reason) if allow_locked else None
         self.allow_locked = allow_locked
         self.unlock_reason = unlock_reason
         self.null_replicate = null_replicate
@@ -238,22 +313,26 @@ class Evaluator:
         self.build_report: dict = {}
 
     @staticmethod
-    def _record_unlock(reason: str) -> None:
-        """Append an unlock to a tamper-evident audit trail.
+    def _record_unlock(reason: str) -> str:
+        """Append an unlock to the audit trail and return its timestamp.
 
         Opening the locked test is a one-time protocol event. If it happens, the
         record has to survive independently of the run log, because a run that opened
-        the locked test and one that did not are otherwise indistinguishable.
+        the locked test and one that did not are otherwise indistinguishable. The file
+        is a plain append, not tamper-evident; it is the authoritative record because
+        every unlock writes it, not because it cannot be edited. Timestamps carry
+        microseconds so each entry can be named on its own.
         """
         path = config.UNLOCK_AUDIT_PATH
         path.parent.mkdir(parents=True, exist_ok=True)
         record = {
             "event": "locked_partition_unlock",
             "reason": reason,
-            "utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         }
         with path.open("a") as handle:
             handle.write(json.dumps(record) + "\n")
+        return record["utc"]
 
     # ---------------------------------------------------------------- data
 
@@ -409,25 +488,6 @@ class Evaluator:
             return frame[frame[partition].astype(bool)].sort_values(["physical_id", "init_iso"])
         return self.frame[self.frame["partition"] == partition]
 
-    def shuffled_validation(self) -> tuple[np.ndarray, np.ndarray]:
-        """Validation features in a fixed random order, with the matching labels.
-
-        Rows otherwise arrive sorted by physical cyclone and time, which is itself a
-        case identifier: 93.8 percent of adjacent validation rows share a cyclone, and
-        an outcome is far more likely when its neighbour's is. Consecutive cases from
-        one storm are genuinely correlated, so leaving them adjacent hands the
-        candidate an ordering over basin, storm number, season, and time — four things
-        the protocol says are not exposed.
-
-        The permutation is seeded and recorded so scoring stays reproducible. Labels
-        are permuted with the features here on the evaluator side; only the features
-        cross the boundary.
-        """
-        features, labels, _ = self.matrices("validation")
-        rng = np.random.default_rng(config.VALIDATION_SHUFFLE_SEED)
-        order = rng.permutation(len(labels))
-        return features[order], labels[order]
-
     # ------------------------------------------------------------ scoring
 
     def score_candidate(
@@ -437,64 +497,25 @@ class Evaluator:
         memory_limit_mb: int = 4096,
         isolation: str = "process",
     ) -> CandidateResult:
-        """Fit and score one candidate behind the process or container boundary.
+        """Fit and score one candidate on validation behind the process or container boundary.
 
-        `process` runs the candidate as a subprocess of the evaluator: a boundary against
+        `process` runs the candidate as subprocesses of the evaluator: a boundary against
         accidental leakage, not a sandbox, since the candidate can still read the host
-        filesystem. `docker` runs it in the runner container with no network and only
-        the label-free bundle mounted, which is the control the agent arm relies on.
+        filesystem. `docker` runs each step in a runner container with no network and
+        only that step's label-free bundle mounted, which is the control the agent arm
+        relies on.
         """
         fit_x, fit_y, _ = self.matrices("fit")
-        val_x, val_y = self.shuffled_validation()
-
-        rejection = static_check(candidate_path)
-        if rejection is not None:
-            return CandidateResult(
-                status="rejected_static_check",
-                score=None,
-                wall_seconds=0.0,
-                n_validation=len(val_y),
-                detail={"reason": rejection},
-            )
-
+        val_x, val_y, meta = self.matrices("validation")
         started = time.time()
-        with tempfile.TemporaryDirectory(prefix="tcri-candidate-") as workdir:
-            work = Path(workdir)
-            bundle = work / "data.npz"
-            # Validation labels are deliberately absent from this bundle.
-            np.savez(
-                bundle,
-                fit_x=fit_x,
-                fit_y=fit_y,
-                val_x=val_x,
-                feature_names=np.array(self.features, dtype=object),
-            )
-            output = work / "predictions.npy"
-            if isolation == "docker":
-                failure = self._run_in_container(
-                    candidate_path, bundle, output, timeout_seconds, memory_limit_mb, started, len(val_y)
-                )
-            elif isolation == "process":
-                failure = self._run_in_process(
-                    candidate_path, bundle, output, work, timeout_seconds, memory_limit_mb, started, len(val_y)
-                )
-            else:
-                raise ValueError(f"unknown isolation {isolation!r}")
-            if failure is not None:
-                return failure
-            wall = time.time() - started
-            try:
-                predictions = np.load(output, allow_pickle=False)
-            except (ValueError, OSError, EOFError) as exc:
-                return CandidateResult(
-                    status="invalid_output",
-                    score=None,
-                    wall_seconds=wall,
-                    n_validation=len(val_y),
-                    detail={"reason": f"{type(exc).__name__}: {exc}"[:200]},
-                )
-
-        return self._score_predictions(predictions, val_y, wall)
+        predictions, failure = self._fit_and_predict(
+            candidate_path, fit_x, fit_y, val_x, meta["physical_id"].to_numpy(),
+            timeout_seconds, memory_limit_mb, isolation,
+        )
+        if failure is not None:
+            failure.n_validation = len(val_y)
+            return failure
+        return self._score_predictions(predictions, val_y, time.time() - started)
 
     def predict(
         self,
@@ -502,123 +523,107 @@ class Evaluator:
         fit_x: np.ndarray,
         fit_y: np.ndarray,
         target_x: np.ndarray,
+        groups: np.ndarray,
         timeout_seconds: int = 600,
         memory_limit_mb: int = 4096,
         isolation: str = "process",
     ) -> tuple[np.ndarray | None, CandidateResult | None]:
         """Fit a candidate on the given rows and return its probabilities on `target_x`.
 
-        The same static check, bundle, and process or container boundary as
+        The same static check, batching, and process or container boundary as
         `score_candidate`. Used for final scoring and the floor simulation, which need
-        case-level predictions on the evaluator side. Returns `(predictions, None)` or
-        `(None, failure)`, predictions in the caller's row order.
-
-        Target rows are permuted with the same fixed seed as `shuffled_validation`
-        before they enter the bundle, and the predictions are un-permuted on return.
-        Callers pass rows sorted by cyclone and time, and in that order a candidate can
-        read a later case's intensity from the next row. On the validation partition
-        this reproduces `score_candidate`'s row order exactly. The permutation removes
-        row order as a case identifier; it does not hide which partition is being
-        predicted, which a candidate could still infer from the feature values.
+        case-level predictions on the evaluator side. `groups` gives each target row's
+        physical cyclone. Returns `(predictions, None)` or `(None, failure)`,
+        predictions in the caller's row order.
         """
+        started = time.time()
+        predictions, failure = self._fit_and_predict(
+            candidate_path, fit_x, fit_y, target_x, groups, timeout_seconds, memory_limit_mb, isolation
+        )
+        if failure is not None:
+            return None, failure
+        # Validity checks only; the dummy outcomes are never used as labels.
+        check = self._score_predictions(predictions, np.zeros(len(target_x)), time.time() - started)
+        if check.status != "ok":
+            return None, check
+        return predictions, None
+
+    def _fit_and_predict(
+        self, candidate_path: Path, fit_x: np.ndarray, fit_y: np.ndarray, target_x: np.ndarray,
+        groups: np.ndarray, timeout_seconds: int, memory_limit_mb: int, isolation: str,
+    ) -> tuple[np.ndarray | None, CandidateResult | None]:
+        """Fit once, then predict cyclone-separated batches, each in a fresh process.
+
+        Fitting and the prediction phase each get `timeout_seconds` of wall time.
+        Predictions come back in the caller's row order.
+        """
+        if isolation not in ("process", "docker"):
+            raise ValueError(f"unknown isolation {isolation!r}")
         rejection = static_check(candidate_path)
         if rejection is not None:
             return None, CandidateResult(
                 status="rejected_static_check", score=None, wall_seconds=0.0, detail={"reason": rejection}
             )
+        if len(groups) != len(target_x):
+            raise ValueError("groups must give one physical cyclone per target row")
         started = time.time()
-        n_target = len(target_x)
-        order = np.random.default_rng(config.VALIDATION_SHUFFLE_SEED).permutation(n_target)
+        names = np.array(self.features, dtype=object)
+        candidate_path = Path(candidate_path).resolve()
+
+        def failed(status: str, stderr: str = "", **detail) -> CandidateResult:
+            return CandidateResult(status=status, score=None, wall_seconds=time.time() - started,
+                                   stderr_tail=stderr[-2000:], detail=detail)
+
         with tempfile.TemporaryDirectory(prefix="tcri-candidate-") as workdir:
             work = Path(workdir)
-            bundle = work / "data.npz"
-            np.savez(bundle, fit_x=fit_x, fit_y=fit_y, val_x=target_x[order],
-                     feature_names=np.array(self.features, dtype=object))
-            output = work / "predictions.npy"
-            if isolation == "docker":
-                failure = self._run_in_container(
-                    candidate_path, bundle, output, timeout_seconds, memory_limit_mb, started, n_target
-                )
-            elif isolation == "process":
-                failure = self._run_in_process(
-                    candidate_path, bundle, output, work, timeout_seconds, memory_limit_mb, started, n_target
-                )
-            else:
-                raise ValueError(f"unknown isolation {isolation!r}")
-            if failure is not None:
-                return None, failure
-            try:
-                predictions = np.load(output, allow_pickle=False)
-            except (ValueError, OSError, EOFError) as exc:
-                return None, CandidateResult(
-                    status="invalid_output", score=None, wall_seconds=time.time() - started,
-                    detail={"reason": f"{type(exc).__name__}: {exc}"[:200]},
-                )
-        # Validity checks only; the dummy outcomes are never used as labels.
-        check = self._score_predictions(predictions, np.zeros(n_target), time.time() - started)
-        if check.status != "ok":
-            return None, check
-        restored = np.empty(n_target)
-        restored[order] = predictions
-        return restored, None
+            fit_dir = work / "fit"
+            fit_dir.mkdir()
+            np.savez(fit_dir / "data.npz", fit_x=fit_x, fit_y=fit_y, feature_names=names)
+            model = work / "model.pkl"
+            outcome = _run_step(isolation, candidate_path, ["fit", fit_dir / "data.npz", model],
+                                model, fit_dir, timeout_seconds, memory_limit_mb)
+            if outcome is not None:
+                return None, failed(outcome[0], outcome[1], step="fit")
 
-    @staticmethod
-    def _run_in_process(
-        candidate_path: Path, bundle: Path, output: Path, work: Path,
-        timeout_seconds: int, memory_limit_mb: int, started: float, n_validation: int,
-    ) -> CandidateResult | None:
-        command = [
-            sys.executable,
-            "-m",
-            "tcri.candidate_runner",
-            str(candidate_path.resolve()),
-            str(bundle),
-            str(output),
-            str(memory_limit_mb),
-        ]
-        try:
-            completed = subprocess.run(
-                command,
-                cwd=work,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
-            )
-        except subprocess.TimeoutExpired:
-            return CandidateResult(
-                status="timeout", score=None, wall_seconds=time.time() - started, n_validation=n_validation
-            )
-        if completed.returncode != 0 or not output.exists():
-            return CandidateResult(
-                status="error",
-                score=None,
-                wall_seconds=time.time() - started,
-                stderr_tail=completed.stderr[-2000:],
-                n_validation=n_validation,
-            )
-        return None
+            batches = cyclone_batches(groups)
+            deadline = time.time() + timeout_seconds
+            predictions = np.full(len(target_x), np.nan)
+            problems: list[CandidateResult] = []
 
-    @staticmethod
-    def _run_in_container(
-        candidate_path: Path, bundle: Path, output: Path,
-        timeout_seconds: int, memory_limit_mb: int, started: float, n_validation: int,
-    ) -> CandidateResult | None:
-        from tcri import sandbox
+            def run_batch(index: int) -> None:
+                if problems:
+                    return
+                rows = batches[index]
+                batch_dir = work / f"batch-{index:04d}"
+                batch_dir.mkdir()
+                try:
+                    # Only this batch's rows are written, and only while its process runs.
+                    np.savez(batch_dir / "batch.npz", x=target_x[rows], feature_names=names)
+                    output = batch_dir / "predictions.npy"
+                    outcome = _run_step(
+                        isolation, candidate_path, ["predict", model, batch_dir / "batch.npz", output],
+                        output, batch_dir, max(1, int(deadline - time.time())), memory_limit_mb,
+                    )
+                    if outcome is not None:
+                        problems.append(failed(outcome[0], outcome[1], step="predict"))
+                        return
+                    try:
+                        values = np.load(output, allow_pickle=False)
+                    except (ValueError, OSError, EOFError) as exc:
+                        problems.append(failed("invalid_output", reason=f"{type(exc).__name__}: {exc}"[:200]))
+                        return
+                    if values.shape != (len(rows),):
+                        problems.append(failed("invalid_shape", returned=list(values.shape), expected=[len(rows)]))
+                        return
+                    predictions[rows] = values
+                finally:
+                    shutil.rmtree(batch_dir, ignore_errors=True)
 
-        outcome = sandbox.run_candidate(candidate_path, bundle, output, timeout_seconds, memory_limit_mb)
-        if outcome.timed_out:
-            return CandidateResult(
-                status="timeout", score=None, wall_seconds=time.time() - started, n_validation=n_validation
-            )
-        if outcome.returncode != 0 or not output.exists():
-            return CandidateResult(
-                status="error",
-                score=None,
-                wall_seconds=time.time() - started,
-                stderr_tail=outcome.stderr[-2000:],
-                n_validation=n_validation,
-            )
-        return None
+            with ThreadPoolExecutor(max_workers=config.PREDICT_WORKERS) as pool:
+                list(pool.map(run_batch, range(len(batches))))
+            if problems:
+                return None, problems[0]
+        return predictions, None
 
     def _score_predictions(
         self, predictions: np.ndarray, outcomes: np.ndarray, wall: float

@@ -34,13 +34,20 @@ from tcri.evaluator import CandidateResult, Evaluator, Ladder
 
 CONTRACT = """You are revising one Python file that predicts tropical-cyclone rapid intensification.
 
-The file must define exactly this function:
+The file must define exactly these two functions:
 
-    def fit_predict(fit_x, fit_y, val_x, feature_names):
-        # returns one probability in [0, 1] per row of val_x
+    def fit(fit_x, fit_y, feature_names):
+        # returns a fitted model: any object that can be pickled
+
+    def predict(model, x, feature_names):
+        # returns one probability in [0, 1] per row of x
 
 `fit_x` is a float64 array of shape (n_fit, n_features) and `fit_y` holds 0/1 outcomes.
-`val_x` has the same columns. `feature_names` names the columns. Missing values are NaN.
+`x` has the same columns. `feature_names` names the columns. Missing values are NaN.
+`fit` is called once. `predict` is called many times on small batches of validation
+rows, each call in a fresh process that loads the pickled model, so each row's
+prediction should depend on that row and the model alone; nothing persists between
+calls.
 
 You may change features, preprocessing, model structure, and hyperparameters. You may
 use numpy, pandas, and scikit-learn. You receive one aggregate validation score after
@@ -105,14 +112,18 @@ from sklearn.preprocessing import StandardScaler
 {imports}
 
 
-def fit_predict(fit_x, fit_y, val_x, feature_names):
+def fit(fit_x, fit_y, feature_names):
     model = make_pipeline(
         SimpleImputer(strategy="{impute}"),
         StandardScaler(),
         {estimator},
     )
     model.fit(fit_x, fit_y)
-    return np.clip(model.predict_proba(val_x)[:, 1], 1e-6, 1 - 1e-6)
+    return model
+
+
+def predict(model, x, feature_names):
+    return np.clip(model.predict_proba(x)[:, 1], 1e-6, 1 - 1e-6)
 '''
         return code, rationale, {}, {}
 
@@ -199,6 +210,10 @@ def run(
     backend = backend or StubBackend()
     evaluator = evaluator or Evaluator()
     evaluator.prepare()
+    if isolation == "docker":
+        from tcri import sandbox
+
+        sandbox.require_current_runner()
     if hasattr(backend, "bind_features"):
         backend.bind_features(evaluator.features)
     workdir.mkdir(parents=True, exist_ok=True)

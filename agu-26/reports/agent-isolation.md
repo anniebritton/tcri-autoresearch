@@ -82,6 +82,10 @@ exploit and a `chr(47)` variant that evades the literal check.
 It is a speed bump against accidental leakage. It is bypassable by a determined candidate and **must not be
 cited as the isolation control** in any write-up.
 
+It also rejects `global` and `nonlocal`, the visible forms of state carried from one `predict` call to the next.
+A mutable module-level container defeats that check.
+The control for cross-batch state is that every prediction batch runs in a fresh process or container.
+
 ## Logging Gaps To Close Before The Arm Runs
 
 The current attempt log records index, status, score, rationale, timings, and usage. For a CLI-based agent that
@@ -119,7 +123,7 @@ An adversarial review of the first implementation found two high-severity holes,
 |---|---|---|
 | 1. Filesystem boundary | The agent container mounts one private scratch directory, created outside the repository per iteration, as `/work`; root is read-only and home is an empty tmpfs | `test_agent_container_sees_no_repository_or_home` |
 | 2. Package not importable | Neither image contains `tcri`; the runner image contains only the standalone `candidate_runner.py` | `test_agent_image_cannot_import_the_package` |
-| 3. Scoring outside the sandbox | The harness copies `candidate.py` out and scores it in a separate runner container with no network and a label-free bundle | `test_runner_cannot_read_the_answer_key`, `test_runner_has_no_network` |
+| 3. Scoring outside the sandbox | The harness copies `candidate.py` out and scores it in runner containers with no network: one fits from the fitting bundle, then one fresh container per prediction batch mounts only that batch, which holds at most one case per physical cyclone | `test_runner_cannot_read_the_answer_key`, `test_runner_has_no_network`, `tests/test_batched_prediction.py` |
 | 4. No network | The agent network is Docker-internal; its only exit is a proxy allowlisting `CONNECT api.anthropic.com:443` | `test_agent_container_reaches_only_the_model_provider` |
 | 5. Fresh filesystem per iteration | A new container and a new scratch directory every iteration, both discarded | Structural; scratch directories are never reused |
 | 6. Locked data absent at agent time | **Partly.** No container can reach the host disk, but the locked rows still exist on the evaluator host | Stated as a limitation, not claimed as met |
@@ -151,6 +155,25 @@ The synthetic evaluator replaces the case table with generated data, so no real 
 A repository-wide test fixture now redirects the audit, ledger, and final-scoring paths for every test, so this cannot recur.
 No locked partition has been opened.
 
+Locked scoring now requires the final-scoring ledger to account for every unlock in the audit, either through the scoring session that made it or through an explicit acknowledgement.
+**The study lead must reconcile both entries before the first locked scoring**, or that scoring is refused:
+
+```sh
+uv run python -m tcri.cli reconcile-audit --entry-utc <utc> --reason <text>
+```
+
+`<utc>` is the entry's `utc` value exactly as it appears in the audit, and the command refuses a value that names no audit unlock or one already accounted for.
+It appends an `audit_reconciled` event to the ledger and leaves the audit untouched.
+The entries have not been reconciled; that is a statement only the study lead can make.
+
+The same rule applies to any later unlock that never reaches scoring, such as a crash during data preparation.
+`tcri score-final` holds the ledger lock from its pre-check through the unlock and the scoring, so concurrent sessions run one after another instead of each refusing the others' unlocks.
+
+The ledger and the audit are both local files under `~/.tcri`.
+The unlock audit is the authoritative record, because every unlock writes it.
+Running with a different `HOME` or `TCRI_UNLOCK_AUDIT_PATH` starts a separate audit and ledger, and the code cannot prevent that.
+It is detectable afterwards: every scoring output records the audit path, the ledger path, and the session's unlock time, and an output whose unlock is missing from the canonical audit was produced under another one.
+
 ### What Remains Open
 
 * **The colima VM's SSH port is reachable from the agent network.**
@@ -161,5 +184,8 @@ No locked partition has been opened.
   The controls are the container, the network policy, and the absent credential.
 * **A session that cannot reach the provider retries for the full 20-minute timeout.** This costs wall time only.
 * **Requirement 6** needs the evaluator to run from an exported open-partition bundle on a host without the locked data.
+* **The runner image predates batched prediction.**
+  `tcri sandbox-build` must be rerun before any scoring under `docker`.
+  Until then the agent loop and final scoring refuse to start under `docker`, and the three runner-container tests skip.
 
 The study's claims rest on the container and network boundary, not on the audit or the static check.

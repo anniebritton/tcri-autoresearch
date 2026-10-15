@@ -133,9 +133,13 @@ TROPICAL_STATUS = frozenset({"TD", "TS", "HU"})
 # which is a freeze-gate item.
 SCORE_DECIMALS = 4
 
-# Seed for the fixed validation row permutation. Recorded because scoring must stay
-# reproducible; see Evaluator.shuffled_validation for why the order is scrambled.
-VALIDATION_SHUFFLE_SEED = 20260819
+# Seed for assigning target cases to prediction batches and ordering rows within each
+# batch. Recorded because scoring must stay reproducible; see `evaluator.cyclone_batches`
+# for why candidates predict in batches of at most one case per cyclone.
+PREDICT_BATCH_SEED = 20260819
+
+# Prediction batches run concurrently, each in its own process or container.
+PREDICT_WORKERS = 6
 
 # Environment variable that must carry a non-empty justification before any locked
 # partition can be materialized. A keyword argument is not an access control: the

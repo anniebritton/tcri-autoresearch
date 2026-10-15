@@ -1,10 +1,11 @@
 """Container plumbing for the agent loop's two sandboxes.
 
 The agent container runs one headless coding-agent session against a scratch
-directory. The runner container executes one candidate against a label-free array
-bundle. Both are built from `sandbox/Dockerfile`, neither contains the tcri package or
-any study data, and each run mounts exactly one host directory that the harness
-created for it, outside the repository.
+directory. The runner container executes one step of one candidate, a fit or the
+prediction of one batch, against a label-free array bundle. Both are built from
+`sandbox/Dockerfile`, neither contains the tcri package or any study data, and each
+run mounts exactly one host directory that the harness created for it, outside the
+repository.
 
 The evaluator host is still the investigator's machine, which holds every partition.
 What keeps the locked data out of reach is that no container can see the host
@@ -61,6 +62,26 @@ def image_ids() -> dict[str, str]:
             raise SandboxError(f"image {tag} is not built; run `tcri sandbox-build`")
         ids[target] = completed.stdout.strip()
     return ids
+
+
+def runner_is_current() -> bool:
+    """Whether the runner image holds this checkout's `candidate_runner.py`, byte for byte."""
+    completed = _docker(
+        "run", "--rm", "--network", "none", "--entrypoint", "cat",
+        config.SANDBOX_IMAGES["runner"], "/opt/runner/candidate_runner.py", check=False,
+    )
+    expected = Path(__file__).with_name("candidate_runner.py").read_text()
+    return completed.returncode == 0 and completed.stdout == expected
+
+
+def require_current_runner() -> None:
+    """Refuse to score in a runner image built from an older runner.
+
+    A stale image fails every candidate, which in the agent loop wastes a run and on a
+    locked partition would consume each candidate's one scoring.
+    """
+    if not runner_is_current():
+        raise SandboxError("the runner image does not hold this checkout's candidate_runner.py; run `tcri sandbox-build`")
 
 
 def ensure_egress() -> None:
@@ -145,20 +166,55 @@ class RunnerOutcome:
     timed_out: bool
 
 
-def run_candidate(
-    candidate_path: Path, bundle_path: Path, output_path: Path, timeout_seconds: int, memory_limit_mb: int
-) -> RunnerOutcome:
-    """Execute one candidate in the runner container with no network.
+# A pickled model is the one large thing a fit container returns. Anything above this
+# is refused rather than copied to the host.
+MODEL_MAX_BYTES = 1024 * 1024 * 1024
 
-    The container sees one directory holding a copy of the candidate and the bundle.
-    The bundle carries fitting arrays and validation features only; validation labels
-    never leave the evaluator process.
+
+def run_fit(
+    candidate_path: Path, bundle_path: Path, model_path: Path, timeout_seconds: int, memory_limit_mb: int
+) -> RunnerOutcome:
+    """Fit one candidate in the runner container and return its pickled model.
+
+    The container sees one directory holding a copy of the candidate and the fitting
+    bundle: fitting features, fitting labels, and feature names. The host copies the
+    pickle back as bytes and never loads it.
     """
-    io_dir = new_scratch("score")
+    return _run_runner(
+        "fit", candidate_path, {"data.npz": bundle_path}, ["/io/data.npz", "/io/model.pkl"],
+        ("model.pkl", model_path, MODEL_MAX_BYTES), timeout_seconds, memory_limit_mb,
+    )
+
+
+def run_predict(
+    candidate_path: Path, model_path: Path, bundle_path: Path, output_path: Path,
+    timeout_seconds: int, memory_limit_mb: int,
+) -> RunnerOutcome:
+    """Predict one batch in a fresh runner container.
+
+    The mount holds the candidate, the model, and this batch's features only. No other
+    batch's rows exist anywhere the container can see, and the container is discarded
+    afterwards, so nothing carries from one batch to the next.
+    """
+    return _run_runner(
+        "predict", candidate_path, {"model.pkl": model_path, "batch.npz": bundle_path},
+        ["/io/model.pkl", "/io/batch.npz", "/io/predictions.npy"],
+        # One float64 per row plus the .npy header; anything larger is not a prediction array.
+        ("predictions.npy", output_path, 64 * 1024 * 1024), timeout_seconds, memory_limit_mb,
+    )
+
+
+def _run_runner(
+    mode: str, candidate_path: Path, inputs: dict[str, Path], args: list[str],
+    returned: tuple[str, Path, int], timeout_seconds: int, memory_limit_mb: int,
+) -> RunnerOutcome:
+    """Run one runner step in its own container with no network and one private mount."""
+    io_dir = new_scratch(mode)
     name = f"tcri-runner-{io_dir.name}"
     try:
         shutil.copy2(candidate_path, io_dir / "candidate.py")
-        shutil.copy2(bundle_path, io_dir / "data.npz")
+        for filename, source in inputs.items():
+            shutil.copy2(source, io_dir / filename)
         started = time.time()
         command = [
             "run", "--rm", "--name", name,
@@ -170,7 +226,7 @@ def run_candidate(
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--volume", f"{io_dir}:/io:rw",
             config.SANDBOX_IMAGES["runner"],
-            "/io/candidate.py", "/io/data.npz", "/io/predictions.npy", str(memory_limit_mb),
+            mode, "/io/candidate.py", *args, str(memory_limit_mb),
         ]
         try:
             completed = _docker(*command, check=False, timeout=timeout_seconds)
@@ -178,9 +234,8 @@ def run_candidate(
             _docker("kill", name, check=False)
             return RunnerOutcome(None, "", time.time() - started, True)
         wall = time.time() - started
-        # One float64 per validation row plus the .npy header; anything larger is not
-        # a prediction array.
-        produced = read_returned_file(io_dir / "predictions.npy", max_bytes=64 * 1024 * 1024)
+        filename, output_path, max_bytes = returned
+        produced = read_returned_file(io_dir / filename, max_bytes=max_bytes)
         if completed.returncode == 0 and produced is not None:
             output_path.write_bytes(produced)
         stderr = completed.stderr

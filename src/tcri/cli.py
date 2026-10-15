@@ -182,18 +182,36 @@ def cmd_score_final(args: argparse.Namespace) -> None:
         candidates[name] = Path(path)
     out_dir = Path(args.out_dir) if args.out_dir else final_scoring.default_out_dir()
     locked = args.partition in config.LOCKED_PARTITIONS
+
+    def run() -> dict:
+        if locked:
+            # Before the unlock, so a refused repeat leaves no unlock record.
+            final_scoring.check_locked(candidates, args.partition, args.fit_variant, "real", out_dir)
+        evaluator = Evaluator(allow_locked=locked, unlock_reason=args.unlock_reason if locked else None)
+        evaluator.prepare()
+        return final_scoring.score_final(
+            evaluator, candidates, args.partition, fit_variant=args.fit_variant,
+            isolation=args.isolation, out_dir=out_dir,
+        )
+
     if locked:
-        # Before the unlock, so a refused repeat leaves no unlock record.
-        final_scoring.check_locked(candidates, args.partition, args.fit_variant, "real", out_dir)
-    evaluator = Evaluator(allow_locked=locked, unlock_reason=args.unlock_reason if locked else None)
-    evaluator.prepare()
-    record = final_scoring.score_final(
-        evaluator, candidates, args.partition, fit_variant=args.fit_variant,
-        isolation=args.isolation, out_dir=out_dir,
-    )
+        # The lock is taken before the check and held through the unlock and the
+        # scoring, so concurrent sessions serialize; otherwise each would unlock
+        # first and then find the others' unlocks unaccounted for.
+        with final_scoring.ledger_lock():
+            record = run()
+    else:
+        record = run()
     print(f"written: {record['output']}.json and .npz")
     if record["failures"]:
         print("failures:", json.dumps(record["failures"], indent=2))
+
+
+def cmd_reconcile_audit(args: argparse.Namespace) -> None:
+    from tcri import final_scoring
+
+    event = final_scoring.reconcile_audit(args.entry_utc, args.reason)
+    print(json.dumps(event, indent=2))
 
 
 def cmd_estimand(args: argparse.Namespace) -> None:
@@ -316,6 +334,13 @@ def build_parser() -> argparse.ArgumentParser:
     final.add_argument("--unlock-reason", default=None, help="required for a locked partition")
     final.add_argument("--out-dir", default=None, help="default: final-scoring/ beside the unlock audit")
     final.set_defaults(func=cmd_score_final)
+
+    reconcile = subparsers.add_parser(
+        "reconcile-audit", help="acknowledge one prior unlock-audit entry in the final-scoring ledger"
+    )
+    reconcile.add_argument("--entry-utc", required=True, help="the audit entry's utc value, exactly as recorded")
+    reconcile.add_argument("--reason", required=True, help="why this unlock scored nothing")
+    reconcile.set_defaults(func=cmd_reconcile_audit)
 
     estimand = subparsers.add_parser("estimand", help="primary difference of differences from two score-final runs")
     estimand.add_argument("--validation", required=True, help="validation .npz from score-final")

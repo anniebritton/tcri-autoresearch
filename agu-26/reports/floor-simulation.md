@@ -25,7 +25,9 @@ Produced by `uv run python -m tcri.cli floor-simulation` with default settings, 
 * **Forecasts.**
   The baseline candidate (`candidates/baseline.py`) is refitted once per fitting season with that season held out
   (leave-one-season-out, 34 folds), through the evaluator's ordinary candidate boundary (`Evaluator.predict`),
-  which permutes target rows with a fixed seed so row order carries no case identity.
+  which now fits once and predicts batches holding at most one case per cyclone, each in a fresh process.
+  The floors were computed when that boundary instead permuted target rows with a fixed seed; the baseline's
+  prediction for a row depends on that row alone, so the change leaves its forecasts, and these floors, as they were.
   Each held-out season is predicted by a model that never saw it.
 * **Reference.**
   The base-rate reference is recomputed per fold as the per-basin event frequency of the other 33 seasons,
