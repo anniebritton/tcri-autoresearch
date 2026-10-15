@@ -8,20 +8,22 @@ every run re-fetches every listed file and keeps each distinct version.
 
 Storage rules:
 
-* A version is stored at `versions/<source>/<filename>/<sha256>`. The name is the
-  content hash, so an unchanged file adds nothing and a changed file can never land on
-  an earlier version's path. Writes go through a hard link that fails if the target
-  exists; retained bytes are never overwritten.
+* A version is stored at `versions/<source>/<filename>/<sha256>`, read-only. The name
+  is the content hash, so an unchanged file adds nothing and a changed file can never
+  land on an earlier version's path. Writes go through a hard link that fails if the
+  target exists; retained bytes are never overwritten.
 * `latest.json` maps each `<source>/<filename>` to its newest sha256. It is a pointer
   and is replaced each run; it holds no bytes.
-* `manifest.jsonl` is append-only. Every run appends one record per index page and per
-  file (URL, UTC retrieval time, HTTP status and headers, bytes, sha256, and whether
-  the file was new, changed, unchanged, failed, or no longer listed) and one run
-  summary.
+* `manifest.jsonl` is append-only. Each record is written and flushed as soon as its
+  file is retained, so an interrupted run still accounts for every byte it kept: one
+  record per index page and per file (URL, final URL, UTC retrieval time, HTTP status
+  and headers, bytes, sha256, and whether the file was new, changed, unchanged,
+  failed, or no longer listed), then one run summary.
 
-A failed index or file fetch is recorded and makes the run exit non-zero, so a
-scheduled job can alert on it. There is no retry: a transient failure is cheaper to
-see and re-run than to hide.
+A failed fetch, a short body, a damaged earlier copy, or a listing that comes back
+empty or far shorter than the files already retained is recorded as a failure and
+makes the run exit non-zero, so a scheduled job can alert on it. There is no retry: a
+transient failure is cheaper to see and re-run than to hide.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 import urllib.error
 import urllib.request
@@ -44,9 +47,14 @@ USER_AGENT = "tcri-capture/1 (Quantum Rise AGU 2026 research archive)"
 WORKERS = 4
 TIMEOUT_SECONDS = 60
 
+# A listing shorter than this fraction of the files already retained for a source is
+# treated as a truncated or maintenance page, not as NHC removing most of a season.
+MIN_LISTED_FRACTION = 0.5
+
 MANIFEST = "manifest.jsonl"
 LATEST = "latest.json"
 VERSIONS = "versions"
+VERIFICATIONS = "verifications.jsonl"
 
 _HREF = re.compile(r'href="([^"]+)"')
 
@@ -59,10 +67,11 @@ class Fetched:
     headers: dict = field(default_factory=dict)
     body: bytes | None = None
     error: str | None = None
+    final_url: str | None = None
 
 
 def fetch(url: str) -> Fetched:
-    """GET one URL, returning the body or the failure; never raises for HTTP errors."""
+    """GET one URL, returning the body or the failure. Never raises."""
     retrieved = utc_now()
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
@@ -73,10 +82,10 @@ def fetch(url: str) -> Fetched:
                 for key in ("Last-Modified", "ETag", "Content-Length")
                 if response.headers.get(key) is not None
             }
-            return Fetched(url, retrieved, response.status, headers, body)
+            return Fetched(url, retrieved, response.status, headers, body, final_url=response.geturl())
     except urllib.error.HTTPError as exc:
         return Fetched(url, retrieved, exc.code, error=f"HTTP {exc.code}")
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except Exception as exc:  # a truncated transfer raises http.client.IncompleteRead
         return Fetched(url, retrieved, None, error=f"{type(exc).__name__}: {exc}")
 
 
@@ -87,7 +96,10 @@ def parse_index(html: str, pattern: str) -> list[str]:
 
 
 def _retain(root: Path, source: str, filename: str, body: bytes) -> tuple[str, str]:
-    """Store one version without overwriting anything; return (sha256, relative path)."""
+    """Store one version read-only without overwriting anything; return (sha256, relative path).
+
+    Raises RuntimeError when an earlier copy with this hash no longer matches it.
+    """
     sha = hashlib.sha256(body).hexdigest()
     relative = Path(VERSIONS) / source / filename / sha
     target = root / relative
@@ -96,11 +108,10 @@ def _retain(root: Path, source: str, filename: str, body: bytes) -> tuple[str, s
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(body)
+        os.chmod(temporary, stat.S_IRUSR)
         try:
             os.link(temporary, target)
         except FileExistsError:
-            # The same content was retained earlier. Its name is its hash, so a
-            # mismatch here means the stored copy has been damaged; say so loudly.
             if sha256_file(target) != sha:
                 raise RuntimeError(f"retained version {relative} no longer matches its hash")
     finally:
@@ -124,12 +135,23 @@ def _write_json_atomically(path: Path, payload) -> None:
 def _http_fields(item: Fetched) -> dict:
     return {
         "url": item.url,
+        "final_url": item.final_url,
         "retrieved_utc": item.retrieved_utc,
         "http_status": item.status,
         "last_modified": item.headers.get("Last-Modified"),
         "etag": item.headers.get("ETag"),
         "content_length": item.headers.get("Content-Length"),
     }
+
+
+def _body_problem(item: Fetched) -> str | None:
+    """Why a response cannot be retained as a version, or None."""
+    if item.body is None or item.status != 200:
+        return item.error or f"HTTP {item.status}"
+    declared = item.headers.get("Content-Length")
+    if declared is not None and declared.isdigit() and int(declared) != len(item.body):
+        return f"received {len(item.body)} bytes, Content-Length {declared}"
+    return None
 
 
 def run(
@@ -145,64 +167,75 @@ def run(
     root.mkdir(parents=True, exist_ok=True)
     run_id = utc_now()
     latest = _load_latest(root)
-    records: list[dict] = []
-
-    for source, pattern in sources.items():
-        index = fetcher(f"{base_url}{source}/")
-        index_record = {"kind": "index", "run_id": run_id, "source": source, **_http_fields(index)}
-        if index.body is None or index.status != 200:
-            records.append({**index_record, "status": "failed", "error": index.error})
-            continue
-        sha, relative = _retain(root, source, "_index.html", index.body)
-        names = parse_index(index.body.decode("utf-8", errors="replace"), pattern)
-        records.append(
-            {**index_record, "status": "ok", "bytes": len(index.body), "sha256": sha,
-             "version": relative, "files_listed": len(names)}
-        )
-
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(fetcher, [f"{base_url}{source}/{name}" for name in names]))
-
-        for name, item in zip(names, results):
-            key = f"{source}/{name}"
-            record = {"kind": "file", "run_id": run_id, "source": source, "filename": name, **_http_fields(item)}
-            if item.body is None or item.status != 200:
-                records.append({**record, "status": "failed", "error": item.error})
-                continue
-            sha, relative = _retain(root, source, name, item.body)
-            previous = latest.get(key)
-            status = "new" if previous is None else ("unchanged" if previous == sha else "changed")
-            latest[key] = sha
-            records.append({**record, "status": status, "bytes": len(item.body), "sha256": sha, "version": relative})
-
-        # A file that drops off the live listing keeps its retained versions; the
-        # disappearance itself is provenance (invest b-decks are removed upstream).
-        listed = set(names)
-        for key in sorted(k for k in latest if k.startswith(f"{source}/") and k.split("/", 1)[1] not in listed):
-            records.append(
-                {"kind": "file", "run_id": run_id, "source": source, "filename": key.split("/", 1)[1],
-                 "status": "absent_upstream", "sha256": latest[key]}
-            )
-
     counts: dict[str, int] = {}
-    for record in records:
-        if record["kind"] == "file":
-            counts[record["status"]] = counts.get(record["status"], 0) + 1
-    failures = sum(1 for record in records if record["status"] == "failed")
-    summary = {
-        "kind": "run",
-        "run_id": run_id,
-        "finished_utc": utc_now(),
-        "base_url": base_url,
-        "counts": counts,
-        "failures": failures,
-        "ok": failures == 0,
-    }
+    failures = 0
 
-    with (root / MANIFEST).open("a") as handle:
-        for record in records + [summary]:
-            handle.write(json.dumps(record, sort_keys=True) + "\n")
-    _write_json_atomically(root / LATEST, latest)
+    with (root / MANIFEST).open("a") as manifest:
+
+        def emit(record: dict) -> None:
+            nonlocal failures
+            if record["kind"] == "file":
+                counts[record["status"]] = counts.get(record["status"], 0) + 1
+            failures += record.get("status") == "failed"
+            manifest.write(json.dumps(record, sort_keys=True) + "\n")
+            manifest.flush()
+
+        for source, pattern in sources.items():
+            index = fetcher(f"{base_url}{source}/")
+            index_record = {"kind": "index", "run_id": run_id, "source": source, **_http_fields(index)}
+            problem = _body_problem(index)
+            names: list[str] = []
+            if problem is None:
+                names = parse_index(index.body.decode("utf-8", errors="replace"), pattern)
+                retained = sum(1 for key in latest if key.startswith(f"{source}/"))
+                if not names or len(names) < MIN_LISTED_FRACTION * retained:
+                    problem = f"listing has {len(names)} files against {retained} retained"
+            if problem is not None:
+                emit({**index_record, "status": "failed", "error": problem})
+                continue
+            sha, relative = _retain(root, source, "_index.html", index.body)
+            emit({**index_record, "status": "ok", "bytes": len(index.body), "sha256": sha,
+                  "version": relative, "files_listed": len(names)})
+
+            urls = [f"{base_url}{source}/{name}" for name in names]
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for name, item in zip(names, pool.map(fetcher, urls)):
+                    key = f"{source}/{name}"
+                    record = {"kind": "file", "run_id": run_id, "source": source, "filename": name,
+                              **_http_fields(item)}
+                    problem = _body_problem(item)
+                    if problem is None:
+                        try:
+                            sha, relative = _retain(root, source, name, item.body)
+                        except RuntimeError as exc:
+                            problem = str(exc)
+                    if problem is not None:
+                        emit({**record, "status": "failed", "error": problem})
+                        continue
+                    previous = latest.get(key)
+                    status = "new" if previous is None else ("unchanged" if previous == sha else "changed")
+                    latest[key] = sha
+                    emit({**record, "status": status, "bytes": len(item.body), "sha256": sha, "version": relative})
+
+            # A file that drops off the live listing keeps its retained versions; the
+            # disappearance itself is provenance (invest b-decks are removed upstream).
+            listed = set(names)
+            for key in sorted(k for k in latest if k.startswith(f"{source}/") and k.split("/", 1)[1] not in listed):
+                emit({"kind": "file", "run_id": run_id, "source": source, "filename": key.split("/", 1)[1],
+                      "status": "absent_upstream", "sha256": latest[key]})
+            _write_json_atomically(root / LATEST, latest)
+
+        summary = {
+            "kind": "run",
+            "run_id": run_id,
+            "finished_utc": utc_now(),
+            "base_url": base_url,
+            "counts": counts,
+            "failures": failures,
+            "ok": failures == 0,
+        }
+        emit(summary)
+
     _write_indexes(root)
     return summary
 
@@ -224,6 +257,8 @@ def _write_indexes(root: Path) -> None:
     versions = sorted({(r["version"], r["sha256"]) for r in records if r.get("version")})
     (root / "files.sha256").write_text("".join(f"{sha}  ./{path}\n" for path, sha in versions))
     runs = [r for r in records if r["kind"] == "run"]
+    log = root / VERIFICATIONS
+    checks = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     _write_json_atomically(
         root / "provenance.json",
         {
@@ -233,18 +268,23 @@ def _write_indexes(root: Path) -> None:
             "record": MANIFEST,
             "versions_retained": len(versions),
             "runs": [{key: run[key] for key in ("run_id", "finished_utc", "counts", "failures", "ok")} for run in runs],
-            "verifications": [r for r in records if r["kind"] == "verify"],
+            "verifications": [{k: v for k, v in c.items() if not isinstance(v, list)} for c in checks],
         },
     )
 
 
-def verify(root: Path | None = None) -> dict:
-    """Re-hash every retained version against the manifest; append the result.
+def verify(root: Path | None = None, log: Path | None = None) -> dict:
+    """Re-hash every retained version against the manifest, without writing to `root`.
 
-    Run against a restored copy (`--root`) this is the restoration check the protocol
-    requires after each dated archive.
+    Reports versions the manifest names that are missing or damaged, `latest.json`
+    pointers that resolve to nothing, and files under `versions/` that no manifest
+    record names (left by an interrupted run or added by hand). The result is appended
+    to `log`, by default the primary collection's `verifications.jsonl`, so a restored
+    copy on read-only media can be checked. Run against such a copy (`--root`), this
+    is the restoration check the protocol requires after each dated archive.
     """
     root = root or config.CAPTURE2026_DIR
+    log = log or config.CAPTURE2026_DIR / VERIFICATIONS
     records = _manifest_records(root)
     expected = {r["version"]: r["sha256"] for r in records if r.get("version")}
     missing, mismatched = [], []
@@ -254,10 +294,13 @@ def verify(root: Path | None = None) -> dict:
             missing.append(relative)
         elif sha256_file(path) != sha:
             mismatched.append(relative)
-    unresolved = [
-        key for key, sha in _load_latest(root).items()
-        if not (root / VERSIONS / key / sha).exists()
-    ]
+    versions_dir = root / VERSIONS
+    on_disk = (
+        {str(path.relative_to(root)) for path in versions_dir.rglob("*") if path.is_file()}
+        if versions_dir.exists() else set()
+    )
+    unrecorded = sorted(on_disk - set(expected))
+    unresolved = [key for key, sha in _load_latest(root).items() if not (versions_dir / key / sha).exists()]
     result = {
         "kind": "verify",
         "verified_utc": utc_now(),
@@ -265,12 +308,13 @@ def verify(root: Path | None = None) -> dict:
         "versions_checked": len(expected),
         "missing": missing,
         "mismatched": mismatched,
+        "unrecorded": unrecorded,
         "latest_unresolved": unresolved,
-        "ok": not (missing or mismatched or unresolved),
+        "ok": not (missing or mismatched or unrecorded or unresolved),
     }
-    with (root / MANIFEST).open("a") as handle:
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a") as handle:
         handle.write(json.dumps(result, sort_keys=True) + "\n")
-    _write_indexes(root)
     return result
 
 

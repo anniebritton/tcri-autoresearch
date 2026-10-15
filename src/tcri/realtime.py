@@ -23,13 +23,29 @@ the NHC ATCF README: comma-separated BASIN, CY, YYYYMMDDHH, minutes, TECH (`BEST
 TAU, latitude, longitude, VMAX, MSLP, TY, then wind-radii fields. A time with 34, 50,
 and 64 kt radii has one line per threshold, with identical position and intensity.
 
-The table is written in two files. Predictors and initialization fields go to one;
-outcome fields go to another that only the evaluator's locked-partition path reads.
+Each build goes to its own directory, `derived/rt2026/<build UTC>/`, and is never
+overwritten. It holds two tables and a record of how they were made:
+
+* `index.parquet`: identifiers, times, basin, genesis time, and partition flags only.
+  No intensity, predictor, or outcome column, because the working-best-track wind at
+  t=0 of the case 24 h later is the outcome of this one: any table holding intensity
+  for consecutive cases holds the labels.
+* `locked.parquet`: everything else, predictors and intensities included. It is read
+  only by `read_locked`, behind the evaluator's unlock.
+* `build.json`: `as_of`, the freeze and last-initialization values, counts, and the
+  version path and sha256 of every input file.
+
 Both 2026 partitions are locked (`config.LOCKED_PARTITIONS`).
+
+`prospective` is a property of a physical cyclone, not a case: a cyclone is prospective
+only if its first working-best-track fix, disturbance stage included, is after the
+freeze. Every eligible case of such a cyclone is prospective; a cyclone that formed
+earlier is never split across the freeze and stays in `full_season_2026` only.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -37,16 +53,14 @@ import pandas as pd
 
 from tcri import allowlist, capture, cases, config, dataset, identity, landmask
 from tcri.parse import dev_ships
+from tcri.provenance import utc_now
 
-CASE_TABLE = config.DERIVED_DIR / "rt2026_cases.parquet"
-LABEL_TABLE = config.DERIVED_DIR / "rt2026_labels.parquet"
-IDENTITY_TABLE = config.DERIVED_DIR / "rt2026_identity.parquet"
+BUILD_ROOT = config.DERIVED_DIR / "rt2026"
 
-# Outcome-side columns produced by `dataset.attach_labels`. They are kept out of the
-# case table and stored only in the label table.
-OUTCOME_COLUMNS = (
-    "outcome_iso", "bt_status_outcome", "bt_vmax_outcome", "bt_lat_outcome",
-    "bt_lon_outcome", "delta_vmax_kt", "ri_label",
+# The only columns written outside the locked table. Nothing here carries intensity.
+INDEX_COLUMNS = (
+    "physical_id", "atcf_id", "init_iso", "basin", "season", "storm_number",
+    "cycle_hour", "lsdiag_file", "genesis_utc", "full_season_2026", "prospective",
 )
 KEY = ["physical_id", "init_iso"]
 
@@ -84,9 +98,13 @@ def parse_bdeck(path: Path) -> pd.DataFrame:
                 "bt_vmax_kt": vmax,
                 "bt_mslp_hpa": mslp,
                 "storm_name": fields[27] if len(fields) > 27 else "",
+                # NHC tags pre-numbering fixes with a genesis number shared by the
+                # invest and the numbered b-deck; it links the two for genesis time.
+                "genesis_num": fields[fields.index("genesis-num") + 1] if "genesis-num" in fields[:-1] else "",
             }
         )
-    columns = ["atcf_id", "init_iso", "status", "bt_lat", "bt_lon", "bt_vmax_kt", "bt_mslp_hpa", "storm_name"]
+    columns = ["atcf_id", "init_iso", "status", "bt_lat", "bt_lon", "bt_vmax_kt", "bt_mslp_hpa",
+               "storm_name", "genesis_num"]
     frame = pd.DataFrame.from_records(records, columns=columns)
     # Same sentinel rule as HURDAT2: a non-positive wind or pressure is not a measurement.
     frame.loc[frame["bt_vmax_kt"] <= 0, "bt_vmax_kt"] = np.nan
@@ -180,16 +198,23 @@ def build_cases(lsdiag_paths: dict[str, Path], bdeck_paths: dict[str, Path]) -> 
     track["physical_id"] = track["physical_id"].fillna(track["atcf_id"])
     joined = joined.join(landmask.land_flags(joined, track))
 
+
+    # The last eligible initialization is fixed by the protocol so its outcome falls
+    # inside the season; later cases never enter either 2026 analysis.
+    last = pd.to_datetime(config.LAST_ELIGIBLE_INIT_UTC, utc=True)
+    late = pd.to_datetime(joined["init_iso"], utc=True) > last
+    joined = joined[~late]
+
     eligibility = cases.apply_eligibility(joined)
+    eligibility.counts["excluded_after_last_eligible_initialization"] = int(late.sum())
     frame = cases.add_derived_fields(eligibility.frame)
-    frame["full_season_2026"] = frame["season"] == 2026
-    frame = frame[frame["full_season_2026"]]
-    freeze = config.PROSPECTIVE_FREEZE_UTC
-    if freeze is None:
-        frame["prospective"] = False
-    else:
-        frame["prospective"] = pd.to_datetime(frame["init_iso"], utc=True) > pd.to_datetime(freeze, utc=True)
-    cases.assert_partition_integrity(frame.assign(partition="full_season_2026"))
+    frame = frame[frame["season"] == 2026].assign(full_season_2026=True)
+
+    genesis = genesis_times(track)
+    frame["genesis_utc"] = frame["physical_id"].map(genesis)
+    frame["prospective"] = prospective_flags(frame["genesis_utc"], config.PROSPECTIVE_FREEZE_UTC)
+    assert_one_partition_per_cyclone(frame)
+    cases.assert_partition_integrity(frame.assign(partition=np.where(frame["prospective"], "prospective", "full_season_2026")))
 
     counts = {
         "lsdiag_files": len(lsdiag_paths),
@@ -204,37 +229,104 @@ def build_cases(lsdiag_paths: dict[str, Path], bdeck_paths: dict[str, Path]) -> 
         "eligible_cyclones": int(frame["physical_id"].nunique()),
         "eligible_cases_by_basin": frame["basin"].value_counts().sort_index().to_dict(),
         "eligible_cyclones_by_basin": frame.groupby("basin")["physical_id"].nunique().to_dict(),
-        "prospective_freeze_utc": freeze,
+        "prospective_freeze_utc": config.PROSPECTIVE_FREEZE_UTC,
+        "last_eligible_init_utc": config.LAST_ELIGIBLE_INIT_UTC,
         "prospective_cases": int(frame["prospective"].sum()),
+        "prospective_cyclones": int(frame.loc[frame["prospective"], "physical_id"].nunique()),
     }
     return frame, mapping, counts
 
 
-def build(as_of: str | None = None, root: Path | None = None) -> dict:
-    """Build and store the locked 2026 tables from the versioned capture."""
+def genesis_times(track: pd.DataFrame) -> dict[str, str]:
+    """First working-best-track fix of each physical cyclone, disturbance stage included.
+
+    Fixes on an invest b-deck that shares the cyclone's basin and NHC genesis number
+    count too, so a pre-numbering phase that NHC tracked under another identifier moves
+    genesis earlier, never later.
+    """
+    track = track.assign(_genesis_key=track["atcf_id"].str[:2] + track["genesis_num"])
+    by_key = track[track["genesis_num"] != ""].groupby("_genesis_key")["init_iso"].min()
+    first: dict[str, str] = {}
+    for physical_id, group in track.groupby("physical_id"):
+        times = [group["init_iso"].min()]
+        times += [by_key[key] for key in group["_genesis_key"].unique() if key in by_key.index]
+        first[physical_id] = min(times)
+    return first
+
+
+def prospective_flags(genesis_utc: pd.Series, freeze: str | None) -> pd.Series:
+    """True for every case of a cyclone whose genesis is after the freeze."""
+    if freeze is None:
+        return pd.Series(False, index=genesis_utc.index)
+    genesis = pd.to_datetime(genesis_utc, utc=True)
+    # A case with no b-deck genesis cannot be shown to postdate the freeze.
+    return (genesis > pd.to_datetime(freeze, utc=True)).fillna(False).astype(bool)
+
+
+def assert_one_partition_per_cyclone(frame: pd.DataFrame) -> None:
+    """No physical cyclone may be split between prospective and full-season-only."""
+    split = frame.groupby("physical_id")["prospective"].nunique()
+    if (split > 1).any():
+        raise AssertionError(f"cyclones split across the freeze: {sorted(split[split > 1].index)[:5]}")
+
+
+def build(as_of: str | None = None, root: Path | None = None, out: Path | None = None) -> dict:
+    """Build the locked 2026 tables from the versioned capture into a new build directory."""
     lsdiag_paths = capture.version_paths("lsdiag", root, as_of)
     bdeck_paths = capture.version_paths("btk", root, as_of)
     if not lsdiag_paths or not bdeck_paths:
         raise FileNotFoundError("no captured lsdiag or b-deck versions; run `tcri capture` first")
     frame, mapping, counts = build_cases(lsdiag_paths, bdeck_paths)
-    config.DERIVED_DIR.mkdir(parents=True, exist_ok=True)
-    frame.drop(columns=list(OUTCOME_COLUMNS)).to_parquet(CASE_TABLE, index=False)
-    frame[KEY + list(OUTCOME_COLUMNS)].to_parquet(LABEL_TABLE, index=False)
-    mapping.to_parquet(IDENTITY_TABLE, index=False)
-    return {"as_of": as_of, **counts}
+
+    built = utc_now()
+    directory = (out or BUILD_ROOT) / built.replace(":", "")
+    directory.mkdir(parents=True, exist_ok=False)  # a build is never overwritten
+    frame[list(INDEX_COLUMNS)].to_parquet(directory / "index.parquet", index=False)
+    frame.to_parquet(directory / "locked.parquet", index=False)
+    mapping.to_parquet(directory / "identity.parquet", index=False)
+    metadata = {
+        "built_utc": built,
+        "as_of": as_of,
+        "prospective_freeze_utc": config.PROSPECTIVE_FREEZE_UTC,
+        "last_eligible_init_utc": config.LAST_ELIGIBLE_INIT_UTC,
+        "inputs": {
+            f"{source}/{name}": path.name  # the version file is named by its sha256
+            for source, paths in (("lsdiag", lsdiag_paths), ("btk", bdeck_paths))
+            for name, path in paths.items()
+        },
+        "counts": counts,
+    }
+    (directory / "build.json").write_text(json.dumps(metadata, indent=2, sort_keys=True, default=str) + "\n")
+    return {"build": str(directory), "as_of": as_of, **counts}
 
 
-def read_locked(evaluator) -> pd.DataFrame:
-    """Case and label tables joined, for an evaluator that holds a recorded unlock.
+def latest_build(out: Path | None = None) -> Path:
+    builds = sorted(path for path in (out or BUILD_ROOT).glob("*") if (path / "build.json").exists())
+    if not builds:
+        raise FileNotFoundError("no 2026 build with a build.json; run `tcri build-realtime`")
+    return builds[-1]
 
-    This is the only reader of the label table. It refuses any evaluator that was not
-    constructed through the unlock path, which requires the environment variable and
-    writes the audit record.
+
+def read_locked(evaluator, build: Path | None = None) -> pd.DataFrame:
+    """The locked 2026 table, for an evaluator whose `allow_locked` flag is set.
+
+    The check is a flag, not a permission: the evaluator sets it only through the
+    unlock path, which needs the environment variable and writes the audit record,
+    but any code can set the attribute. Keeping the tables off agent-reachable disks
+    is the protection.
+
+    The build must carry its `build.json`, and its freeze value must equal the current
+    configuration, so a table built before the freeze cannot be scored as if after it.
     """
     from tcri.evaluator import LockedPartitionError
 
     if not getattr(evaluator, "allow_locked", False):
         raise LockedPartitionError("the 2026 tables are locked; they are read once, after the protocol freeze")
-    frame = pd.read_parquet(CASE_TABLE)
-    labels = pd.read_parquet(LABEL_TABLE)
-    return frame.merge(labels, on=KEY, how="left", validate="one_to_one")
+    build = build or latest_build()
+    metadata = json.loads((build / "build.json").read_text())
+    if metadata["prospective_freeze_utc"] != config.PROSPECTIVE_FREEZE_UTC:
+        raise ValueError(
+            f"build {build.name} used freeze {metadata['prospective_freeze_utc']!r}, "
+            f"configuration says {config.PROSPECTIVE_FREEZE_UTC!r}; rebuild"
+        )
+    return pd.read_parquet(build / "locked.parquet")

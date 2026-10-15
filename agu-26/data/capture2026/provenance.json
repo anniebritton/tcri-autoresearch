@@ -22,12 +22,9 @@
   "verifications": [
     {
       "kind": "verify",
-      "latest_unresolved": [],
-      "mismatched": [],
-      "missing": [],
       "ok": true,
       "root": "/Users/anniebritton/Documents/qr-dev/agu26-tcri-autoresearch/.claude/worktrees/agent-acc77cd9a17d0bb51/agu-26/data/capture2026",
-      "verified_utc": "2026-10-15T02:33:25Z",
+      "verified_utc": "2026-10-15T02:52:14Z",
       "versions_checked": 2374
     }
   ],

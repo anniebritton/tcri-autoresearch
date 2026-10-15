@@ -9,6 +9,8 @@ are locked. Every fixture is synthetic. No test reads the real 2026 labels.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 from pathlib import Path
 
@@ -16,7 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tcri import config, landmask, realtime
+from tcri import capture, config, landmask, realtime
 from tcri.evaluator import Evaluator, LockedPartitionError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "realtime"
@@ -87,37 +89,128 @@ def test_bdeck_parses_one_best_point_per_time():
 # ---------------------------------------------------------------- full build
 
 
-def _build(tmp_path, at_sea, extra_lsdiag: dict | None = None):
-    lsdiag = {LSDIAG.name: LSDIAG, **(extra_lsdiag or {})}
+def _variant(directory: Path, atcf: str, yymmdd: str, hour: str) -> Path:
+    """The fixture re-stamped with another identifier and time, header and filename agreeing."""
+    text = LSDIAG.read_text().replace("EP15 260914 00", f"{atcf[:4]} {yymmdd} {hour}").replace("EP152026", atcf)
+    path = directory / f"{yymmdd}{hour}{atcf[:4]}26_lsdiag.dat"
+    path.write_text(text)
+    return path
+
+
+def _build(tmp_path, extra: list[Path] | None = None):
+    lsdiag = {path.name: path for path in [LSDIAG, *(extra or [])]}
     return realtime.build_cases(lsdiag, {BDECK.name: BDECK})
 
 
 def test_eligibility_uses_the_historical_rules(tmp_path, at_sea):
-    invest = tmp_path / "26091400EP9326_lsdiag.dat"
-    invest.write_text(LSDIAG.read_text().replace("EP15 ", "EP93 ").replace("EP152026", "EP932026"))
-    frame, _, counts = _build(tmp_path, at_sea, {invest.name: invest})
-    assert counts["eligibility"]["excluded_invest_identifier_90_99"] == 1
-    assert counts["eligible_cases"] == 1 and counts["eligible_cyclones"] == 1
-    assert frame["full_season_2026"].all()
+    extra = [
+        _variant(tmp_path, "EP932026", "260914", "00"),  # invest identifier
+        _variant(tmp_path, "EP812026", "260914", "00"),  # training identifier
+        _variant(tmp_path, "CP012026", "260914", "00"),  # central-Pacific identifier
+        _variant(tmp_path, "EP152026", "260913", "18"),  # disturbance stage at t=0
+        _variant(tmp_path, "EP152026", "260914", "06"),  # no b-deck fix at t+24 h
+        _variant(tmp_path, "EP152026", "261130", "00"),  # after the last eligible initialization
+    ]
+    frame, _, counts = _build(tmp_path, extra)
+    eligibility = counts["eligibility"]
+    assert eligibility["excluded_invest_identifier_90_99"] == 1
+    assert eligibility["excluded_training_identifier_80_89"] == 1
+    assert eligibility["excluded_basin_not_primary"] == 1
+    assert eligibility["excluded_not_tropical_at_init"] == 1
+    assert eligibility["excluded_missing_outcome_wind"] == 1
+    assert eligibility["excluded_after_last_eligible_initialization"] == 1
+    assert list(frame["init_iso"]) == ["2026-09-14T00:00:00Z"]
     assert frame.iloc[0]["init_intensity_kt"] == 30  # working best track, not the lsdiag header
 
 
-def test_summary_carries_no_label_information(tmp_path, at_sea):
-    _, _, counts = _build(tmp_path, at_sea)
-    text = repr(counts).lower()
-    for forbidden in ("ri_label", "event", "rate", "delta", "brier", "score", "outcome_wind_kt"):
-        assert forbidden not in text
+def test_summary_holds_only_counts_of_files_records_cases_and_cyclones(tmp_path, at_sea):
+    _, _, counts = _build(tmp_path)
+    assert set(counts) == {
+        "lsdiag_files", "lsdiag_records_parsed", "lsdiag_files_rejected_head_mismatch", "bdeck_files",
+        "bdeck_points", "identity", "dedup", "eligibility", "eligible_cases", "eligible_cyclones",
+        "eligible_cases_by_basin", "eligible_cyclones_by_basin", "prospective_freeze_utc",
+        "last_eligible_init_utc", "prospective_cases", "prospective_cyclones",
+    }
+    assert all(key.startswith("excluded_") or key in {"input_rows", "eligible_rows", "land_rule"}
+               for key in counts["eligibility"])
 
 
-def test_prospective_flag_follows_the_freeze(tmp_path, at_sea, monkeypatch):
-    frame, _, _ = _build(tmp_path, at_sea)
-    assert config.PROSPECTIVE_FREEZE_UTC is None
+# ------------------------------------------------------- prospective by cyclone
+
+
+def test_cyclone_formed_before_the_freeze_is_not_prospective(tmp_path, at_sea, monkeypatch):
+    # The fixture's first fix (disturbance stage) is 2026-09-13 18 UTC; its case is
+    # initialized 2026-09-14 00 UTC. A per-case rule would call that case prospective.
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-09-13T21:00:00Z")
+    frame, _, counts = _build(tmp_path)
+    assert frame.iloc[0]["genesis_utc"] == "2026-09-13T18:00:00Z"
     assert not frame["prospective"].any()
 
-    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-09-13T00:00:00Z")
-    assert _build(tmp_path, at_sea)[0]["prospective"].all()
-    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-09-14T00:00:00Z")
-    assert not _build(tmp_path, at_sea)[0]["prospective"].any()
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-09-13T12:00:00Z")
+    assert _build(tmp_path)[0]["prospective"].all()
+
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", None)
+    assert not _build(tmp_path)[0]["prospective"].any()
+
+
+def test_invest_fixes_sharing_the_genesis_number_move_genesis_earlier():
+    track = pd.DataFrame({
+        "atcf_id": ["EP152026", "EP152026", "EP932026"],
+        "physical_id": ["EP152026", "EP152026", "EP932026"],
+        "init_iso": ["2026-09-14T00:00:00Z", "2026-09-14T06:00:00Z", "2026-09-12T00:00:00Z"],
+        "genesis_num": ["023", "", "023"],
+    })
+    assert realtime.genesis_times(track)["EP152026"] == "2026-09-12T00:00:00Z"
+
+
+def test_a_cyclone_split_across_the_freeze_is_refused():
+    frame = pd.DataFrame({"physical_id": ["X", "X"], "prospective": [False, True]})
+    with pytest.raises(AssertionError, match="split across the freeze"):
+        realtime.assert_one_partition_per_cyclone(frame)
+
+
+# ---------------------------------------------------------------- the stored build
+
+
+def _capture_root(tmp_path) -> Path:
+    files = {"lsdiag": {LSDIAG.name: LSDIAG.read_bytes()}, "btk": {BDECK.name: BDECK.read_bytes()}}
+
+    def fetcher(url):
+        source, name = url.rsplit("/", 2)[1:]
+        if name == "":
+            listing = "".join(f'<a href="{n}">{n}</a>' for n in files[source]).encode()
+            return capture.Fetched(url, capture.utc_now(), 200, {}, listing)
+        return capture.Fetched(url, capture.utc_now(), 200, {}, files[source][name])
+
+    root = tmp_path / "capture"
+    sources = {key: config.CAPTURE_SOURCES[key] for key in files}
+    assert capture.run(root, fetcher=fetcher, sources=sources, base_url="https://x.invalid/")["ok"]
+    return root
+
+
+def test_unlocked_index_cannot_reconstruct_a_label(tmp_path, at_sea):
+    summary = realtime.build(root=_capture_root(tmp_path), out=tmp_path / "builds")
+    build = Path(summary["build"])
+    index = pd.read_parquet(build / "index.parquet")
+    assert list(index.columns) == list(realtime.INDEX_COLUMNS)
+    numeric = [c for c in index.columns if pd.api.types.is_float_dtype(index[c])]
+    assert numeric == []  # no wind, pressure, position, or predictor of any kind
+    locked = pd.read_parquet(build / "locked.parquet")
+    assert {"init_intensity_kt", "bt_vmax_init", "head_vmax_kt", "ri_label"} <= set(locked.columns)
+
+
+def test_build_records_its_inputs_and_never_overwrites(tmp_path, at_sea, monkeypatch):
+    root = _capture_root(tmp_path)
+    summary = realtime.build(root=root, out=tmp_path / "builds")
+    metadata = json.loads((Path(summary["build"]) / "build.json").read_text())
+    assert metadata["prospective_freeze_utc"] is None and metadata["as_of"] is None
+    assert metadata["last_eligible_init_utc"] == "2026-11-29T18:00:00Z"
+    sha = hashlib.sha256(BDECK.read_bytes()).hexdigest()
+    assert metadata["inputs"][f"btk/{BDECK.name}"] == sha
+
+    monkeypatch.setattr(realtime, "utc_now", lambda: metadata["built_utc"])
+    with pytest.raises(FileExistsError):
+        realtime.build(root=root, out=tmp_path / "builds")
 
 
 # -------------------------------------------------------------------- lock
@@ -134,26 +227,28 @@ def test_both_2026_partitions_are_locked():
             Evaluator.labels_at(evaluator, partition, 30)
 
 
-def test_label_table_has_one_reader_and_it_checks_the_unlock():
+def test_locked_table_has_one_reader_and_it_checks_the_flag(tmp_path):
     with pytest.raises(LockedPartitionError):
-        realtime.read_locked(object())
+        realtime.read_locked(object(), tmp_path)
 
 
-def test_stored_case_table_carries_no_outcome(tmp_path, at_sea, monkeypatch):
-    frame, mapping, _ = _build(tmp_path, at_sea)
-    monkeypatch.setattr(realtime, "CASE_TABLE", tmp_path / "cases.parquet")
-    monkeypatch.setattr(realtime, "LABEL_TABLE", tmp_path / "labels.parquet")
-    frame.drop(columns=list(realtime.OUTCOME_COLUMNS)).to_parquet(realtime.CASE_TABLE, index=False)
-    frame[realtime.KEY + list(realtime.OUTCOME_COLUMNS)].to_parquet(realtime.LABEL_TABLE, index=False)
-    stored = pd.read_parquet(realtime.CASE_TABLE)
-    assert not set(realtime.OUTCOME_COLUMNS) & set(stored.columns)
+def test_unlocked_read_aligns_features_and_checks_the_freeze(tmp_path, at_sea, monkeypatch):
+    out = tmp_path / "builds"
+    realtime.build(root=_capture_root(tmp_path), out=out)
+    monkeypatch.setattr(realtime, "BUILD_ROOT", out)
 
-    # With an unlock, the evaluator reads both and aligns to its fitted feature order;
-    # a developmental column absent in real time arrives as missing.
     evaluator = Evaluator.__new__(Evaluator)
     evaluator.allow_locked = True
     evaluator._features = ["SHRD_h+000", "NAGE_h+000", "init_intensity_kt"]
     features, labels, meta = Evaluator.matrices(evaluator, "full_season_2026")
+    # A developmental column absent in real time arrives as missing, in fitted order.
     assert features.shape == (1, 3)
     assert features[0, 0] == 112 and np.isnan(features[0, 1]) and features[0, 2] == 30
     assert labels.shape == (1,) and list(meta["atcf_id"]) == ["EP152026"]
+
+    with pytest.raises(ValueError, match="undefined until"):
+        Evaluator.matrices(evaluator, "prospective")
+    # A build made before the freeze cannot be read once the freeze is set.
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-11-01T00:00:00Z")
+    with pytest.raises(ValueError, match="rebuild"):
+        Evaluator.matrices(evaluator, "prospective")

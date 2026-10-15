@@ -352,6 +352,8 @@ class Evaluator:
         if partition in config.REALTIME_PARTITIONS:
             from tcri import realtime
 
+            if partition == "prospective" and config.PROSPECTIVE_FREEZE_UTC is None:
+                raise ValueError("the prospective partition is undefined until PROSPECTIVE_FREEZE_UTC is set")
             frame = realtime.read_locked(self)
             return frame[frame[partition].astype(bool)].sort_values(["physical_id", "init_iso"])
         return self.frame[self.frame["partition"] == partition]

@@ -111,7 +111,10 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
 
 def cmd_capture(args: argparse.Namespace) -> None:
     root = Path(args.root) if args.root else None
-    result = capture.verify(root) if args.verify else capture.run(root)
+    if args.verify:
+        result = capture.verify(root, Path(args.log) if args.log else None)
+    else:
+        result = capture.run(root)
     print(json.dumps(result, indent=2))
     if not result["ok"]:
         raise SystemExit(1)
@@ -177,6 +180,8 @@ def build_parser() -> argparse.ArgumentParser:
     capture_parser.add_argument("--verify", action="store_true",
                                 help="re-hash every retained version against the manifest instead of fetching")
     capture_parser.add_argument("--root", default=None, help="capture root; defaults to agu-26/data/capture2026")
+    capture_parser.add_argument("--log", default=None,
+                                help="where --verify appends its result; defaults to the primary collection")
     capture_parser.set_defaults(func=cmd_capture)
 
     realtime_parser = subparsers.add_parser("build-realtime", help="build the locked 2026 case table")

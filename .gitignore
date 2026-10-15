@@ -19,6 +19,7 @@ agu-26/data/rt2026/*/
 agu-26/data/capture2026/versions
 agu-26/data/capture2026/manifest.jsonl
 agu-26/data/capture2026/latest.json
+agu-26/data/capture2026/verifications.jsonl
 agu-26/data/capture2026/*.partial
 
 # Source payloads. Each collection keeps its README, provenance.json, and

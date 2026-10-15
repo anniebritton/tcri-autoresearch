@@ -9,13 +9,21 @@ capture state can be reproduced. No test touches the network.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
+import stat
 from pathlib import Path
 
 import pytest
 
-from tcri import capture, cli
+from tcri import capture, cli, config
 from tcri.capture import Fetched
+
+
+@pytest.fixture(autouse=True)
+def isolated_collection(tmp_path_factory, monkeypatch):
+    """No test may write to the real capture collection, including its verification log."""
+    monkeypatch.setattr(config, "CAPTURE2026_DIR", tmp_path_factory.mktemp("primary"))
 
 BASE = "https://example.invalid/atcf/"
 SOURCES = {"btk": r"^b(al|ep|cp)\d{2}2026\.dat$"}
@@ -81,13 +89,75 @@ def test_manifest_is_append_only_and_records_http_metadata(tmp_path):
     assert record["url"] == BASE + "btk/bal012026.dat"
 
 
-def test_retained_version_is_never_overwritten(tmp_path):
+def test_retained_version_is_read_only_and_never_overwritten(tmp_path):
     sha, relative = capture._retain(tmp_path, "btk", "bal012026.dat", b"x")
     target = tmp_path / relative
+    assert stat.S_IMODE(target.stat().st_mode) == 0o400
+    target.chmod(0o600)
     target.write_bytes(b"damaged")
     with pytest.raises(RuntimeError, match="no longer matches"):
         capture._retain(tmp_path, "btk", "bal012026.dat", b"x")
     assert target.read_bytes() == b"damaged"
+
+
+def test_damaged_earlier_copy_is_a_recorded_failure_not_an_abort(tmp_path):
+    server = FakeServer({"bal012026.dat": b"a\n", "bal022026.dat": b"b\n"})
+    _run(tmp_path, server)
+    damaged = next((tmp_path / "versions" / "btk" / "bal012026.dat").iterdir())
+    damaged.chmod(0o600)
+    damaged.write_bytes(b"rot")
+    summary = _run(tmp_path, server)
+    assert summary["failures"] == 1 and summary["counts"] == {"failed": 1, "unchanged": 1}
+
+
+def test_fetch_never_raises_on_a_truncated_transfer(monkeypatch):
+    def truncated(*args, **kwargs):
+        raise http.client.IncompleteRead(b"par", 10)
+
+    monkeypatch.setattr(capture.urllib.request, "urlopen", truncated)
+    result = capture.fetch(BASE + "btk/bal012026.dat")
+    assert result.body is None and "IncompleteRead" in result.error
+
+
+def test_short_body_against_content_length_is_a_failure(tmp_path):
+    class Short(FakeServer):
+        def __call__(self, url):
+            item = super().__call__(url)
+            if url.endswith(".dat"):
+                item.headers["Content-Length"] = "999"
+            return item
+
+    summary = _run(tmp_path, Short({"bal012026.dat": b"x"}))
+    assert summary["counts"] == {"failed": 1}
+    assert not (tmp_path / "versions" / "btk" / "bal012026.dat").exists()
+
+
+def test_empty_or_collapsed_listing_fails_the_source(tmp_path):
+    server = FakeServer({f"bal{n:02d}2026.dat": b"x" for n in range(1, 5)})
+    _run(tmp_path, server)
+    server.files = {"bal012026.dat": b"x"}  # one of four: a truncated page, not a removal
+    summary = _run(tmp_path, server)
+    assert not summary["ok"]
+    index = [r for r in _records(tmp_path) if r["kind"] == "index"][-1]
+    assert index["status"] == "failed" and "1 files against 4" in index["error"]
+    server.files = {}
+    assert not _run(tmp_path, server)["ok"]
+
+
+def test_records_already_written_survive_an_interrupted_run(tmp_path):
+    class Dies(FakeServer):
+        def __call__(self, url):
+            if url.endswith("bal022026.dat"):
+                raise KeyboardInterrupt
+            return super().__call__(url)
+
+    with pytest.raises(KeyboardInterrupt):
+        capture.run(tmp_path, fetcher=Dies({"bal012026.dat": b"a", "bal022026.dat": b"b"}),
+                    sources=SOURCES, base_url=BASE, workers=1)
+    kinds = [(r["kind"], r.get("filename")) for r in _records(tmp_path)]
+    assert kinds == [("index", None), ("file", "bal012026.dat")]
+    # Nothing was retained without a record.
+    assert capture.verify(tmp_path, tmp_path / "log.jsonl")["unrecorded"] == []
 
 
 def test_failed_fetch_is_logged_and_exits_nonzero(tmp_path):
@@ -106,25 +176,40 @@ def test_cli_exits_nonzero_on_failure(tmp_path, monkeypatch):
 
 
 def test_file_removed_upstream_is_recorded_not_deleted(tmp_path):
-    server = FakeServer({"bep902026.dat": b"invest\n"})
+    server = FakeServer({"bep152026.dat": b"storm\n", "bep902026.dat": b"invest\n"})
     _run(tmp_path, server)
-    server.files.clear()
-    _run(tmp_path, server)
-    assert [r["status"] for r in _records(tmp_path) if r["kind"] == "file"] == ["new", "absent_upstream"]
+    del server.files["bep902026.dat"]
+    assert _run(tmp_path, server)["ok"]
+    statuses = [(r["filename"], r["status"]) for r in _records(tmp_path) if r["kind"] == "file"]
+    assert statuses[-1] == ("bep902026.dat", "absent_upstream")
     assert any((tmp_path / "versions" / "btk" / "bep902026.dat").iterdir())
 
 
 def test_verify_detects_damage_and_missing_versions(tmp_path):
     _run(tmp_path, FakeServer({"bal012026.dat": b"a\n", "bal022026.dat": b"b\n"}))
-    assert capture.verify(tmp_path)["ok"]
+    log = tmp_path.parent / f"{tmp_path.name}-verify.jsonl"
+    assert capture.verify(tmp_path, log)["ok"]
 
     one, two = sorted((tmp_path / "versions" / "btk").glob("bal*/*"))
+    one.chmod(0o600)
     one.write_bytes(b"tampered")
     two.unlink()
-    result = capture.verify(tmp_path)
+    (tmp_path / "versions" / "btk" / "bal032026.dat").mkdir()
+    (tmp_path / "versions" / "btk" / "bal032026.dat" / "stray").write_bytes(b"no record")
+    result = capture.verify(tmp_path, log)
     assert not result["ok"]
     assert len(result["mismatched"]) == 1 and len(result["missing"]) == 1
-    assert _records(tmp_path)[-1]["kind"] == "verify"
+    assert result["unrecorded"] == ["versions/btk/bal032026.dat/stray"]
+    assert len(log.read_text().splitlines()) == 2
+
+
+def test_verify_writes_nothing_into_the_root_it_checks(tmp_path):
+    root = tmp_path / "copy"
+    _run(root, FakeServer({"bal012026.dat": b"a\n"}))
+    before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    capture.verify(root, tmp_path / "log.jsonl")
+    after = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
+    assert before == after
 
 
 def test_files_sha256_lists_every_retained_version(tmp_path):

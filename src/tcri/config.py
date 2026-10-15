@@ -57,6 +57,9 @@ LOCKED_PARTITIONS = frozenset({"locked_test", "prospective", "full_season_2026"}
 # time-stamped; while unset, no 2026 case is prospective. Never backdate it.
 PROSPECTIVE_FREEZE_UTC: str | None = None
 
+# Last eligible 2026 initialization, so its 24 h outcome occurs by 30 November 18 UTC.
+LAST_ELIGIBLE_INIT_UTC = "2026-11-29T18:00:00Z"
+
 # Partitions the evaluator will materialize without an explicit unlock.
 OPEN_PARTITIONS = frozenset({"fit", "validation"})
 
