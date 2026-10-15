@@ -9,6 +9,9 @@ here — the difference is only that this directory is not auto-loaded.
 
 * [`identity-inspection.md`](identity-inspection.md) — physical-cyclone identity in the developmental record:
   invests, duplicates, and basin crossings. Run before pipeline construction, as the research plan requires.
+* [`identity-review-packet.md`](identity-review-packet.md) — decision sheet for the domain reviewer: the 14 same-basin
+  pairs with track figures, every case the deduplication rule resolves, and the two hand-offs decided 2026-10-15.
+  Regenerate with `uv run python scripts/identity_review_packet.py`.
 * [`allowlist.md`](allowlist.md) — the **provisional, unapproved** predictor allowlist, what it excludes, and
   the open questions for domain review.
 * [`agent-isolation.md`](agent-isolation.md) — the sandbox requirements for the headless agent arm, how each is
