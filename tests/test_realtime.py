@@ -233,22 +233,29 @@ def test_locked_table_has_one_reader_and_it_checks_the_flag(tmp_path):
 
 
 def test_unlocked_read_aligns_features_and_checks_the_freeze(tmp_path, at_sea, monkeypatch):
-    out = tmp_path / "builds"
-    realtime.build(root=_capture_root(tmp_path), out=out)
-    monkeypatch.setattr(realtime, "BUILD_ROOT", out)
-
     evaluator = Evaluator.__new__(Evaluator)
     evaluator.allow_locked = True
     evaluator._features = ["SHRD_h+000", "NAGE_h+000", "init_intensity_kt"]
+
+    # No 2026 read of any kind before the freeze, or before 2 December.
+    for partition in ("full_season_2026", "prospective"):
+        with pytest.raises(LockedPartitionError, match="PROSPECTIVE_FREEZE_UTC"):
+            Evaluator.matrices(evaluator, partition)
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-01-01T00:00:00Z")
+    with pytest.raises(LockedPartitionError, match="before"):
+        Evaluator.matrices(evaluator, "full_season_2026")
+    monkeypatch.setattr(config, "EARLIEST_2026_SCORING_UTC", "2000-01-01T00:00:00Z")
+
+    out = tmp_path / "builds"
+    realtime.build(root=_capture_root(tmp_path), out=out)
+    monkeypatch.setattr(realtime, "BUILD_ROOT", out)
     features, labels, meta = Evaluator.matrices(evaluator, "full_season_2026")
     # A developmental column absent in real time arrives as missing, in fitted order.
     assert features.shape == (1, 3)
     assert features[0, 0] == 112 and np.isnan(features[0, 1]) and features[0, 2] == 30
     assert labels.shape == (1,) and list(meta["atcf_id"]) == ["EP152026"]
 
-    with pytest.raises(ValueError, match="undefined until"):
-        Evaluator.matrices(evaluator, "prospective")
-    # A build made before the freeze cannot be read once the freeze is set.
+    # A build made under one freeze cannot be read under another.
     monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-11-01T00:00:00Z")
     with pytest.raises(ValueError, match="rebuild"):
         Evaluator.matrices(evaluator, "prospective")

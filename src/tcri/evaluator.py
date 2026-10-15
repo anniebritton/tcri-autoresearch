@@ -553,14 +553,19 @@ class Evaluator:
             # reachable.
             self.locked_reads = getattr(self, "locked_reads", 0) + 1
         if partition in config.REALTIME_PARTITIONS:
-            from tcri import realtime
-
             # Null labels replace labels in `self.frame` only; the 2026 tables would
             # hand a null evaluator the real outcomes.
             if getattr(self, "null_replicate", None) is not None:
                 raise ValueError("null labels exist only for the historical partitions")
-            if partition == "prospective" and config.PROSPECTIVE_FREEZE_UTC is None:
-                raise ValueError("the prospective partition is undefined until PROSPECTIVE_FREEZE_UTC is set")
+            # The same gate as final_scoring.check_ready, repeated where every read
+            # passes, so no path reaches 2026 rows before the freeze and 2 December.
+            if config.PROSPECTIVE_FREEZE_UTC is None:
+                raise LockedPartitionError(f"{partition} is unreadable until PROSPECTIVE_FREEZE_UTC is set")
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            if now < config.EARLIEST_2026_SCORING_UTC:
+                raise LockedPartitionError(f"{partition} is unreadable before {config.EARLIEST_2026_SCORING_UTC}")
+            from tcri import realtime
+
             frame = realtime.read_locked(self)
             return frame[frame[partition].astype(bool)].sort_values(["physical_id", "init_iso"])
         return self.frame[self.frame["partition"] == partition]

@@ -23,6 +23,8 @@ releases.
 
 from __future__ import annotations
 
+import hashlib
+import io
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -174,7 +176,10 @@ def aligned(meta: pd.DataFrame, partition: str, table: Path | None = None) -> di
     case basin and are listed.
     """
     path = Path(table or MATCHED_TABLE)
-    matched = pd.read_parquet(path)
+    # Hash the bytes actually read, so the record names the exact table used even if
+    # the file changes later in the session.
+    raw = path.read_bytes()
+    matched = pd.read_parquet(io.BytesIO(raw))
     matched = matched[matched["partition"] == partition]
     keys = meta[["atcf_id", "init_iso"]].astype(str).reset_index(drop=True)
     joined = keys.merge(matched, on=["atcf_id", "init_iso"], how="left", indicator=True)
@@ -194,4 +199,5 @@ def aligned(meta: pd.DataFrame, partition: str, table: Path | None = None) -> di
                                      file_basin[cross], usable[cross])
         ],
         "table": str(path),
+        "table_sha256": hashlib.sha256(raw).hexdigest(),
     }

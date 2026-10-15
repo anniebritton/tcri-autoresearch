@@ -563,9 +563,7 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
     if rii is not None:
         record["shipsrii_reference"] = shipsrii_subset(rii, labels[config.RI_THRESHOLD_KT], clusters, basins, seasons)
         # The secondary result is traceable to the exact match table it used.
-        record["shipsrii_reference"]["matched_table_sha256"] = hashlib.sha256(
-            Path(shipsrii.MATCHED_TABLE).read_bytes()
-        ).hexdigest()
+        record["shipsrii_reference"]["matched_table_sha256"] = rii["table_sha256"]
     if floors is not None:
         record["prospective_floors"] = floors
     with stem.with_suffix(".json").open(mode) as handle:
