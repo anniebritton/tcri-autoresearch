@@ -140,3 +140,35 @@ DERIVED_FIELDS = {
     "basin_is_al": "basin indicator; known at issuance",
     "distance_to_land_km": "SHIPS distance to major land at initialization",
 }
+
+
+class TemporalLeakageError(AssertionError):
+    """Raised when a candidate-visible feature is not known at initialization."""
+
+
+def feature_valid_time_hours(column: str) -> int | None:
+    """Valid time of a candidate-visible feature relative to initialization, if resolvable."""
+    if column in DERIVED_FIELDS:
+        return 0
+    row, sep, lead_token = column.partition("_h")
+    if not sep or not row:
+        return None
+    try:
+        return int(lead_token)
+    except ValueError:
+        return None
+
+
+def check_temporal_validity(features: list[str]) -> None:
+    """Reject the pipeline if any feature has a positive or unknown valid time.
+
+    `build` already drops positive leads. This check is the independent backstop: it
+    runs on the final feature list immediately before any fit, and it fails closed on
+    a feature whose time cannot be resolved, rather than trusting how the list was made.
+    """
+    invalid = [name for name in features if (feature_valid_time_hours(name) is None
+                                             or feature_valid_time_hours(name) > 0)]
+    if invalid:
+        raise TemporalLeakageError(
+            f"{len(invalid)} candidate-visible features are not known at initialization: {invalid[:5]}"
+        )

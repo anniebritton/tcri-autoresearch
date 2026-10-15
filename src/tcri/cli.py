@@ -53,7 +53,7 @@ def cmd_prepare(args: argparse.Namespace) -> None:
 
 
 def cmd_score(args: argparse.Namespace) -> None:
-    evaluator = Evaluator()
+    evaluator = Evaluator(null_replicate=args.null_replicate)
     evaluator.prepare()
     result = evaluator.score_candidate(Path(args.candidate), isolation=args.isolation)
     print(json.dumps({
@@ -67,7 +67,10 @@ def cmd_score(args: argparse.Namespace) -> None:
 
 
 def cmd_scripted_search(args: argparse.Namespace) -> None:
-    results = scripted_search.run(budget=args.budget, workdir=Path(args.workdir), patience=args.patience)
+    results = scripted_search.run(
+        budget=args.budget, workdir=Path(args.workdir), patience=args.patience,
+        evaluator=Evaluator(null_replicate=args.null_replicate),
+    )
     scored = [item for item in results if item.score is not None]
     print(f"queries: {len(results)}  scored: {len(scored)}")
     if scored:
@@ -98,6 +101,7 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
         iterations=args.iterations,
         workdir=workdir,
         backend=backend,
+        evaluator=Evaluator(null_replicate=args.null_replicate),
         isolation=isolation,
         max_consecutive_failures=args.max_consecutive_failures,
         patience=args.patience,
@@ -107,6 +111,12 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
     if scored:
         best = min(scored, key=lambda item: item.score)
         print(f"best score: {best.score} at attempt {best.index}")
+
+
+def cmd_split_demo(args: argparse.Namespace) -> None:
+    from tcri import split_demo
+
+    print(json.dumps(split_demo.run(), indent=2))
 
 
 def cmd_sandbox_build(args: argparse.Namespace) -> None:
@@ -158,6 +168,13 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--model", default=None)
     agent.add_argument("--workdir", default=str(config.RUNS_DIR / "agent"))
     agent.set_defaults(func=cmd_agent_loop)
+
+    null_help = "score against null-label replicate N (0-19) instead of the real labels"
+    for sub in (score, scripted, agent):
+        sub.add_argument("--null-replicate", type=int, default=None, metavar="N", help=null_help)
+
+    demo = subparsers.add_parser("split-demo", help="fixed baseline under three splits of the fitting period")
+    demo.set_defaults(func=cmd_split_demo)
 
     build_sandbox = subparsers.add_parser("sandbox-build", help="build the sandbox images and start the egress proxy")
     build_sandbox.set_defaults(func=cmd_sandbox_build)

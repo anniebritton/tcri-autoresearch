@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from tcri import allowlist, cases, config, dataset, identity, landmask
+from tcri import allowlist, cases, config, dataset, identity, landmask, nulls
 
 
 class LockedPartitionError(RuntimeError):
@@ -210,7 +210,11 @@ class Ladder:
 class Evaluator:
     """Builds partitions and scores candidates."""
 
-    def __init__(self, allow_locked: bool = False, unlock_reason: str | None = None) -> None:
+    def __init__(
+        self, allow_locked: bool = False, unlock_reason: str | None = None, null_replicate: int | None = None
+    ) -> None:
+        if null_replicate is not None and not 0 <= null_replicate < nulls.NULL_REPLICATES:
+            raise ValueError(f"null replicate must be in 0..{nulls.NULL_REPLICATES - 1}")
         if allow_locked:
             if not unlock_reason:
                 raise ValueError("unlocking a locked partition requires a recorded reason")
@@ -228,6 +232,7 @@ class Evaluator:
             self._record_unlock(unlock_reason)
         self.allow_locked = allow_locked
         self.unlock_reason = unlock_reason
+        self.null_replicate = null_replicate
         self._frame: pd.DataFrame | None = None
         self._features: list[str] | None = None
         self.build_report: dict = {}
@@ -276,6 +281,13 @@ class Evaluator:
         frame["partition"] = cases.assign_partition(frame["season"])
         frame = frame[frame["partition"].notna()]
         cases.assert_partition_integrity(frame)
+        # Row-level label and alignment checks read only partitions this evaluator may
+        # materialize; locked rows are checked when they are unlocked.
+        readable = frame[frame["partition"].isin(self._readable_partitions())]
+        dataset.check_label_provenance(readable, best_track)
+        dataset.check_wind_units(readable)
+        dataset.check_outcome_interval(readable)
+        dataset.check_time_alignment(readable)
 
         candidate_features = predictor_columns + list(allowlist.DERIVED_FIELDS)
 
@@ -304,7 +316,35 @@ class Evaluator:
             "partition_event_rate": frame.groupby("partition")["ri_label"].mean().round(4).to_dict(),
             "partition_cyclones": frame.groupby("partition")["physical_id"].nunique().to_dict(),
         }
-        return frame
+        if self.null_replicate is not None:
+            self._apply_null_labels()
+        return self._frame
+
+    def _readable_partitions(self) -> set[str]:
+        return set(config.PARTITIONS) if self.allow_locked else set(config.OPEN_PARTITIONS)
+
+    def _apply_null_labels(self) -> None:
+        """Replace labels with null replicate `null_replicate`, partition by partition.
+
+        Strata cut points come from fitting and validation rows only. Locked partitions
+        get null labels only on an unlocked evaluator; otherwise their labels are
+        blanked, so real and null labels never sit in one frame. Candidates see exactly
+        what they see in an ordinary run: the fitting labels in the bundle are null, and
+        the one returned score is against null validation labels.
+        """
+        frame = self.frame.copy()
+        spec = nulls.freeze_strata(frame)
+        readable = self._readable_partitions()
+        for partition in frame["partition"].unique():
+            rows = frame["partition"] == partition
+            if partition in readable:
+                frame.loc[rows, "ri_label"] = nulls.generate(frame[rows], spec, self.null_replicate)
+            else:
+                frame.loc[rows, "ri_label"] = np.nan
+        # Intensity change is the real outcome; sensitivity labels do not exist for nulls.
+        frame["delta_vmax_kt"] = np.nan
+        self._frame = frame
+        self.null_spec = spec
 
     @property
     def frame(self) -> pd.DataFrame:
@@ -327,6 +367,9 @@ class Evaluator:
                 f"partition {partition!r} is locked; it is scored once, after the protocol "
                 "freezes, with a recorded unlock reason"
             )
+        # Every fit, in every arm, passes through here, so a feature without a
+        # non-positive valid time stops the pipeline before any model is fitted.
+        allowlist.check_temporal_validity(self.features)
         subset = self.frame[self.frame["partition"] == partition]
         features = subset[self.features].to_numpy(dtype=np.float64)
         labels = subset["ri_label"].to_numpy(dtype=np.float64)
@@ -341,6 +384,8 @@ class Evaluator:
         """
         if partition in config.LOCKED_PARTITIONS and not self.allow_locked:
             raise LockedPartitionError(f"partition {partition!r} is locked")
+        if getattr(self, "null_replicate", None) is not None:
+            raise ValueError("sensitivity thresholds are undefined for null labels")
         subset = self.frame[self.frame["partition"] == partition]
         delta = subset["delta_vmax_kt"].to_numpy(dtype=np.float64)
         return (delta >= threshold_kt).astype(np.float64)

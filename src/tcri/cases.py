@@ -122,10 +122,10 @@ def add_derived_fields(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def assert_partition_integrity(frame: pd.DataFrame) -> None:
-    """The two assertions the protocol requires of the evaluator.
+    """The partition assertions the protocol requires of the evaluator.
 
-    No physical cyclone may appear in more than one partition, and no physical-time
-    case may occur twice.
+    No physical cyclone may appear in more than one partition, no physical-time case
+    may occur twice, and no cyclone may appear under two physical identifiers.
     """
     per_cyclone = frame.groupby("physical_id")["partition"].nunique()
     straddling = per_cyclone[per_cyclone > 1]
@@ -138,3 +138,15 @@ def assert_partition_integrity(frame: pd.DataFrame) -> None:
     duplicated = frame.duplicated(subset=["physical_id", "init_iso"]).sum()
     if duplicated:
         raise AssertionError(f"{duplicated} duplicate physical-time cases remain")
+
+    # One cyclone carried under two identifiers has two physical_ids, so the checks
+    # above cannot see it. Two distinct cyclones never share a best-track center at
+    # one synoptic time.
+    if {"bt_lat_init", "bt_lon_init"} <= set(frame.columns):
+        located = frame.assign(lat=frame["bt_lat_init"].round(1), lon=frame["bt_lon_init"].round(1))
+        shared = located.groupby(["init_iso", "lat", "lon"])["physical_id"].nunique()
+        if (shared > 1).any():
+            raise AssertionError(
+                f"{int((shared > 1).sum())} best-track fixes are shared by distinct physical_ids; "
+                "one cyclone is duplicated under two identifiers"
+            )

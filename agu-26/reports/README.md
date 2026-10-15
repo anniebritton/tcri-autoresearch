@@ -17,5 +17,7 @@ here — the difference is only that this directory is not auto-loaded.
   found, known limitations carried forward, and an explicit list of what the pilot does not establish.
 * [`methods-basis.md`](methods-basis.md) — every non-agent method, its verified peer-reviewed or operational
   basis, whether that basis covers our use, and the changes required before the protocol freezes.
+* [`controls.md`](controls.md) — the historical controls: the constrained null-label generator and its measured
+  leakage, the temporal-leakage positive test, the seeded pipeline defects, and the split demonstration.
 
 None of these opens the locked historical test or the prospective test.
