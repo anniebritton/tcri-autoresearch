@@ -167,6 +167,8 @@ AlphaEvolve (Novikov et al. 2025, white paper), Baker et al. 2025 (preprint), ME
 * Franklin, J. L., 2009: 2008 National Hurricane Center forecast verification report. NOAA/NHC.
 * Freedman, D. A., 1983: A note on screening regression equations. *Amer. Stat.*, 37, 152-155, doi:10.1080/00031305.1983.10482729.
 * Gahtan, J., and Coauthors, 2024: International Best Track Archive for Climate Stewardship (IBTrACS) project, version 4r01. NOAA NCEI, doi:10.25921/82ty-9e16.
+* Gelman, A., and E. Loken, 2014: The statistical crisis in science. *Amer. Sci.*, 102, 460, doi:10.1511/2014.111.460.
+  Magazine article, not peer reviewed; cited for the term "garden of forking paths".
 * Gneiting, T., and A. E. Raftery, 2007: Strictly proper scoring rules, prediction, and estimation. *J. Amer. Stat. Assoc.*, 102, 359-378, doi:10.1198/016214506000001437.
 * Hamill, T. M., 1999: Hypothesis tests for evaluating numerical precipitation forecasts. *Wea. Forecasting*, 14, 155-167, doi:10.1175/1520-0434(1999)014<0155:HTFENP>2.0.CO;2.
 * Hamill, T. M., and J. Juras, 2006: Measuring forecast skill: Is it real skill or is it the varying climatology? *Quart. J. Roy. Meteor. Soc.*, 132, 2905-2923, doi:10.1256/qj.06.25.
@@ -187,6 +189,8 @@ AlphaEvolve (Novikov et al. 2025, white paper), Baker et al. 2025 (preprint), ME
 * Murphy, A. H., 1973: A new vector partition of the probability score. *J. Appl. Meteor.*, 12, 595-600, doi:10.1175/1520-0450(1973)012<0595:ANVPOT>2.0.CO;2.
 * Murphy, A. H., and R. L. Winkler, 1977: Reliability of subjective probability forecasts of precipitation and temperature. *Appl. Stat.*, 26, 41-47, doi:10.2307/2346866.
 * Murphy, A. H., and R. L. Winkler, 1987: A general framework for forecast verification. *Mon. Wea. Rev.*, 115, 1330-1338, doi:10.1175/1520-0493(1987)115<1330:AGFFFV>2.0.CO;2.
+* Nosek, B. A., C. R. Ebersole, A. C. DeHaven, and D. T. Mellor, 2018: The preregistration revolution. *Proc. Natl.
+  Acad. Sci.*, 115, 2600-2606, doi:10.1073/pnas.1708274114.
 * Ojala, M., and G. C. Garriga, 2010: Permutation tests for studying classifier performance. *J. Mach. Learn. Res.*, 11, 1833-1863.
 * Recht, B., R. Roelofs, L. Schmidt, and V. Shankar, 2019: Do ImageNet classifiers generalize to ImageNet? *Proc. 36th ICML*, PMLR 97, 5389-5400.
 * Roberts, D. R., and Coauthors, 2017: Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic structure. *Ecography*, 40, 913-929, doi:10.1111/ecog.02881.
@@ -195,6 +199,9 @@ AlphaEvolve (Novikov et al. 2025, white paper), Baker et al. 2025 (preprint), ME
 * Rozoff, C. M., and J. P. Kossin, 2011: New probabilistic forecast models for the prediction of tropical cyclone rapid intensification. *Wea. Forecasting*, 26, 677-689, doi:10.1175/WAF-D-10-05059.1.
 * Saito, T., and M. Rehmsmeier, 2015: The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets. *PLOS ONE*, 10, e0118432, doi:10.1371/journal.pone.0118432.
 * Schneider, L., B. Bischl, and M. Feurer, 2025: Overtuning in hyperparameter optimization. *AutoML Conf. 2025*, arXiv:2506.19540.
+* Simmons, J. P., L. D. Nelson, and U. Simonsohn, 2011: False-positive psychology: Undisclosed flexibility in data
+  collection and analysis allows presenting anything as significant. *Psychol. Sci.*, 22, 1359-1366,
+  doi:10.1177/0956797611417632.
 * Skalse, J., N. H. R. Howe, D. Krasheninnikov, and D. Krueger, 2022: Defining and characterizing reward gaming. *Adv. Neural Inf. Process. Syst.*, 35, 9460-9471.
 * Slocum, C. J., J. A. Knaff, C. R. Sampson, and coauthors, 2026: Real-time and postseason tropical cyclone intensity estimate differences. *Wea. Forecasting*, 41, 1617-1627, doi:10.1175/WAF-D-25-0126.1.
 * Tashman, L. J., 2000: Out-of-sample tests of forecasting accuracy: An analysis and review. *Int. J. Forecasting*, 16, 437-450, doi:10.1016/S0169-2070(00)00065-0.

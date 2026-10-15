@@ -71,7 +71,7 @@ track overlap, a mapping that agrees with IBTrACS storm identifiers (Knapp et al
 
 ```mermaid
 gantt
-    title Figure 1. Chronological partitions
+    title Figure 1. Chronological partitions of the case record
     dateFormat YYYY
     axisFormat %Y
     section Historical
@@ -89,20 +89,8 @@ network access limited to the model provider and every transcript audited (Figur
 Following the practitioner loop under study (Karpathy, 2026), the session starts from the best candidate so far and
 edits one file defining `fit` and `predict` functions, while a deterministic renderer over an append-only log supplies
 the three most recent attempts and the current best.
-Within that file the agent controls every modelling choice, while the evaluator fixes the data, the target, the
-feedback, and the computing environment (Table 1).
-
-*Table 1. What the agent may change in each iteration, and what the evaluator holds fixed.*
-
-| Element | Agent may change | Fixed by the evaluator |
-|---|---|---|
-| Predictors | Derived features built from the supplied columns, such as ratios, interactions, missingness indicators, and seasonal encodings | The supplied columns: SHIPS predictors at initialization and documented lags, plus initial intensity, position, basin, and day of year |
-| Preprocessing | Imputation, scaling, transformations, and feature selection | Missing values arrive as NaN; no case identifiers, dates, or row order |
-| Model | Any model family in scikit-learn, or one written in NumPy and SciPy, including ensembles and stacking | Libraries are limited to NumPy, pandas, SciPy, and scikit-learn; nothing can be installed |
-| Training | Hyperparameters, internal cross-validation, sample or class weighting, early stopping, recalibration, and random seeds | `fit` sees the fitting period only, once, and must return a model that can be pickled |
-| Prediction | How the fitted model turns a row into a probability | `predict` receives small batches with at most one case per cyclone, each in a fresh container, and must return probabilities in [0, 1] |
-| Feedback | Nothing | One Ladder-released validation Brier score per iteration, with no labels or per-case results |
-| Environment | Nothing | No file access, network, or dynamic execution; 20 minutes per session; 4 GB and 4 CPUs for scoring, with a 15-minute limit |
+Within that file, the agent controls every modelling decision, whereas the evaluator holds the data, the target,
+the feedback, and the computing environment fixed (Figure 3).
 The evaluator, which the agent can neither read nor invoke, fits each candidate on the fitting period and predicts in
 batches holding at most one case per physical cyclone, each in a fresh container, which closes a leak in which a
 candidate could match a case to the same storm's case a day later and read the label from its intensity.
@@ -129,8 +117,34 @@ flowchart LR
     L -. "selected candidate" .-> T["Locked test<br/>scored once"]
 ```
 
-*Figure 2. One iteration of the agent arm. The scripted arm replaces the agent container with a random draw from a
-fixed model family and passes through the same evaluator and Ladder.*
+*Figure 2. Flow of a single agent iteration through the evaluator and the Ladder mechanism; the scripted arm follows
+the same path, with a random draw from a fixed model family in place of the agent container.*
+
+```mermaid
+flowchart LR
+    subgraph AG["Modifiable by the agent"]
+        direction TB
+        A1["Derived features<br/>ratios, interactions, missingness indicators"]
+        A2["Preprocessing<br/>imputation, scaling, feature selection"]
+        A3["Model family<br/>any scikit-learn model, ensembles, stacking"]
+        A4["Training<br/>hyperparameters, internal cross-validation,<br/>weighting, recalibration, random seeds"]
+    end
+    C(["candidate.py<br/>fit and predict"])
+    subgraph EV["Fixed by the evaluator"]
+        direction TB
+        F1["Supplied predictors<br/>known at initialization"]
+        F2["Target and fitting period<br/>30 kt in 24 h, fitted on 1982-2015"]
+        F3["Libraries<br/>NumPy, pandas, SciPy, scikit-learn"]
+        F4["Prediction<br/>batches of one case per cyclone"]
+        F5["Feedback<br/>one Ladder-released validation score"]
+        F6["Limits<br/>no file or network access,<br/>20-minute sessions, 15-minute scoring"]
+    end
+    AG --> C
+    EV --> C
+```
+
+*Figure 3. Elements of the candidate model that the agent may modify at each iteration, alongside the conditions that
+the evaluator holds fixed; the agent's changes are confined to a single file defining `fit` and `predict`.*
 
 ### Verification and Inference
 
@@ -163,6 +177,34 @@ Both are scored once, no earlier than 2 December 2026, first against working and
 (Slocum et al., 2026), and a prospective skill claim requires at least 70 events, 45 cyclones, and an interval
 excluding zero, floors drawn from a fitting-period simulation that await study-lead approval.
 
+### Safeguards Against p-Hacking
+
+Two sources of analytic flexibility could produce a spurious result in this study.
+The first is the search itself: an agent or a random search that queries the same validation score many times
+explores a large garden of forking paths (Gelman & Loken, 2014) and will find configurations that fit the validation
+labels by chance, which is the automated analogue of p-hacking (Simmons et al., 2011) and is the quantity the study
+measures rather than a flaw to remove.
+That flexibility is bounded by the Ladder, which releases only statistically significant improvements
+(Blum & Hardt, 2015; Dwork et al., 2015), and it is measured directly by the null-label control and by the comparison
+with the scripted arm.
+
+The second source is the investigators, who could otherwise choose metrics, subsets, or candidates after seeing
+outcomes.
+To close that route, the primary estimand, metric, reference, interval method, probability bins, basin weighting,
+sensitivity analyses, and prospective floors were fixed and dated in the research plan before any locked outcome was
+computed, in the manner of a preregistration (Nosek et al., 2018), and the full protocol is frozen and time-stamped
+before the prospective test begins.
+Each final candidate can be scored on the locked test only once, under an audited unlock and a ledger that refuses
+repeats, and all ten agent runs are frozen before either test is scored and are reported together, so no run can be
+chosen for its test result.
+Every iteration, including failed and audit-rejected sessions, is kept in an append-only log, secondary analyses are
+reported descriptively, and 2026 storms that predate the freeze are labelled out-of-sample rather than prospective.
+One choice that touches locked cases, the basin stratum for Bonnie (2022), remains open and must be settled before
+locked scoring.
+An earlier exposure is also recorded rather than hidden: the August pilot report lists the locked test's case count
+and event rate, written before the rule against reporting locked statistics existed, although no candidate has been
+scored on the locked test.
+
 ### Limitations
 
 There are four main limitations.
@@ -177,7 +219,7 @@ interpreted descriptively.
 
 ## Open Protocol Decisions
 
-These require a decision from the study lead before the protocol is frozen.
+Each of the following requires a decision from the study lead before the protocol is frozen.
 
 1. Confirm the null-label strata without event and intensity classes.
 2. Approve the 70-event and 45-cyclone prospective floors.
