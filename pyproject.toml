@@ -16,6 +16,13 @@ tcri = "tcri.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8.3"]
+# Evaluator-only geometry for the land rule. Kept out of the default runtime so that
+# `uv export --no-default-groups` (sandbox/requirements.txt) leaves the candidate and
+# agent images unchanged.
+evaluator = ["shapely>=2.0", "pyshp>=2.3"]
+
+[tool.uv]
+default-groups = ["dev", "evaluator"]
 
 [build-system]
 requires = ["hatchling"]

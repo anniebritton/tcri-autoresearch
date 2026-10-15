@@ -1,0 +1,16 @@
+{
+  "collection": "Natural Earth 1:10m physical land, version 5.1.1",
+  "notes": "Land mask for the position-only eligibility rule (tcri.landmask). Public domain. The zip is the retrieved artifact; the extracted shapefile members are hashed too because the evaluator reads them directly.",
+  "files": [
+    {
+      "filename": "ne_10m_land.zip",
+      "url": "https://naciscdn.org/naturalearth/10m/physical/ne_10m_land.zip",
+      "retrieved_utc": "2026-10-15T00:37:09Z",
+      "last_modified": "Fri, 13 May 2022 05:21:35 GMT",
+      "bytes": 3269070,
+      "sha256": "e547d749445eaa0964aba76738090ec88f5e63c4585122170f98c67a7ea922dc",
+      "version": "5.1.1"
+    }
+  ],
+  "superseded": []
+}

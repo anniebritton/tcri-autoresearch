@@ -245,7 +245,8 @@ is a clean example of an evaluator defect masquerading as a result.
 
 ## Known Limitations Carried Forward
 
-* **The land-crossing rule is not in force.** The population currently contains land-crossing cases.
+* **The land-crossing rule is now in force (2026-10-15)**, position-only against Natural Earth 1:10m land. Scores
+  in this report predate it and were computed on a population that still contained land-crossing cases.
 * **Predictor values are not rescaled.** Many are stored as the physical value times a power of ten; the
   retained columns are raw. Harmless for standardized or tree-based models, and wrong for any candidate that
   hard-codes a physical threshold or any coefficient reported in physical units.

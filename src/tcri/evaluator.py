@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from tcri import allowlist, cases, config, dataset, identity
+from tcri import allowlist, cases, config, dataset, identity, landmask
 
 
 class LockedPartitionError(RuntimeError):
@@ -263,6 +263,13 @@ class Evaluator:
         predictor_columns = [item.column for item in allowed]
 
         frame, dedup_report = identity.deduplicate_physical_time(frame, predictor_columns)
+
+        # Position-only land rule: best-track paths, followed by physical cyclone,
+        # against Natural Earth 1:10m land. See tcri.landmask.
+        best_track = pd.read_parquet(dataset.BEST_TRACK_TABLE)
+        best_track = best_track.merge(mapping[["atcf_id", "physical_id"]], on="atcf_id", how="left")
+        best_track["physical_id"] = best_track["physical_id"].fillna(best_track["atcf_id"])
+        frame = frame.join(landmask.land_flags(frame, best_track))
 
         eligibility = cases.apply_eligibility(frame)
         frame = cases.add_derived_fields(eligibility.frame)

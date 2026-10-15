@@ -17,6 +17,8 @@ HURDAT2_DIR = DATA_ROOT / "hurdat2"
 DOCS_DIR = DATA_ROOT / "docs"
 RT2026_DIR = DATA_ROOT / "rt2026"
 IBTRACS_DIR = DATA_ROOT / "ibtracs"
+LANDMASK_DIR = DATA_ROOT / "landmask"
+LANDMASK_SHAPEFILE = LANDMASK_DIR / "ne_10m_land.shp"
 IBTRACS_FILES = ("ibtracs.NA.list.v04r01.csv", "ibtracs.EP.list.v04r01.csv")
 
 DERIVED_DIR = DATA_ROOT / "derived"

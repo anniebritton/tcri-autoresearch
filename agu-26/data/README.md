@@ -11,6 +11,7 @@ code or filenames.
 | [`dev-ships/`](dev-ships/) | CIRA SHIPS developmental predictors; the source of every candidate-visible feature | 1982 through 2023 | No; provenance and checksums only | [`dev-ships/README.md`](dev-ships/README.md) |
 | [`hurdat2/`](hurdat2/) | NHC HURDAT2 final best track; the single source of outcome labels | Through the 2025 season | No; provenance and checksums only | [`hurdat2/README.md`](hurdat2/README.md) |
 | [`ibtracs/`](ibtracs/) | IBTrACS v04r01 storm identifiers; a cross-check on the physical-cyclone mapping only | Through 2026-10-13 upstream | No; provenance and checksums only | [`ibtracs/README.md`](ibtracs/README.md) |
+| [`landmask/`](landmask/) | Natural Earth 1:10m land, v5.1.1; the land mask for the position-only eligibility rule | n/a | No; provenance and checksums only | [`landmask/README.md`](landmask/README.md) |
 | [`rt2026/`](rt2026/) | Real-time NHC SHIPS regression inputs (`lsdiag`) and diagnostic/model output (`stext`) | 2026-03-06 through 2026-10-14 | No; checksums and documentation only | [`rt2026/README.md`](rt2026/README.md), [`lsdiag` dictionary](rt2026/lsdiag-data-dictionary.md), [`stext` dictionary](rt2026/stext-data-dictionary.md) |
 | [`docs/`](docs/) | Format and predictor documentation for the two historical collections | n/a | No; checksums only | pinned in `docs/provenance.json` |
 | `derived/` | Rebuildable parquet tables and the physical-cyclone mapping | n/a | No; regenerate with the CLI | n/a |

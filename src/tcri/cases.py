@@ -4,9 +4,8 @@ Eligibility follows the protocol's proposed primary population. Every rule is ap
 by the evaluator, never by candidate code, and every exclusion is counted so the
 population can be audited.
 
-The rules are provisional pending tropical-cyclone scientist approval. Two are
-explicitly flagged in the protocol as unfrozen and are marked here as well: the exact
-initial-over-water test and the major-land-crossing test.
+The rules are provisional pending tropical-cyclone scientist approval. The land rule
+is the position-only rule decided 2026-10-15; the land mask itself awaits that review.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from tcri import config
+from tcri import config, landmask
 
 # DELV at the outcome lead was previously used as a land-crossing filter, on the
 # reading that SHIPS sets it missing for intervals crossing major land. Measurement
@@ -38,16 +37,16 @@ from tcri import config
 # while conditioning on the future. It manufactured part of the event-rate spread it
 # would then have been asked to explain. The filter is removed.
 #
-# The major-land-crossing rule the protocol asks for is therefore UNIMPLEMENTED. It
-# needs a real land mask applied to best-track positions across the window, using a
-# rule fixed before the locked test opens.
+# The land rule now in force is position-only; see tcri.landmask. It excludes a case
+# whose best-track center is over land at t=0, or over land for more than one hour
+# of the outcome window, against Natural Earth 1:10m land. It never looks at the
+# system's stage or intensity inside the window.
 LAND_CROSSING_FIELD = None
 
-# Provisional initial-over-water test. SHIPS DTL is the distance to the nearest major
-# landmass; a strictly positive value at t=0 is treated as over water. An independent
-# land mask has not been applied.
+# The SHIPS DTL field is no longer an eligibility test. No source supports DTL > 0 as
+# an over-water test, and DTL measures distance to major land only. It remains a
+# candidate-visible predictor at t=0.
 DISTANCE_TO_LAND_FIELD = "DTL_h+000"
-MIN_DISTANCE_TO_LAND_KM = 0.0
 
 
 @dataclass
@@ -92,14 +91,17 @@ def apply_eligibility(cases: pd.DataFrame) -> EligibilityResult:
     frame = drop(frame["bt_vmax_init"].isna(), "excluded_missing_initial_wind")
     frame = drop(frame["bt_vmax_outcome"].isna(), "excluded_missing_outcome_wind")
 
-    if DISTANCE_TO_LAND_FIELD in frame.columns:
-        frame = drop(
-            frame[DISTANCE_TO_LAND_FIELD] <= MIN_DISTANCE_TO_LAND_KM,
-            "excluded_initial_center_not_over_water",
-        )
-
     frame = drop(frame["ri_label"].isna(), "excluded_missing_label")
-    counts["land_crossing_rule"] = "unimplemented"
+
+    if "land_at_init" in frame.columns:
+        frame = drop(frame["land_at_init"].astype("boolean"), "excluded_initial_center_over_land")
+        frame = drop(
+            frame["land_minutes_window"] > landmask.MAX_MINUTES_OVER_LAND,
+            "excluded_over_land_more_than_one_hour_in_window",
+        )
+        counts["land_rule"] = "position-only, Natural Earth 1:10m v5.1.1, 1 h tolerance"
+    else:
+        counts["land_rule"] = "not applied: no land flags on the case table"
     counts["eligible_rows"] = len(frame)
     return EligibilityResult(frame=frame, counts=counts)
 

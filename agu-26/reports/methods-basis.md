@@ -75,10 +75,9 @@ Ordered by how much they affect the headline result.
 |---|---|---|---|---|
 | Numbered cyclones; no invests; no `80`-`89` | Primary population | ATCF and NHC format documentation | Convention | Cite the format documents for the number ranges, not Sampson & Schrader 2000, which does not define them. |
 | Tropical status at initialization | `TD`, `TS`, `HU` | Kaplan & DeMaria 2003 | Partial | Matches Kaplan & DeMaria 2003; the operational RII and Kaplan et al. 2015 include subtropical cases, so the SHIPS-RII matched subset differs in population. |
-| Initial over water | `DTL > 0` at t=0 | None | **Change** | See change 6. |
-| No major-land crossing in the window | Specified, not implemented | Kaplan & DeMaria 2003; DeMaria et al. 2005; Kaplan et al. 2010 | Partial | Literature supports the intent; implement position-only, see change 6. |
+| Initial over water and no land crossing | Position-only: center over land at t=0, or over land more than 1 h of the window, against Natural Earth 1:10m land (implemented 2026-10-15) | Kaplan & DeMaria 2003; DeMaria et al. 2005; Kaplan et al. 2010 | Partial | Follows the one-hour tolerance of Kaplan & DeMaria 2003 and deliberately omits their stage condition. Removal rates are close across validation and locked test. The mask choice awaits domain review. |
 | Excluding central-Pacific initializations | Scope | None | Choice | Kaplan et al. 2010 fold 140-160°W into their eastern-Pacific sample; state the exclusion as a scope decision. |
-| Physical-cyclone identity | Merge cross-basin identifiers within 150 km; review to 500 km; never merge within a basin | Knapp et al. 2010; Gahtan et al. 2024 | Partial | Thresholds are engineering choices; agreement with IBTrACS is the defense. See change 9. |
+| Physical-cyclone identity | Merge cross-basin identifiers within 150 km; review to 500 km; never merge within a basin | Knapp et al. 2010; Gahtan et al. 2024 | Supported | The mapping agrees with IBTrACS `SID` for every Atlantic and eastern-Pacific identifier, 1982-2023 (checked 2026-10-15; see [`identity-inspection.md`](identity-inspection.md)). |
 
 ## Partitions
 
@@ -133,7 +132,7 @@ Ordered by how much they affect the headline result.
 | Reward hacking as the threat model | Why the evaluator is isolated | Skalse et al. 2022 | Supported | METR (2025) and Baker et al. (2025) are blog and preprint; label them so. |
 | Fresh session per iteration, deterministic history renderer | Last three attempts plus best outside the window | Romera-Paredes et al. 2024; Yang et al. 2024 (OPRO) | Choice | Both rebuild each prompt from a scored store; neither runs a multi-turn agent session. Justify as an audit control: every input the agent sees is reproducible from the log. |
 | Start each iteration from the best candidate so far | Greedy | Karpathy autoresearch (code repository, 2026) | Choice | Peer-reviewed systems keep populations. Describe it as replicating the practitioner loop under study, not as an optimal search; greedy selection on validation is the setting Cawley & Talbot (2010) and Schneider et al. (2025) analyze. |
-| Score rounding | Four decimals | Blum & Hardt 2015 | **Change** | See change 5. |
+| Score release | Parameter-free Ladder, implemented 2026-10-15 | Blum & Hardt 2015 | Partial | Their formal bound is for the fixed-step variant; the parameter-free variant is what they ran in practice. Compares against the unrounded best because Brier losses are continuous. |
 | Static code check | Rejects filesystem, network, and dynamic-execution routes before execution | None | Choice | A speed bump; the container is the control. Never cite it as isolation. |
 | Stop after three consecutive session failures | Run control | None | Choice | Operational: a provider limit fails every later session, and logging them measures nothing. |
 | Iteration budget of 150 | Primary runs | None | Choice | Fixed by the pilot's cost measurements and the AGU schedule, not by search saturation. |

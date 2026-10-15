@@ -325,3 +325,45 @@ def test_sensitivity_labels_nest_and_respect_the_lock():
     assert np.all(low >= primary) and np.all(primary >= high)
     with pytest.raises(LockedPartitionError):
         evaluator.labels_at("locked_test", 25)
+
+
+# ------------------------------------------------------------------ land rule
+
+
+def _track(points):
+    return pd.DataFrame(
+        [{"physical_id": "X", "init_iso": t, "bt_lat": lat, "bt_lon": lon} for t, lat, lon in points]
+    )
+
+
+def test_land_rule_counts_minutes_over_land_and_tolerates_a_brief_island_passage():
+    from tcri import landmask
+
+    case = pd.DataFrame([{"physical_id": "X", "init_iso": "2020-08-01T00:00:00Z"}])
+    open_sea = _track([("2020-08-01T00:00:00Z", 20.0, -50.0), ("2020-08-02T00:00:00Z", 20.0, -52.0)])
+    flags = landmask.land_flags(case, open_sea).iloc[0]
+    assert not flags.land_at_init and flags.land_minutes_window == 0
+
+    # Barbados is about 25 km across. At about 36 km/h the passage is under an hour;
+    # at a typical 18 km/h it is about 100 minutes and the case would be excluded.
+    barbados = _track([("2020-08-01T00:00:00Z", 13.15, -56.0), ("2020-08-02T00:00:00Z", 13.15, -64.0)])
+    flags = landmask.land_flags(case, barbados).iloc[0]
+    assert 0 < flags.land_minutes_window <= landmask.MAX_MINUTES_OVER_LAND
+
+    # Crossing the Florida peninsula takes hours.
+    florida = _track([("2020-08-01T00:00:00Z", 26.0, -79.0), ("2020-08-02T00:00:00Z", 26.0, -83.0)])
+    assert landmask.land_flags(case, florida).iloc[0].land_minutes_window > landmask.MAX_MINUTES_OVER_LAND
+
+    inland = _track([("2020-08-01T00:00:00Z", 19.4, -99.1), ("2020-08-02T00:00:00Z", 19.4, -99.0)])
+    assert landmask.land_flags(case, inland).iloc[0].land_at_init
+
+
+def test_land_rule_never_reads_intensity_or_stage():
+    """The rule must use positions only; conditioning on stage or intensity is outcome leakage."""
+    import inspect
+
+    from tcri import landmask
+
+    source = inspect.getsource(landmask.land_flags)
+    for forbidden in ("vmax", "status", "ri_label", "delta", "DELV"):
+        assert forbidden not in source
