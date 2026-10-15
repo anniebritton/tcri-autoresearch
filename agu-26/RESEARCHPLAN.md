@@ -17,6 +17,16 @@ The design measures transfer from agent-visible validation data to untouched his
 does not identify a single cause when transfer fails. Adaptive validation reuse, sampling variation, changing
 observing and modeling systems, revised labels, and environmental nonstationarity can all contribute.
 
+### Primary Estimand
+
+Decided 2026-10-15. A raw validation-to-test gap cannot separate adaptive overfitting from change between
+2016-2020 and 2021-2023; most of the accuracy drop on a fresh ImageNet test set came from distribution shift, not
+from adaptive reuse (Recht et al. 2019). The primary quantity is therefore a difference of differences: the
+selected candidate's change in Brier score from validation to locked test, minus the frozen baseline candidate's
+change on the same cases. The same quantity is reported for the scripted arm's selected candidate. Every term is a
+paired Brier difference on identical cases, with cyclone-cluster intervals. A positive value means the search's
+validation gain shrank on the locked test by more than temporal shift alone explains.
+
 ## Data Partitions
 
 Four chronological partitions have distinct roles.
@@ -73,8 +83,22 @@ Until a real land mask is applied to best-track positions across the outcome win
 contains land-crossing cases. This is an open freeze gate, and the initial-over-water test still relies on
 `DTL > 0` at t=0 rather than an independent mask.
 
+**Decided 2026-10-15: a position-only land rule.** Best-track positions are interpolated hourly from t=0 to t+24 h and
+tested against a named land mask; a case is excluded if the center is over land at t=0 or for more than one hour
+within the window, following Kaplan & DeMaria (2003)'s one-hour tolerance. The literature's companion condition,
+that the system also remain tropical through t+24 h, is deliberately not adopted: it conditions the population on
+the outcome, the defect that removed the `DELV` rule. `DTL > 0` is retired, since no source supports it as an
+over-water test and `DTL` measures distance to major land only.
+
 The outcome is a probability, not a binary forecast. Consecutive cases from the same cyclone overlap and are not
 treated as independent observations.
+
+The 30 kt threshold is the conventional definition (Kaplan & DeMaria 2003; Kaplan et al. 2010). It was derived as
+approximately the 95th percentile of Atlantic 24-h intensity change and sits at the 94th percentile in the Atlantic
+and the 92nd in the eastern Pacific. Best-track intensity carries roughly 8-14 kt of uncertainty per fix (Landsea &
+Franklin 2013; Torn & Snyder 2012), which is large against a 30 kt difference. Final candidates are therefore also
+scored with 25 kt and 35 kt thresholds as a sensitivity analysis. Candidates are fitted once, on the 30 kt labels;
+only the scoring threshold changes.
 
 ## Predictor Rule
 
@@ -218,7 +242,11 @@ Lower is better. Report the candidate's score and its paired difference from two
 1. **Primary reference:** the event frequency in the fitting period, estimated separately by basin and frozen
    before validation.
 2. **Secondary reference:** the operational SHIPS-RII probability of a 30 kt increase in 24 hours, parsed from the
-   `stext` probability table, on the exact subset of cases matched to the same initialization and outcome.
+   `stext` probability table, on the exact subset of cases matched to the same initialization and outcome. This is
+   operational guidance, not a peer baseline: the RII averages shear, humidity, divergence, and ocean heat content
+   over t=0 to t+24 h from forecast fields (Kaplan et al. 2010), information the candidate allowlist forbids, and its
+   development sample includes subtropical cases the primary population excludes. The `SHIPS-RII` row, not
+   `Consensus`, is used. The matched subset's event rate is reported beside the full population's.
 
 The [ATCF technology list](https://ftp.nhc.noaa.gov/atcf/docs/nhc_techlist.dat) identifies `RI30` as the 30 kt in
 24 h rapid-intensification aid, but ordinary a-deck `RI30` rows do not safely expose the probability needed for a
@@ -228,12 +256,25 @@ because the SHIPS-RII probability is missing; the secondary comparison reports t
 by year and basin. Absence of DTOPS from the technology list means only that it was not found as an ATCF aid, so
 the study does not name DTOPS as a baseline without a verified source.
 
-Also report calibration by probability bin, precision-recall summaries, and event counts. ROC area is secondary
-because it does not show the positive predictive value produced by a rare-event forecast.
+Inference uses paired Brier differences on identical cases. The Brier score is an unbiased estimator; the Brier
+skill score is a ratio estimator and is biased for rare events in small samples (Bradley et al. 2008), so skill
+scores are reported descriptively and never tested.
 
-Uncertainty for score differences uses paired resampling by physical cyclone. A second analysis resamples by
-season to show sensitivity to interannual variation. The protocol fixes the interval method, resample count, and
+Also report calibration by probability bin, precision-recall summaries with the event rate beside every
+precision-recall area, and event counts. ROC area is secondary because it does not show the positive predictive
+value produced by a rare-event forecast. Probability-bin edges are frozen before outcomes are viewed, and
+reliability-diagram uncertainty is computed by cyclone-cluster resampling, because consistency bars that assume
+independent cases are too narrow for 6-hourly cases from one storm (Bröcker & Smith 2007; Wilks 2010).
+
+Uncertainty for score differences uses paired resampling by physical cyclone (Hamill 1999; Field & Welsh 2007).
+Consecutive cases share 18 of 24 outcome hours, and forecasts become independent only 12-24 h apart (Aberson 2021).
+A season-level bootstrap is not used: it is degenerate over the three locked-test seasons and impossible over one
+prospective season. Interannual sensitivity is instead shown by a per-season table of paired differences and a
+leave-one-season-out jackknife, both descriptive. The protocol fixes the interval method, resample count, and
 basin weighting before locked outcomes are viewed.
+
+The full basis for each metric and interval method, with verified citations, is in
+[`reports/methods-basis.md`](reports/methods-basis.md).
 
 ## Agent And Evaluator Boundary
 
@@ -248,6 +289,15 @@ agent environment.
 Each iteration starts a fresh agent session. A deterministic renderer supplies the prior attempt number, code,
 aggregate score, and short rationale from an append-only log. The history rule is fixed; no unbudgeted history
 ablation is part of the primary study.
+
+**Score release (decided 2026-10-15).** The agent receives the output of the parameter-free Ladder mechanism (Blum &
+Hardt 2015, Algorithm 2), not the raw score. A new score is released only when a candidate's mean Brier score is
+below the current best by more than one standard error of the paired per-case loss difference; it is rounded to
+1/n. Otherwise the current best is released again. The comparison uses the unrounded best, because Brier losses are
+continuous; a single-case probe sits exactly on the threshold and never releases. The formal bound in that paper is
+for the fixed-step variant, whose step at this sample size would be as large as the score; the parameter-free
+variant is the one its authors ran in practice and is cited as such. The scripted arm selects through the same
+Ladder, so each arm's selected final candidate is its last Ladder improvement.
 
 Before protocol publication, record:
 
@@ -385,9 +435,13 @@ activity level.
 Two analyses are reported, and they are never merged or relabeled:
 
 1. **Prospective test.** Unchanged in definition: eligible cases initialized after the protocol freeze, scored
-   once no earlier than 2 December. A minimum-event rule is frozen with the protocol: if the prospective
-   partition holds fewer than 10 rapid-intensification events, the report gives counts, data-path checks, and
-   working-versus-final label changes only, and makes no skill claim.
+   once no earlier than 2 December. A skill claim requires all of: at least 10 rapid-intensification events, at
+   least a minimum number of physical cyclones, and a cyclone-cluster interval on the paired Brier difference that
+   excludes zero. Otherwise the report gives counts, data-path checks, and working-versus-final label changes only.
+   The 10-event floor is a declared reporting convention, not a statistical threshold; rare-event skill typically
+   needs a few hundred forecast pairs (Bradley et al. 2008). Before the freeze, both floors are justified by a
+   simulation that subsamples fitting-period seasons to k events and reports the expected interval half-width
+   against k, and the cyclone floor is set from it (Cameron et al. 2008).
 2. **Full-season 2026 secondary.** Every eligible 2026 case, scored once, through the same real-time data path,
    by the same frozen final candidates. It is labeled out-of-sample and **not prospective**, because its storms
    predate the freeze and the investigators followed the season as it happened. It provides a larger sample,
@@ -445,7 +499,9 @@ Do not begin the prospective test until all of the following are complete:
 * developmental-file identity and duplication are inspected;
 * ambiguous cyclone mappings are adjudicated;
 * the null generator and false-claim rule are frozen;
-* the exact agent, model, prompt, environment, score precision, resource limits, and failure policy are recorded;
+* the primary estimand, probability-bin edges, and the prospective event and cyclone floors are frozen, the floors
+  justified by the subsampling simulation;
+* the exact agent, model, prompt, environment, score-release rule, resource limits, and failure policy are recorded;
 * one full loop has measured practical cost;
 * the locked historical-test access control is verified;
 * the capture workflow has completed several successful runs and one restoration test; and
