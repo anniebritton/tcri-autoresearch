@@ -70,12 +70,19 @@ consecutive six-hourly cases share most of their outcome window (Roberts et al.,
 track overlap, a mapping that agrees with IBTrACS storm identifiers (Knapp et al., 2010).
 
 ```mermaid
-flowchart LR
-    FIT["Fitting<br/>1982-2015"]:::open --> VAL["Agent-visible validation<br/>2016-2020"]:::open
-    VAL --> LOCK["Locked historical test<br/>2021-2023, scored once"]:::locked
-    LOCK --> SEA["2026 season<br/>scored after 2 December"]:::locked
-    classDef open fill:#dbeafe,stroke:#1d4ed8,color:#000
-    classDef locked fill:#fde2e2,stroke:#b91c1c,color:#000
+%%{init: {"theme": "base", "themeVariables": {"taskBkgColor": "#dbeafe", "taskBorderColor": "#1d4ed8", "taskTextColor": "#000000", "taskTextOutsideColor": "#000000", "taskTextDarkColor": "#000000", "critBkgColor": "#fde2e2", "critBorderColor": "#b91c1c", "sectionBkgColor": "#ffffff", "altSectionBkgColor": "#f5f5f5", "sectionBkgColor2": "#ffffff", "gridColor": "#d1d5db", "fontSize": "16px"}, "gantt": {"barHeight": 34, "barGap": 10, "fontSize": 16, "sectionFontSize": 16, "leftPadding": 120, "topPadding": 30, "gridLineStartPadding": 20}}}%%
+gantt
+    dateFormat YYYY
+    axisFormat %Y
+    todayMarker off
+    section Fitting
+    1982-2015                      :fit, 1982, 2016
+    section Validation
+    2016-2020, agent-visible       :val, 2016, 2021
+    section Locked test
+    2021-2023, scored once         :crit, lock, 2021, 2024
+    section 2026 season
+    Scored after 2 December        :crit, rt, 2026, 2027
 ```
 
 *Figure 1. Chronological partitions of the case record; the partitions in blue are available during the search, and
@@ -105,20 +112,31 @@ A run ends after 50 iterations without a released improvement or at 150, and its
 released improvement, which is scored once on the locked test under an audited unlock and a score-once ledger.
 
 ```mermaid
-flowchart LR
-    S["Agent session<br/>edits candidate.py"]:::agent --> K["Static check<br/>and fit"]:::fixed
-    K --> P["Batched prediction<br/>and Brier score"]:::fixed
-    P --> L["Ladder"]:::fixed
-    L -- "history" --> S
-    L -. "selected" .-> T["Locked test,<br/>scored once"]:::locked
+flowchart TB
+    subgraph ITER["One iteration, repeated up to 150 times per run and stopped after 50 without a Ladder gain"]
+        direction LR
+        S["Agent session<br/>edits candidate.py"]:::agent --> K["Static check<br/>and fit"]:::fixed
+        K --> P["Batched prediction<br/>and Brier score"]:::fixed
+        P --> L["Ladder"]:::fixed
+        L -- "history" --> S
+    end
+    subgraph AFTER["After every run is frozen"]
+        direction LR
+        SEL["Selected candidate<br/>last Ladder gain of each run"]:::fixed --> RUNS["10 agent runs<br/>20 null-label runs<br/>1 scripted run"]:::fixed
+        RUNS --> LOCK["Validation and locked test<br/>each candidate scored once"]:::locked
+        LOCK --> OUT["Primary estimand and<br/>null false-claim count"]:::locked
+    end
+    ITER --> AFTER
     classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#000
     classDef fixed fill:#e5e7eb,stroke:#4b5563,color:#000
     classDef locked fill:#fde2e2,stroke:#b91c1c,color:#000
 ```
 
-*Figure 2. Flow of a single agent iteration, with the agent's step in blue, the evaluator's fixed steps in grey,
-and the locked test in red; the scripted arm follows the same path, with a random draw from a fixed model family in
-place of the agent session.*
+*Figure 2. Study procedure, in which each run repeats the iteration in the upper panel until its stopping rule is
+met, and the selected candidates of every run are frozen before each is scored once on the validation and locked
+test periods; the agent's step is shown in blue, the evaluator's fixed steps in grey, and the steps that touch locked
+data in red, and the scripted arm follows the same path with a random draw from a fixed model family in place of the
+agent session.*
 
 ```mermaid
 flowchart LR
