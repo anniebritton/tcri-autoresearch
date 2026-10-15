@@ -9,15 +9,16 @@ No label, candidate predictor, or partition depends on it.
 | Source | `https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/<YEAR>/stext/`; 2020 is one level deeper, at `2020/stext/2020/` |
 | Retrieved | 2026-10-15 01:41 to 01:49 UTC |
 | Files | 7,261 `*_ships.txt` across eight year directories, 62,639,588 bytes; 38 are zero bytes on the server |
-| Integrity manifest | [`files.sha256`](files.sha256), covering every file and the directory-index snapshots; per-year URL, counts, and bytes in [`provenance.json`](provenance.json) |
+| Integrity manifest | [`files.sha256`](files.sha256), covering every file, the directory-index snapshots and file lists, the base URLs, and the retrieval timestamps; per-year URL, counts, and bytes in [`provenance.json`](provenance.json) |
 | Coverage audit | [`../../reports/rii-coverage.md`](../../reports/rii-coverage.md) |
 
 The payload (year directories, `index/` snapshots of each directory listing, `fetch.log`) is gitignored and refetchable.
-Each file's URL is the year's `base_url` plus its filename; server modification times were preserved on disk.
+To refetch, request each year's `base_url` plus each filename in `index/<YEAR>-files.txt`; the index snapshots pin which files the directory listed, and `files.sha256` pins their bytes.
+Server modification times were preserved on disk.
 
 ## Layout
 
-Filenames follow `YYMMDDCC<basin><storm-number><season-year>_ships.txt`, the same 16-character stem convention as the [2026 capture](../rt2026/README.md#file-layout-and-identity).
+Filenames follow `YYMMDDCC<basin><storm-number><season-year>_ships.txt`, the same 14-character stem convention (`YYMMDDHH`, basin, storm number, two-digit season) as the [2026 capture](../rt2026/README.md#file-layout-and-identity).
 Field meanings are in the [`stext` data dictionary](../rt2026/stext-data-dictionary.md).
 
 ## Reading Cautions

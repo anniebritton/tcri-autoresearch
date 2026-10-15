@@ -26,7 +26,7 @@ quantity and is never read.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -65,8 +65,6 @@ class StextRecord:
     rii_30_24: float | None = None  # probability in [0, 1]
     token: str | None = None  # the raw 30/24 SHIPS-RII cell
     reason: str = ""
-    # Other SHIPS-RII thresholds present in the matrix; stored, not used by the reference.
-    rii_other: dict[str, float | None] = field(default_factory=dict)
 
 
 def parse_cell(token: str) -> tuple[float | None, str | None]:
@@ -190,9 +188,6 @@ def _from_matrix(record: StextRecord, lines: list[str], matrix_at: int) -> Stext
     reference = rows[REFERENCE_ROW]
     if REFERENCE_THRESHOLD not in reference:
         raise ValueError(f"{REFERENCE_ROW} row has no {REFERENCE_THRESHOLD} cell")
-    for label, token in reference.items():
-        if label != REFERENCE_THRESHOLD:
-            record.rii_other[label] = parse_cell(token)[0]
 
     record.token = reference[REFERENCE_THRESHOLD]
     value, missing = parse_cell(record.token)

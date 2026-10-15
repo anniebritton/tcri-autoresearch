@@ -113,13 +113,19 @@ def cmd_rii_coverage(args: argparse.Namespace) -> None:
     # Identifiers only leave the evaluator frame; no label column reaches the audit.
     cases_keys = shipsrii.case_keys(Evaluator().prepare())
     mapping = pd.read_parquet(config.DERIVED_DIR / "identity_mapping.parquet")
-    result = shipsrii.match(shipsrii.parse_archive(), cases_keys, mapping)
+    records, duplicates = shipsrii.parse_archive()
+    result = shipsrii.match(records, cases_keys, mapping)
     result.matched.to_parquet(config.DERIVED_DIR / "shipsrii_matched.parquet", index=False)
     files = result.files
     print("files by season and status:")
     print(files.pivot_table(index="season", columns="status", values="stem", aggfunc="size", fill_value=0).to_string())
     print("files by layout:", files["layout"].value_counts(dropna=False).to_dict())
-    print("duplicate stems across year directories:", result.duplicate_stems)
+    print("byte-identical duplicate stems dropped:", duplicates)
+    print("usable files with SHIPS-RII 30/24 = 0.0%:", int((files["rii_30_24"] == 0.0).sum()), "of", int((files["status"] == "ok").sum()))
+    matched = result.matched
+    print("matched cases by status:", matched["status"].value_counts().to_dict())
+    print("cases whose file basin differs from case basin:",
+          matched[matched["file_basin"].notna() & (matched["file_basin"] != matched["basin"])].groupby(["atcf_id", "file_basin"]).size().to_dict())
     print("failed files:", files.loc[files["status"] == "failed", ["filename", "reason"]].to_dict("records"))
     print("missing-probability reasons:", files.loc[files["status"] == "missing_probability", "reason"].value_counts().to_dict())
     print("unmatched files by reason:")

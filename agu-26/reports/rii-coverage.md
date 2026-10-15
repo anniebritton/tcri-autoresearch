@@ -16,10 +16,11 @@ Of 5,266 eligible cases in 2016-2023, 4,908 (93.2 percent) have an exactly match
 
 | Period | Eligible | Matched file | Usable probability | Coverage |
 | --- | --- | --- | --- | --- |
-| Validation, 2016-2020 | 3,491 | 3,325 | 3,216 | 0.921 |
+| Validation, 2016-2020 | 3,491 | 3,319 | 3,216 | 0.921 |
 | Locked test, 2021-2023 | 1,775 | 1,692 | 1,692 | 0.953 |
-| All | 5,266 | 5,017 | 4,908 | 0.932 |
+| All | 5,266 | 5,011 | 4,908 | 0.932 |
 
+"Matched file" counts non-empty matched files; a zero-byte file is not guidance.
 Coverage counts guidance availability only.
 The locked-test rows are case counts, the same identifiers the evaluator already holds; no locked outcome was read.
 
@@ -29,8 +30,8 @@ The locked-test rows are case counts, the same identifiers the evaluator already
 | --- | --- | --- | --- | --- | --- | --- |
 | 2016 | AL | 329 | 311 | 280 | 2 | 0.851 |
 | 2016 | EP | 450 | 434 | 429 | 0 | 0.953 |
-| 2017 | AL | 318 | 300 | 267 | 0 | 0.840 |
-| 2017 | EP | 322 | 300 | 286 | 0 | 0.888 |
+| 2017 | AL | 318 | 296 | 267 | 0 | 0.840 |
+| 2017 | EP | 322 | 298 | 286 | 0 | 0.888 |
 | 2018 | AL | 297 | 287 | 287 | 0 | 0.966 |
 | 2018 | EP | 533 | 516 | 494 | 0 | 0.927 |
 | 2019 | AL | 260 | 248 | 244 | 0 | 0.938 |
@@ -44,12 +45,14 @@ The locked-test rows are case counts, the same identifiers the evaluator already
 | 2023 | AL | 402 | 381 | 381 | 0 | 0.948 |
 | 2023 | EP | 311 | 298 | 298 | 0 | 0.958 |
 
-Coverage is lowest in 2016-2017, where the archive holds the most all-9 sentinel tables (2016 Atlantic, 2017 both basins) and the 38 zero-byte files.
+Coverage is lowest in 2016-2017, driven by all-9 sentinel tables (2016 Atlantic, 2017 both basins).
+Only 6 of the 38 zero-byte files fall on eligible cases, all in 2017.
 From 2018 every season-basin cell is between 0.927 and 0.966.
 
 ## Archive Files
 
-7,261 files were retrieved from the eight year directories; one stem appears in two directories, leaving 7,260 distinct stems.
+7,261 files were retrieved from the eight year directories; one stem appears in two directories as byte-identical copies, leaving 7,260 distinct stems.
+Copies of one stem that differed would fail the audit.
 The 2020 files sit one level deeper on the server, under `2020/stext/2020/`.
 
 | Season of file | Probability parsed | Sentinel, no probability | Zero-byte |
@@ -71,6 +74,8 @@ The season is the file's own (from its stem), not its directory: the 2017 direct
   None did.
 * **Sentinel, no probability: 223** (222 `999.0%` matrix cells, one `999%` legacy line).
   These are missing guidance, recorded as such, never a value.
+* **SHIPS-RII 30/24 of exactly 0.0% as issued: 2,694 of the 6,999 files with a probability.**
+  These zero forecasts dominate the matched-subset comparison: any candidate is scored against a reference that is exactly zero on a large share of cases.
 * **Zero-byte: 38**, empty on the server as well (the directory index lists them at 0 bytes).
 * No `LOST`, `DIS`, `xx.x`, `xxx.x`, or `N/A` token occurs in any SHIPS-RII cell.
   Those tokens occur elsewhere in the files; the parser treats each as missing if it ever appears in the reference cell.
@@ -94,13 +99,17 @@ The secondary reference is therefore operational guidance as issued, not one fix
 A case matches a file only when the case's ATCF identifier and initialization time equal the file's stem: basin, storm number, season, and cycle.
 Storm number alone is never a key.
 When a case's own identifier has no file at that time, it may match a file under another ATCF identifier of the same physical cyclone, only if exactly one such file exists; otherwise matching stops with an error.
-That route matched 29 cases: Bonnie 2022 (27, filed operationally under its eastern-Pacific number after crossing Central America) and Otto 2016 (2).
+That route matched 29 cases: Bonnie 2022 (27) and Otto 2016 (2).
+In both, the case's basin field is `AL` while the matched SHIPS-RII file is an eastern-Pacific (`EP`) run, issued after the storm crossed Central America.
+The match table carries the file's own basin as `file_basin` beside the case's `basin`.
+Basin-separate scoring of the reference must decide which stratum these cases count in; that decision belongs with the deduplication review and is not made here.
 
 ### Eligible Cases Without A Probability
 
 * 249 eligible cases have no file at all.
   They are spread across seasons (23 to 40 per season) and storms (at most five per storm), with no single gap dominating.
-* 109 eligible cases have a file whose probability is a sentinel.
+* 103 eligible cases have a file whose probability is a sentinel.
+* 6 eligible cases have a zero-byte file.
 
 ### Files Without An Eligible Case
 

@@ -36,9 +36,6 @@ def test_matrix_layout_reads_ships_rii_not_consensus():
     assert record.status == "ok" and record.layout == "matrix"
     assert record.rii_30_24 == pytest.approx(0.341)
     assert record.atcf_id == "EP032016" and record.init_iso == "2016-07-03T18:00:00Z"
-    # The 2016 matrix stops at 55/48; other SHIPS-RII thresholds are kept, not the reference.
-    assert set(record.rii_other) == {"20/12", "25/24", "35/24", "40/24", "45/36", "55/48"}
-    assert record.rii_other["25/24"] == pytest.approx(0.389)
 
 
 def test_2026_matrix_with_extra_rows_and_display_tokens():
@@ -49,21 +46,19 @@ def test_2026_matrix_with_extra_rows_and_display_tokens():
     assert all(token in text for token in ("LOST", "DIS", "xx.x", "xxx.x"))
     assert record.status == "ok"
     assert record.rii_30_24 == 0.0
-    assert "65/72" in record.rii_other
 
 
 def test_misaligned_dtops_row_does_not_fail_the_file():
     # Calvin 2023: the DTOPS row is printed wider than the matrix header.
     record = parse("23071700EP0323_ships.txt")
     assert record.status == "ok" and record.rii_30_24 == 0.0
-    assert record.rii_other["25/24"] == pytest.approx(0.14)
 
 
 def test_legacy_layout_whole_percent():
     record = parse("16011400AL0116_ships.txt")
     assert record.status == "ok" and record.layout == "legacy"
-    assert record.token.endswith("%") and "." not in record.token
-    assert 0.0 <= record.rii_30_24 <= 1.0
+    assert record.token == "3%"
+    assert record.rii_30_24 == 0.03
 
 
 @pytest.mark.parametrize(
@@ -119,7 +114,6 @@ def test_blank_cell_does_not_shift_columns(tmp_path):
     )
     record = stext.parse_file(path)
     assert record.rii_30_24 == pytest.approx(0.341)
-    assert "25/24" not in record.rii_other
 
 
 def test_matrix_disagreeing_with_whole_percent_line_fails(tmp_path):
@@ -206,6 +200,9 @@ def test_match_through_physical_cyclone_only_when_own_identifier_has_no_file():
     matched = shipsrii.match(records, cases, mapping).matched.set_index("init_iso")
     assert matched.loc["2016-09-10T00:00:00Z", "match_method"] == "physical_id"
     assert matched.loc["2016-09-10T00:00:00Z", "rii_30_24"] == 0.2
+    # The file's own basin is carried, so basin-separate scoring can see the mismatch.
+    assert matched.loc["2016-09-10T00:00:00Z", "file_basin"] == "AL"
+    assert matched.loc["2016-09-10T00:00:00Z", "basin"] == "EP"
     # Its own identifier wins when both exist.
     assert matched.loc["2016-09-10T06:00:00Z", "stem"] == "16091006EP1816"
 
@@ -216,6 +213,24 @@ def test_ambiguous_alternate_files_fail_loudly():
     records = [_record("16091000EP1816"), _record("16091000CP0116")]
     with pytest.raises(ValueError, match="ambiguous"):
         shipsrii.match(records, cases, mapping)
+
+
+def test_duplicate_stems_dropped_only_when_byte_identical(tmp_path):
+    name = "16070318EP0316_ships.txt"
+    for year in ("2016", "2017"):
+        (tmp_path / year).mkdir()
+        shutil.copy(FIXTURES / name, tmp_path / year / name)
+    records, duplicates = shipsrii.parse_archive(tmp_path)
+    assert len(records) == 1 and duplicates == 1
+    (tmp_path / "2017" / name).write_text((FIXTURES / name).read_text() + "\n")
+    with pytest.raises(ValueError, match="differs"):
+        shipsrii.parse_archive(tmp_path)
+
+
+def test_duplicate_stems_refused_by_match():
+    cases = _cases([("AL052016", "AL052016", "2016-08-01T00:00:00Z")])
+    with pytest.raises(ValueError, match="duplicate"):
+        shipsrii.match([_record("16080100AL0516"), _record("16080100AL0516")], cases, _mapping([]))
 
 
 def test_missing_probability_counts_as_file_but_not_coverage():

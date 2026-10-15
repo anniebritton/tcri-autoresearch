@@ -5,8 +5,9 @@ only on the subset of eligible cases with an exactly matching operational file. 
 module builds that subset and measures its coverage. It never changes the primary
 population: a case without a SHIPS-RII probability stays in the primary analysis.
 
-Matching is exact. A file's identity is its 16-character stem: basin, storm number,
-season, and initialization time. Storm number alone is never a key, because invest
+Matching is exact. A file's identity is its 14-character stem (`YYMMDDHH`, basin,
+storm number, two-digit season), so basin, storm number, season, and initialization
+time together. Storm number alone is never a key, because invest
 numbers 90-99 are reused within a season. A case matches a file when the case's ATCF
 identifier and initialization time equal the file's. Where a physical cyclone carries
 two ATCF identifiers, for example after a basin crossing, a case whose own identifier
@@ -37,7 +38,6 @@ KEY_COLUMNS = ("atcf_id", "physical_id", "basin", "season", "init_iso", "partiti
 class MatchResult:
     matched: pd.DataFrame  # one row per eligible case, with the matched file if any
     files: pd.DataFrame  # one row per parsed file, with its match status
-    duplicate_stems: int
 
 
 def case_keys(frame: pd.DataFrame) -> pd.DataFrame:
@@ -47,8 +47,7 @@ def case_keys(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def records_frame(records: list[stext.StextRecord]) -> pd.DataFrame:
-    rows = [{k: v for k, v in asdict(record).items() if k != "rii_other"} for record in records]
-    return pd.DataFrame(rows, columns=list(stext.StextRecord.__dataclass_fields__)[:-1])
+    return pd.DataFrame([asdict(record) for record in records], columns=list(stext.StextRecord.__dataclass_fields__))
 
 
 def match(records: list[stext.StextRecord], cases: pd.DataFrame, mapping: pd.DataFrame) -> MatchResult:
@@ -61,17 +60,13 @@ def match(records: list[stext.StextRecord], cases: pd.DataFrame, mapping: pd.Dat
         raise ValueError(f"the coverage audit reads case identifiers only; refusing columns {sorted(extra)}")
 
     files = records_frame(records)
-    # The archive files a few stems under a neighbouring year's directory as well.
-    # Keep the most informative copy of each stem.
-    duplicate_stems = int(files.duplicated("stem").sum())
-    rank = files["status"].map({"ok": 0, "missing_probability": 1}).fillna(2)
-    files = files.assign(_rank=rank).sort_values(["stem", "_rank"], kind="stable")
-    files = files.drop_duplicates("stem").drop(columns="_rank").reset_index(drop=True)
+    if files["stem"].duplicated().any():
+        raise ValueError("duplicate stems; resolve them with parse_archive before matching")
     to_physical = dict(zip(mapping["atcf_id"], mapping["physical_id"]))
     files["physical_id"] = files["atcf_id"].map(to_physical)
 
     direct = cases.merge(
-        files[["atcf_id", "init_iso", "stem", "status", "rii_30_24"]],
+        files[["atcf_id", "init_iso", "stem", "status", "rii_30_24", "basin"]].rename(columns={"basin": "file_basin"}),
         on=["atcf_id", "init_iso"], how="left",
     )
     direct["match_method"] = direct["stem"].notna().map({True: "atcf_id", False: None})
@@ -93,13 +88,15 @@ def match(records: list[stext.StextRecord], cases: pd.DataFrame, mapping: pd.Dat
         key = (direct.at[index, "atcf_id"], direct.at[index, "init_iso"])
         if key in alternates.index:
             row = alternates.loc[key]
-            direct.loc[index, ["stem", "status", "rii_30_24"]] = [row["stem"], row["status"], row["rii_30_24"]]
+            direct.loc[index, ["stem", "status", "rii_30_24", "file_basin"]] = [
+                row["stem"], row["status"], row["rii_30_24"], row["basin"]
+            ]
             direct.at[index, "match_method"] = "physical_id"
 
     used = set(direct["stem"].dropna())
     files["matched_case"] = files["stem"].isin(used)
     files["unmatched_reason"] = files.apply(_unmatched_reason, axis=1)
-    return MatchResult(matched=direct, files=files, duplicate_stems=duplicate_stems)
+    return MatchResult(matched=direct, files=files)
 
 
 def _unmatched_reason(row: pd.Series) -> str | None:
@@ -119,17 +116,32 @@ def _unmatched_reason(row: pd.Series) -> str | None:
     return "numbered storm, no eligible case at this time"
 
 
-def parse_archive(root: Path = ARCHIVE_DIR) -> list[stext.StextRecord]:
+def parse_archive(root: Path = ARCHIVE_DIR) -> tuple[list[stext.StextRecord], int]:
+    """Parse every year directory, returning records and the number of duplicates dropped.
+
+    The archive files a few stems under more than one year directory. A byte-identical
+    copy is dropped, keeping the earliest directory; copies that differ fail, because
+    choosing between two versions of operational guidance is not a parser decision.
+    """
     records: list[stext.StextRecord] = []
+    seen: dict[str, Path] = {}
+    duplicates = 0
     for year in range(ARCHIVE_SEASONS[0], ARCHIVE_SEASONS[1] + 1):
-        records.extend(stext.parse_directory(root / str(year)))
-    return records
+        for path in sorted((root / str(year)).glob("*_ships.txt")):
+            if path.name in seen:
+                if path.read_bytes() != seen[path.name].read_bytes():
+                    raise ValueError(f"{path.name} differs between {seen[path.name].parent.name} and {year}")
+                duplicates += 1
+                continue
+            seen[path.name] = path
+            records.append(stext.parse_file(path))
+    return records, duplicates
 
 
 def coverage_table(result: MatchResult) -> pd.DataFrame:
     """Per season and basin: eligible cases, files found, usable probabilities."""
     frame = result.matched.assign(
-        with_file=result.matched["stem"].notna(),
+        with_file=result.matched["stem"].notna() & result.matched["status"].ne("empty"),
         with_probability=result.matched["status"].eq("ok"),
         via_physical_id=result.matched["match_method"].eq("physical_id"),
     )
