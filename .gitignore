@@ -39,3 +39,6 @@ runs/*.log
 __pycache__/
 *.egg-info/
 .pytest_cache/
+
+# Agent worktrees
+.claude/worktrees/
