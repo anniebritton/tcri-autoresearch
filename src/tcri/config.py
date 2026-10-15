@@ -96,6 +96,14 @@ MODERN_ERA_START = 2001
 PROSPECTIVE_TARGET_HALF_WIDTH = 0.01
 PROSPECTIVE_MIN_EVENTS = 10
 
+# Floors from the fitting-period subsampling simulation (`tcri floor-simulation`;
+# agu-26/reports/floor-simulation.md): the smallest grid points from which the expected
+# half-width is below PROSPECTIVE_TARGET_HALF_WIDTH by more than two Monte Carlo
+# standard errors under each of three simulation seeds. A skill claim needs both; the
+# declared 10-event convention is far weaker than the simulated event floor.
+PROSPECTIVE_SIMULATED_MIN_EVENTS = 70
+PROSPECTIVE_MIN_CYCLONES = 45
+
 # Every search run, agent, null, or scripted: at most this many rounds, stopping early
 # after this many consecutive rounds without a Ladder improvement.
 MAX_ROUNDS = 150

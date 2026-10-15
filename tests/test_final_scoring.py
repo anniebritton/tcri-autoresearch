@@ -1,0 +1,340 @@
+"""Tests for final scoring: the lock, the score-once ledger, and the scored variants.
+
+Everything here runs on a synthetic case table through a subclass of the real
+`Evaluator`, so the unlock check, the audit record, and the candidate process boundary
+are the production code paths. `conftest.py` redirects the unlock audit, and with it
+the ledger and output directory, into a temporary directory for every test; no real
+locked data exists in these tests and none is reachable from them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from tcri import analysis, cli, config, final_scoring
+from tcri.evaluator import Evaluator, LockedPartitionError
+
+FIXTURES = Path(__file__).parent / "fixtures" / "final_scoring"
+MEAN_CANDIDATE = FIXTURES / "mean_candidate.py"
+LOOKAHEAD_CANDIDATE = FIXTURES / "lookahead_candidate.py"
+FAILING_CANDIDATE = FIXTURES / "failing_candidate.py"
+BASELINE = config.REPO_ROOT / "candidates" / "baseline.py"
+
+
+class SyntheticEvaluator(Evaluator):
+    """The real evaluator over a synthetic case table.
+
+    Fit labels are 0 before `MODERN_ERA_START` and 1 from it. Outside the fitting
+    partition, labels are random and feature `SYN0_h+000` of each case carries the previous
+    case's label within the cyclone, so a candidate reading the next row in cyclone
+    order would know the answer.
+    """
+
+    def prepare(self) -> pd.DataFrame:
+        rng = np.random.default_rng(0)
+        rows = []
+        for season in list(range(1990, 2011)) + [2016, 2017, 2021, 2022]:
+            for storm in range(4):
+                basin = "AL" if storm % 2 == 0 else "EP"
+                physical_id = f"{basin}{storm + 1:02d}{season}"
+                previous = float(rng.random() < 0.5)
+                for step in range(5):
+                    if season <= 2015:
+                        delta = 40 if season >= config.MODERN_ERA_START else 0
+                    else:
+                        delta = int(rng.integers(-20, 50))
+                    label = float(delta >= config.RI_THRESHOLD_KT)
+                    rows.append({
+                        "physical_id": physical_id, "atcf_id": physical_id,
+                        "init_iso": f"{season}-08-01T{6 * step:02d}:00:00Z", "season": season, "basin": basin,
+                        "delta_vmax_kt": float(delta), "ri_label": label,
+                        "SYN0_h+000": previous, "SYN1_h+000": rng.normal(), "SYN2_h+000": rng.normal(),
+                    })
+                    previous = label
+        frame = pd.DataFrame(rows)
+        frame["partition"] = None
+        for name, (start, end) in config.PARTITIONS.items():
+            frame.loc[frame["season"].between(start, end), "partition"] = name
+        self._frame = frame
+        self._features = ["SYN0_h+000", "SYN1_h+000", "SYN2_h+000"]
+        return frame
+
+
+def _open() -> SyntheticEvaluator:
+    evaluator = SyntheticEvaluator()
+    evaluator.prepare()
+    return evaluator
+
+
+def _unlocked(monkeypatch) -> SyntheticEvaluator:
+    monkeypatch.setenv(config.UNLOCK_ENV_VAR, "test: synthetic data only")
+    evaluator = SyntheticEvaluator(allow_locked=True, unlock_reason="test")
+    evaluator.prepare()
+    return evaluator
+
+
+def _candidates(tmp_path: Path, name: str = "agent_run1", body: str | None = None) -> dict[str, Path]:
+    selected = tmp_path / f"{name}.py"
+    selected.write_text(body if body is not None else MEAN_CANDIDATE.read_text())
+    return {"baseline": BASELINE, name: selected}
+
+
+def _score(evaluator, candidates, partition, **kwargs):
+    kwargs.setdefault("n_resamples", 20)
+    if partition in config.LOCKED_PARTITIONS:
+        kwargs.setdefault("isolation", "process")
+    return final_scoring.score_final(evaluator, candidates, partition, **kwargs)
+
+
+def _ledger() -> list[dict]:
+    path = final_scoring.ledger_path()
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+# ------------------------------------------------------------- open partitions
+
+
+def test_validation_scoring_writes_all_thresholds_metadata_and_no_ledger(tmp_path):
+    record = _score(_open(), _candidates(tmp_path), "validation")
+    assert set(record["results"]) == {"30kt", "25kt", "35kt"}
+    assert record["failures"] == {}
+    assert "vs_baseline" in record["results"]["30kt"]["agent_run1"]
+    assert "vs_baseline" not in record["results"]["30kt"]["baseline"]
+    data = np.load(record["output"] + ".npz")
+    assert (str(data["partition"]), str(data["fit_variant"]), str(data["label_set"])) == ("validation", "full", "real")
+    assert str(data["scored_utc"]) == record["scored_utc"]
+    assert json.loads(Path(record["output"] + ".json").read_text())["partition"] == "validation"
+    assert not final_scoring.ledger_path().exists()
+    assert np.all(data["labels_25kt"] >= data["labels_30kt"]) and np.all(data["labels_30kt"] >= data["labels_35kt"])
+
+
+def test_predict_permutes_rows_so_order_carries_no_lookahead():
+    """Regression: predict once passed rows in cyclone-time order, which a candidate could read ahead in."""
+    evaluator = _open()
+    fit_x, fit_y, _ = evaluator.matrices("fit")
+    target_x, y, _ = evaluator.matrices("validation")
+    module = {}
+    exec(LOOKAHEAD_CANDIDATE.read_text(), module)
+    in_order = analysis.brier(module["fit_predict"](fit_x, fit_y, target_x, None), y)
+
+    p, failure = evaluator.predict(LOOKAHEAD_CANDIDATE, fit_x, fit_y, target_x)
+    assert failure is None
+    through_predict = analysis.brier(p, y)
+    scored = evaluator.score_candidate(LOOKAHEAD_CANDIDATE)
+    # The exploit works on ordered rows, and predict gives exactly the shuffled score.
+    assert in_order < 0.2 < through_predict
+    assert through_predict == pytest.approx(float(np.mean(scored.case_losses)))
+
+
+def test_modern_era_refit_uses_only_modern_fit_seasons():
+    evaluator = _open()
+    candidates = {"baseline": BASELINE, "mean": MEAN_CANDIDATE}
+    modern = np.load(_score(evaluator, candidates, "validation", fit_variant="modern")["output"] + ".npz")
+    full = np.load(_score(evaluator, candidates, "validation", fit_variant="full")["output"] + ".npz")
+    assert np.allclose(modern["pred_mean"], 1.0)
+    assert np.allclose(full["pred_mean"], np.mean(np.arange(1990, 2011) >= config.MODERN_ERA_START))
+
+
+def test_baseline_is_required():
+    with pytest.raises(ValueError, match="baseline"):
+        final_scoring.score_final(_open(), {"x": MEAN_CANDIDATE}, "validation")
+
+
+# ------------------------------------------------------------------ the lock
+
+
+def test_locked_partition_is_refused_without_the_unlock(tmp_path):
+    evaluator = _open()
+    for partition in sorted(config.LOCKED_PARTITIONS):
+        with pytest.raises(LockedPartitionError):
+            _score(evaluator, _candidates(tmp_path), partition)
+    assert not final_scoring.ledger_path().exists()
+    assert not final_scoring.default_out_dir().exists()
+
+
+def test_locked_partition_needs_the_environment_variable_at_scoring_time(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    monkeypatch.delenv(config.UNLOCK_ENV_VAR)
+    with pytest.raises(LockedPartitionError):
+        _score(evaluator, _candidates(tmp_path), "locked_test")
+
+
+def test_locked_output_inside_the_repository_is_refused(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    with pytest.raises(LockedPartitionError, match="inside the repository"):
+        _score(evaluator, _candidates(tmp_path), "locked_test", out_dir=config.REPO_ROOT / "runs" / "x")
+    assert _ledger() == []
+
+
+def test_locked_scoring_defaults_to_the_runner_container(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    seen = []
+
+    def fake_predict(path, fit_x, fit_y, target_x, isolation):
+        seen.append(isolation)
+        return np.full(len(target_x), 0.1), None
+
+    monkeypatch.setattr(evaluator, "predict", fake_predict)
+    final_scoring.score_final(evaluator, _candidates(tmp_path), "locked_test", n_resamples=10)
+    assert set(seen) == {"docker"}
+
+
+# ---------------------------------------------------------------- the ledger
+
+
+def test_locked_partition_is_scored_once_per_candidate(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    assert config.UNLOCK_AUDIT_PATH.exists(), "the unlock left no audit record"
+    candidates = _candidates(tmp_path)
+    _score(evaluator, candidates, "locked_test")
+    ledger = _ledger()
+    assert sum(r["event"] == "final_scoring_started" for r in ledger) == 2
+    assert ledger[-1]["event"] == "final_scoring_completed"
+
+    with pytest.raises(final_scoring.AlreadyScoredError):
+        _score(evaluator, candidates, "locked_test")
+    # Neither a rename nor a whitespace-and-comment edit makes a new candidate.
+    source = MEAN_CANDIDATE.read_text()
+    edited = source.replace("import numpy as np", "import numpy as np  # edited\n\n") + "\n# trailing comment\n"
+    for name, body in (("renamed", source), ("edited", edited)):
+        with pytest.raises(final_scoring.AlreadyScoredError):
+            _score(evaluator, _candidates(tmp_path, name, body), "locked_test")
+    assert _ledger() == ledger, "a refusal wrote to the ledger"
+
+
+def test_ledger_entry_is_written_before_predictions(tmp_path, monkeypatch):
+    """A crash mid-scoring still consumes the one scoring."""
+    evaluator = _unlocked(monkeypatch)
+
+    def crash(*args, **kwargs):
+        raise RuntimeError("simulated crash")
+
+    monkeypatch.setattr(evaluator, "predict", crash)
+    with pytest.raises(RuntimeError):
+        _score(evaluator, _candidates(tmp_path), "locked_test")
+    with pytest.raises(final_scoring.AlreadyScoredError):
+        _score(_unlocked(monkeypatch), _candidates(tmp_path), "locked_test")
+
+
+def test_missing_ledger_is_refused_after_earlier_unlocks(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    _score(evaluator, _candidates(tmp_path), "locked_test")
+    final_scoring.ledger_path().unlink()
+    fresh = _unlocked(monkeypatch)
+    with pytest.raises(final_scoring.LedgerError, match="missing"):
+        _score(fresh, _candidates(tmp_path, "another"), "locked_test")
+
+
+def test_existing_locked_output_is_never_overwritten(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    monkeypatch.setattr(final_scoring, "_stamp", lambda: "FIXED")
+    _score(evaluator, _candidates(tmp_path, "first"), "locked_test")
+    before = _ledger()
+    with pytest.raises(FileExistsError):
+        _score(evaluator, {"baseline": BASELINE, "second": _candidates(tmp_path, "second", "import numpy as np\n"
+               "def fit_predict(a, b, c, d):\n    return np.full(len(c), 0.2)\n")["second"]}, "locked_test")
+    assert _ledger() == before
+
+
+def test_modern_and_full_fits_carry_separate_ledger_keys(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    candidates = _candidates(tmp_path)
+    _score(evaluator, candidates, "locked_test", fit_variant="full")
+    _score(evaluator, candidates, "locked_test", fit_variant="modern")
+    with pytest.raises(final_scoring.AlreadyScoredError):
+        _score(evaluator, candidates, "locked_test", fit_variant="modern")
+
+
+def test_baseline_is_scored_once_and_reused_by_later_arms(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    first = _score(evaluator, _candidates(tmp_path, "agent_run1"), "locked_test")
+    second = _score(evaluator, _candidates(tmp_path, "scripted", LOOKAHEAD_CANDIDATE.read_text()), "locked_test")
+    assert not first["candidates"]["baseline"]["baseline_reused"]
+    assert second["candidates"]["baseline"]["baseline_reused"]
+    a, b = np.load(first["output"] + ".npz"), np.load(second["output"] + ".npz")
+    assert np.array_equal(a["pred_baseline"], b["pred_baseline"])
+    baseline_starts = [r for r in _ledger() if r["event"] == "final_scoring_started" and r["candidate"] == "baseline"]
+    assert len(baseline_starts) == 1
+
+
+def test_cli_refuses_a_repeat_before_unlocking(tmp_path, monkeypatch):
+    """A refused repeat must leave no unlock record behind."""
+    evaluator = _unlocked(monkeypatch)
+    candidates = _candidates(tmp_path)
+    _score(evaluator, candidates, "locked_test")
+    audit_before = config.UNLOCK_AUDIT_PATH.read_text()
+    monkeypatch.setattr(cli, "Evaluator", SyntheticEvaluator)
+    args = argparse.Namespace(
+        baseline=str(BASELINE), candidate=[f"agent_run1={candidates['agent_run1']}"], partition="locked_test",
+        fit_variant="full", isolation="process", unlock_reason="repeat", out_dir=None,
+    )
+    with pytest.raises(final_scoring.AlreadyScoredError):
+        cli.cmd_score_final(args)
+    assert config.UNLOCK_AUDIT_PATH.read_text() == audit_before
+
+
+# ------------------------------------------------------------ primary estimand
+
+
+def _pair(tmp_path, monkeypatch, candidates):
+    evaluator = _unlocked(monkeypatch)
+    val = _score(evaluator, candidates, "validation")["output"] + ".npz"
+    locked = _score(evaluator, candidates, "locked_test")["output"] + ".npz"
+    return evaluator, Path(val), Path(locked)
+
+
+def test_primary_estimand_combines_validation_and_locked_runs(tmp_path, monkeypatch):
+    _, val, locked = _pair(tmp_path, monkeypatch, _candidates(tmp_path))
+    result = final_scoring.primary_estimand(val, locked, n_resamples=50)
+    pooled = result["estimand"]["agent_run1"]["pooled"]
+    assert pooled["estimand"] == pytest.approx(pooled["locked_difference"] - pooled["validation_difference"])
+    assert {"AL", "EP"} <= set(result["estimand"]["agent_run1"])
+
+
+def test_primary_estimand_refuses_inputs_that_do_not_define_it(tmp_path, monkeypatch):
+    evaluator, val, locked = _pair(tmp_path, monkeypatch, _candidates(tmp_path))
+    with pytest.raises(ValueError, match="validation then locked_test"):
+        final_scoring.primary_estimand(locked, val)
+    with pytest.raises(ValueError, match="same file"):
+        final_scoring.primary_estimand(val, val)
+    modern_val = Path(_score(evaluator, _candidates(tmp_path), "validation", fit_variant="modern")["output"] + ".npz")
+    with pytest.raises(ValueError, match="fit_variant"):
+        final_scoring.primary_estimand(modern_val, locked)
+    other = Path(_score(evaluator, _candidates(tmp_path, "agent_run1", MEAN_CANDIDATE.read_text() + "\nX = 1\n"),
+                        "validation")["output"] + ".npz")
+    with pytest.raises(ValueError, match="different candidate files"):
+        final_scoring.primary_estimand(other, locked)
+
+
+def test_primary_estimand_reports_a_failed_candidate(tmp_path, monkeypatch):
+    candidates = {"baseline": BASELINE, "good": MEAN_CANDIDATE, "broken": FAILING_CANDIDATE}
+    _, val, locked = _pair(tmp_path, monkeypatch, candidates)
+    result = final_scoring.primary_estimand(val, locked, n_resamples=20)
+    assert result["estimand"]["broken"] == {"status": "failed", "failed_in": ["validation", "locked_test"]}
+    assert "pooled" in result["estimand"]["good"]
+
+
+# ------------------------------------------------------------ floor simulation
+
+
+def test_floor_simulation_folds_read_only_the_fit_partition_and_hold_out_the_reference():
+    from tcri import floor_simulation
+
+    evaluator = _open()
+    requested = []
+    original = evaluator.matrices
+    evaluator.matrices = lambda partition: requested.append(partition) or original(partition)
+    oos = floor_simulation.out_of_sample(evaluator, MEAN_CANDIDATE, workers=2)
+    assert set(requested) == {"fit"}
+    fit_seasons = np.arange(1990, 2011)
+    for season in (1990, 2005):
+        held = oos["seasons"] == season
+        expected = np.mean(fit_seasons[fit_seasons != season] >= config.MODERN_ERA_START)
+        assert np.allclose(oos["reference"][held], expected)
+        assert np.allclose(oos["candidate"][held], expected)

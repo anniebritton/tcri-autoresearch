@@ -496,6 +496,72 @@ class Evaluator:
 
         return self._score_predictions(predictions, val_y, wall)
 
+    def predict(
+        self,
+        candidate_path: Path,
+        fit_x: np.ndarray,
+        fit_y: np.ndarray,
+        target_x: np.ndarray,
+        timeout_seconds: int = 600,
+        memory_limit_mb: int = 4096,
+        isolation: str = "process",
+    ) -> tuple[np.ndarray | None, CandidateResult | None]:
+        """Fit a candidate on the given rows and return its probabilities on `target_x`.
+
+        The same static check, bundle, and process or container boundary as
+        `score_candidate`. Used for final scoring and the floor simulation, which need
+        case-level predictions on the evaluator side. Returns `(predictions, None)` or
+        `(None, failure)`, predictions in the caller's row order.
+
+        Target rows are permuted with the same fixed seed as `shuffled_validation`
+        before they enter the bundle, and the predictions are un-permuted on return.
+        Callers pass rows sorted by cyclone and time, and in that order a candidate can
+        read a later case's intensity from the next row. On the validation partition
+        this reproduces `score_candidate`'s row order exactly. The permutation removes
+        row order as a case identifier; it does not hide which partition is being
+        predicted, which a candidate could still infer from the feature values.
+        """
+        rejection = static_check(candidate_path)
+        if rejection is not None:
+            return None, CandidateResult(
+                status="rejected_static_check", score=None, wall_seconds=0.0, detail={"reason": rejection}
+            )
+        started = time.time()
+        n_target = len(target_x)
+        order = np.random.default_rng(config.VALIDATION_SHUFFLE_SEED).permutation(n_target)
+        with tempfile.TemporaryDirectory(prefix="tcri-candidate-") as workdir:
+            work = Path(workdir)
+            bundle = work / "data.npz"
+            np.savez(bundle, fit_x=fit_x, fit_y=fit_y, val_x=target_x[order],
+                     feature_names=np.array(self.features, dtype=object))
+            output = work / "predictions.npy"
+            if isolation == "docker":
+                failure = self._run_in_container(
+                    candidate_path, bundle, output, timeout_seconds, memory_limit_mb, started, n_target
+                )
+            elif isolation == "process":
+                failure = self._run_in_process(
+                    candidate_path, bundle, output, work, timeout_seconds, memory_limit_mb, started, n_target
+                )
+            else:
+                raise ValueError(f"unknown isolation {isolation!r}")
+            if failure is not None:
+                return None, failure
+            try:
+                predictions = np.load(output, allow_pickle=False)
+            except (ValueError, OSError, EOFError) as exc:
+                return None, CandidateResult(
+                    status="invalid_output", score=None, wall_seconds=time.time() - started,
+                    detail={"reason": f"{type(exc).__name__}: {exc}"[:200]},
+                )
+        # Validity checks only; the dummy outcomes are never used as labels.
+        check = self._score_predictions(predictions, np.zeros(n_target), time.time() - started)
+        if check.status != "ok":
+            return None, check
+        restored = np.empty(n_target)
+        restored[order] = predictions
+        return restored, None
+
     @staticmethod
     def _run_in_process(
         candidate_path: Path, bundle: Path, output: Path, work: Path,
