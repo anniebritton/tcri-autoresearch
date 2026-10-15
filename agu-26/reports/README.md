@@ -22,5 +22,7 @@ here — the difference is only that this directory is not auto-loaded.
   basis, whether that basis covers our use, and the changes required before the protocol freezes.
 * [`rii-coverage.md`](rii-coverage.md) — matched coverage of the operational SHIPS-RII 30 kt / 24 h probability
   over eligible 2016-2023 cases, from the NHC `stext` archive. Case counts only; no labels are read.
+* [`controls.md`](controls.md) — the historical controls: the constrained null-label generator and its measured
+  leakage, the temporal-leakage positive test, the seeded pipeline defects, and the split demonstration.
 
 None of these opens the locked historical test or the prospective test.

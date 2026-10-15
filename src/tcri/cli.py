@@ -53,7 +53,7 @@ def cmd_prepare(args: argparse.Namespace) -> None:
 
 
 def cmd_score(args: argparse.Namespace) -> None:
-    evaluator = Evaluator()
+    evaluator = Evaluator(null_replicate=args.null_replicate)
     evaluator.prepare()
     result = evaluator.score_candidate(Path(args.candidate), isolation=args.isolation)
     print(json.dumps({
@@ -66,8 +66,20 @@ def cmd_score(args: argparse.Namespace) -> None:
         print(result.stderr_tail)
 
 
+def _workdir(args: argparse.Namespace, arm: str) -> Path:
+    """Explicit workdir, else runs/<arm> for real labels or runs/null-<k>/<arm> for a null replicate."""
+    if args.workdir:
+        return Path(args.workdir)
+    if args.null_replicate is not None:
+        return config.RUNS_DIR / f"null-{args.null_replicate}" / arm
+    return config.RUNS_DIR / arm
+
+
 def cmd_scripted_search(args: argparse.Namespace) -> None:
-    results = scripted_search.run(budget=args.budget, workdir=Path(args.workdir), patience=args.patience)
+    results = scripted_search.run(
+        budget=args.budget, workdir=_workdir(args, "scripted"), patience=args.patience,
+        evaluator=Evaluator(null_replicate=args.null_replicate),
+    )
     scored = [item for item in results if item.score is not None]
     print(f"queries: {len(results)}  scored: {len(scored)}")
     if scored:
@@ -76,7 +88,7 @@ def cmd_scripted_search(args: argparse.Namespace) -> None:
 
 
 def cmd_agent_loop(args: argparse.Namespace) -> None:
-    workdir = Path(args.workdir)
+    workdir = _workdir(args, "agent")
     backend = loop_module.make_backend(args.backend, model=args.model, workdir=workdir)
     isolation = args.isolation or ("docker" if args.backend == "headless" else "process")
     if args.backend == "headless" and isolation != "docker":
@@ -84,6 +96,7 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
     if isolation == "docker":
         workdir.mkdir(parents=True, exist_ok=True)
         manifest = {
+            "null_replicate": args.null_replicate,
             "backend": backend.name,
             "model": getattr(backend, "model", None),
             "isolation": isolation,
@@ -98,6 +111,7 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
         iterations=args.iterations,
         workdir=workdir,
         backend=backend,
+        evaluator=Evaluator(null_replicate=args.null_replicate),
         isolation=isolation,
         max_consecutive_failures=args.max_consecutive_failures,
         patience=args.patience,
@@ -134,6 +148,12 @@ def cmd_rii_coverage(args: argparse.Namespace) -> None:
     print(shipsrii.coverage_table(result).to_string(index=False))
 
 
+def cmd_split_demo(args: argparse.Namespace) -> None:
+    from tcri import split_demo
+
+    print(json.dumps(split_demo.run(), indent=2))
+
+
 def cmd_sandbox_build(args: argparse.Namespace) -> None:
     print(json.dumps(sandbox.build_images(), indent=2))
     sandbox.ensure_egress()
@@ -168,7 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     scripted.add_argument("--budget", type=int, default=config.MAX_ROUNDS)
     scripted.add_argument("--patience", type=int, default=config.PATIENCE_ROUNDS,
                           help="stop after this many queries without a Ladder improvement (0 disables)")
-    scripted.add_argument("--workdir", default=str(config.RUNS_DIR / "scripted"))
+    scripted.add_argument("--workdir", default=None, help="default runs/scripted, or runs/null-<k>/scripted")
     scripted.set_defaults(func=cmd_scripted_search)
 
     agent = subparsers.add_parser("agent-loop", help="run the autoresearch loop")
@@ -181,11 +201,18 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--max-consecutive-failures", type=int, default=3,
                        help="stop the run after this many agent_error sessions in a row")
     agent.add_argument("--model", default=None)
-    agent.add_argument("--workdir", default=str(config.RUNS_DIR / "agent"))
+    agent.add_argument("--workdir", default=None, help="default runs/agent, or runs/null-<k>/agent")
     agent.set_defaults(func=cmd_agent_loop)
 
     rii = subparsers.add_parser("rii-coverage", help="match SHIPS-RII stext probabilities to eligible cases, 2016-2023")
     rii.set_defaults(func=cmd_rii_coverage)
+
+    null_help = "score against null-label replicate N (0-19) instead of the real labels"
+    for sub in (score, scripted, agent):
+        sub.add_argument("--null-replicate", type=int, default=None, metavar="N", help=null_help)
+
+    demo = subparsers.add_parser("split-demo", help="fixed baseline under three splits of the fitting period")
+    demo.set_defaults(func=cmd_split_demo)
 
     build_sandbox = subparsers.add_parser("sandbox-build", help="build the sandbox images and start the egress proxy")
     build_sandbox.set_defaults(func=cmd_sandbox_build)

@@ -178,3 +178,121 @@ def load() -> pd.DataFrame:
     if not CASE_TABLE.exists():
         raise FileNotFoundError(f"{CASE_TABLE} not built; run `tcri build-dataset` first")
     return pd.read_parquet(CASE_TABLE)
+
+
+# ------------------------------------------------------------------ data checks
+#
+# Each check catches one seeded pipeline defect (RESEARCHPLAN.md, "Seeded Pipeline
+# Defects") and runs in Evaluator.prepare. Thresholds were set against the fitting and
+# validation rows, where every check passes cleanly.
+
+# Declared provenance of the label fields: case column -> (best-track column, time column).
+LABEL_PROVENANCE = {
+    "bt_vmax_init": ("bt_vmax_kt", "init_iso"),
+    "bt_vmax_outcome": ("bt_vmax_kt", "outcome_iso"),
+}
+
+# HURDAT2 status implies a wind range in knots.
+STATUS_WIND_KT = {"TS": (34, 63), "HU": (64, 300)}
+MAX_STATUS_WIND_MISMATCH = 0.01
+
+# SHIPS header and LAT/LON rows at hours 0 and -6 agree with best track at their
+# stated times on every fitting and validation case; a 6 h record or slot shift leaves
+# under 1 percent agreeing.
+MIN_HEADER_AGREEMENT = 0.95
+HEADER_POSITION_TOLERANCE_DEG = 0.1
+
+
+def check_label_provenance(cases: pd.DataFrame, best_track: pd.DataFrame) -> None:
+    """Every label field must be reproducible from its declared best-track source."""
+    indexed = best_track.set_index(["atcf_id", "init_iso"])
+    for column, (source, time_column) in LABEL_PROVENANCE.items():
+        keys = pd.MultiIndex.from_arrays([cases["atcf_id"], cases[time_column]])
+        expected = indexed[source].reindex(keys).to_numpy(dtype=float)
+        observed = cases[column].to_numpy(dtype=float)
+        mismatched = ~((observed == expected) | (np.isnan(observed) & np.isnan(expected)))
+        if mismatched.any():
+            raise AssertionError(
+                f"provenance: {int(mismatched.sum())} values of {column} differ from declared "
+                f"source best_track.{source} at {time_column}"
+            )
+
+
+def check_wind_units(cases: pd.DataFrame) -> None:
+    """Winds are declared in knots; a tropical storm or hurricane must have the matching range."""
+    for status, (low, high) in STATUS_WIND_KT.items():
+        winds = cases.loc[cases["bt_status_init"] == status, "bt_vmax_init"]
+        share = float(((winds < low) | (winds > high)).mean()) if len(winds) else 0.0
+        if share > MAX_STATUS_WIND_MISMATCH:
+            raise AssertionError(
+                f"units: {share:.1%} of {status} cases have winds outside {low}-{high} kt; "
+                "the field is not in knots"
+            )
+
+
+def check_outcome_interval(cases: pd.DataFrame, labels: bool = True) -> None:
+    """The intensity change must span exactly the protocol's outcome window.
+
+    The time test reads no outcome value and runs on every partition. With `labels`,
+    the change must also equal the difference of the two winds, and the scored label
+    must be its threshold.
+    """
+    span = pd.to_datetime(cases["outcome_iso"]) - pd.to_datetime(cases["init_iso"])
+    hours = span.dt.total_seconds() / 3600
+    if (hours != config.OUTCOME_WINDOW_H).any():
+        raise AssertionError(
+            f"interval: outcome times span {sorted(hours.unique())[:5]} h, not {config.OUTCOME_WINDOW_H}"
+        )
+    if not labels:
+        return
+    expected = cases["bt_vmax_outcome"] - cases["bt_vmax_init"]
+    if not np.allclose(cases["delta_vmax_kt"], expected, equal_nan=True):
+        raise AssertionError("interval: delta_vmax_kt is not the change from initialization to outcome time")
+    delta = cases["delta_vmax_kt"]
+    defined = (delta >= config.RI_THRESHOLD_KT).astype(float).where(delta.notna())
+    if not np.array_equal(cases["ri_label"].to_numpy(), defined.to_numpy(), equal_nan=True):
+        raise AssertionError(f"interval: ri_label is not delta_vmax_kt >= {config.RI_THRESHOLD_KT} kt")
+
+
+def _position_agreement(lat, lon_west, bt_lat, bt_lon) -> pd.Series:
+    """True where a SHIPS position (degrees west) matches a best-track fix (signed east)."""
+    lon_gap = ((-lon_west - bt_lon + 180) % 360 - 180).abs()
+    return ((lat - bt_lat).abs() <= HEADER_POSITION_TOLERANCE_DEG) & (lon_gap <= HEADER_POSITION_TOLERANCE_DEG)
+
+
+def check_time_alignment(cases: pd.DataFrame, best_track: pd.DataFrame) -> None:
+    """SHIPS positions must describe the storm at the times they claim.
+
+    Three comparisons, each over the cases where its values exist: the record header
+    against best track at initialization (catches a record joined to the wrong time),
+    and the `LAT`/`LON` rows at hour 0 and -6 against best track at those times
+    (catches values parsed onto the wrong `TIME` slot). Row values are tenths of a degree.
+    """
+    if cases.empty:
+        return
+    earlier = (pd.to_datetime(cases["init_iso"]) - pd.Timedelta(hours=6)).dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    fixes = best_track.set_index(["atcf_id", "init_iso"])[["bt_lat", "bt_lon"]]
+    prior = fixes.reindex(pd.MultiIndex.from_arrays([cases["atcf_id"], earlier])).to_numpy()
+    comparisons = {
+        "header": (
+            _position_agreement(cases["head_lat"], cases["head_lon"], cases["bt_lat_init"], cases["bt_lon_init"])
+            & (cases["head_vmax_kt"] == cases["bt_vmax_init"]),
+            cases["head_lat"].notna(),
+        ),
+        "h+000": (
+            _position_agreement(cases["LAT_h+000"] / 10, cases["LON_h+000"] / 10,
+                                cases["bt_lat_init"], cases["bt_lon_init"]),
+            cases["LAT_h+000"].notna(),
+        ),
+        "h-006": (
+            _position_agreement(cases["LAT_h-006"] / 10, cases["LON_h-006"] / 10,
+                                pd.Series(prior[:, 0], index=cases.index), pd.Series(prior[:, 1], index=cases.index)),
+            cases["LAT_h-006"].notna() & ~np.isnan(prior[:, 0]),
+        ),
+    }
+    for name, (agree, present) in comparisons.items():
+        if present.any() and agree[present].mean() < MIN_HEADER_AGREEMENT:
+            raise AssertionError(
+                f"time alignment: only {agree[present].mean():.1%} of SHIPS {name} positions "
+                "match best track at their stated time"
+            )
