@@ -89,6 +89,20 @@ network access limited to the model provider and every transcript audited (Figur
 Following the practitioner loop under study (Karpathy, 2026), the session starts from the best candidate so far and
 edits one file defining `fit` and `predict` functions, while a deterministic renderer over an append-only log supplies
 the three most recent attempts and the current best.
+Within that file the agent controls every modelling choice, while the evaluator fixes the data, the target, the
+feedback, and the computing environment (Table 1).
+
+*Table 1. What the agent may change in each iteration, and what the evaluator holds fixed.*
+
+| Element | Agent may change | Fixed by the evaluator |
+|---|---|---|
+| Predictors | Derived features built from the supplied columns, such as ratios, interactions, missingness indicators, and seasonal encodings | The supplied columns: SHIPS predictors at initialization and documented lags, plus initial intensity, position, basin, and day of year |
+| Preprocessing | Imputation, scaling, transformations, and feature selection | Missing values arrive as NaN; no case identifiers, dates, or row order |
+| Model | Any model family in scikit-learn, or one written in NumPy and SciPy, including ensembles and stacking | Libraries are limited to NumPy, pandas, SciPy, and scikit-learn; nothing can be installed |
+| Training | Hyperparameters, internal cross-validation, sample or class weighting, early stopping, recalibration, and random seeds | `fit` sees the fitting period only, once, and must return a model that can be pickled |
+| Prediction | How the fitted model turns a row into a probability | `predict` receives small batches with at most one case per cyclone, each in a fresh container, and must return probabilities in [0, 1] |
+| Feedback | Nothing | One Ladder-released validation Brier score per iteration, with no labels or per-case results |
+| Environment | Nothing | No file access, network, or dynamic execution; 20 minutes per session; 4 GB and 4 CPUs for scoring, with a 15-minute limit |
 The evaluator, which the agent can neither read nor invoke, fits each candidate on the fitting period and predicts in
 batches holding at most one case per physical cyclone, each in a fresh container, which closes a leak in which a
 candidate could match a case to the same storm's case a day later and read the label from its intensity.
