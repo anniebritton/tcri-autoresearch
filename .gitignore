@@ -20,6 +20,9 @@ agu-26/data/hurdat2/*.txt
 agu-26/data/ibtracs/*.csv
 agu-26/data/landmask/ne_10m_land.*
 agu-26/data/docs/*.pdf
+agu-26/data/nhc-archive-stext/20[0-9][0-9]
+agu-26/data/nhc-archive-stext/index
+agu-26/data/nhc-archive-stext/fetch.log
 
 # Derived tables, rebuildable with `tcri build-dataset` and `tcri resolve-identity`
 agu-26/data/derived/

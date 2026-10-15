@@ -1,0 +1,82 @@
+{
+  "collection": "NHC ATCF MESSAGES archive, SHIPS stext files, year directories 2016-2023",
+  "notes": "Every file listed in each year's directory index was fetched once over HTTPS with 4 parallel connections; per-file URL is base_url + filename, and server modification times were preserved on disk (curl -R). Per-file SHA-256 is in files.sha256 (paths relative to this directory, which also covers the index snapshots). Zero-byte files are zero bytes on the server. Used only for the SHIPS-RII secondary reference (tcri rii-coverage); never a source of labels or candidate predictors.",
+  "retrieved_utc_start": "2026-10-15T01:41:34Z",
+  "retrieved_utc_end": "2026-10-15T01:49:26Z",
+  "years": [
+    {
+      "year_directory": "2016",
+      "base_url": "https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/2016/stext/",
+      "files": 999,
+      "zero_byte_files": 0,
+      "bytes": 7536018,
+      "index_snapshot": "index/2016-index.html",
+      "index_sha256": "7d7566127dcb528dfa1371fc8a284203aa9719dccb1caf31331c0bf5b8f3817f"
+    },
+    {
+      "year_directory": "2017",
+      "base_url": "https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/2017/stext/",
+      "files": 883,
+      "zero_byte_files": 38,
+      "bytes": 6683738,
+      "index_snapshot": "index/2017-index.html",
+      "index_sha256": "dd978d86e4ac538b1720bcb9c7878293fcd272114bf99e972b163f9243a1ccb1"
+    },
+    {
+      "year_directory": "2018",
+      "base_url": "https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/2018/stext/",
+      "files": 1107,
+      "zero_byte_files": 0,
+      "bytes": 8893295,
+      "index_snapshot": "index/2018-index.html",
+      "index_sha256": "0092c520eb7f13b07c3a8397be7ba98654b2f08ad6c1e58e0a5c0d1e317f19bb"
+    },
+    {
+      "year_directory": "2019",
+      "base_url": "https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/2019/stext/",
+      "files": 744,
+      "zero_byte_files": 0,
+      "bytes": 6015547,
+      "index_snapshot": "index/2019-index.html",
+      "index_sha256": "9750e04b15db322b8020e25f605e52b971469ae1281d292fb43f1c5ad4dc9119"
+    },
+    {
+      "year_directory": "2020",
+      "base_url": "https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/2020/stext/2020/",
+      "files": 990,
+      "zero_byte_files": 0,
+      "bytes": 9455896,
+      "index_snapshot": "index/2020-index.html",
+      "index_sha256": "5d383120d58d763fffcd572ea4f55dc20b6d3a2b042bb9f7d3732faeb018768e"
+    },
+    {
+      "year_directory": "2021",
+      "base_url": "https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/2021/stext/",
+      "files": 856,
+      "zero_byte_files": 0,
+      "bytes": 8058040,
+      "index_snapshot": "index/2021-index.html",
+      "index_sha256": "a9ba10f6b6e8d8397e623a5b274752f336003a87819b25d50f464fbf54075032"
+    },
+    {
+      "year_directory": "2022",
+      "base_url": "https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/2022/stext/",
+      "files": 756,
+      "zero_byte_files": 0,
+      "bytes": 6994443,
+      "index_snapshot": "index/2022-index.html",
+      "index_sha256": "eda26350f125ace943ca1283fbe65dcaee3152faac7768a77faa0d9aa3adbf2f"
+    },
+    {
+      "year_directory": "2023",
+      "base_url": "https://ftp.nhc.noaa.gov/atcf/archive/MESSAGES/2023/stext/",
+      "files": 926,
+      "zero_byte_files": 0,
+      "bytes": 9002611,
+      "index_snapshot": "index/2023-index.html",
+      "index_sha256": "d7ed0b008a030b151f8d2f354209953ef743b8fea986e66734b51bd8efe90a12"
+    }
+  ],
+  "total_files": 7261,
+  "total_bytes": 62639588
+}
