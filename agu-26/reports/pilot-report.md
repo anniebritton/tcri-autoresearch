@@ -146,6 +146,27 @@ Within ten queries the agent's best validation score passed the scripted arm's b
 It is exactly the quantity whose transfer to the locked test the study exists to measure, and ten iterations
 from one run carry no information about run-to-run variation.
 
+## Limits Run, 2026-10-14
+
+A second headless run, `runs/headless-limits`, measured how long the subscription sustains the agent arm.
+It predates the Ladder, the land rule, and early stopping, so it measures cost only; its scores are not results.
+
+| Quantity | Value |
+|---|---|
+| Sessions before the limit | 42 completed, then three consecutive `agent_error` sessions and a clean stop |
+| Stop reason recorded | the subscription's session limit, reset about five hours later |
+| Agent session, mean | 64 s |
+| Evaluator wall time, mean | 81 s, rising as candidates grew into larger ensembles |
+| API-equivalent cost | $7.88 for the run |
+| Audit failures | none |
+
+**The limit is shared with development.**
+Five builder agents and the interactive session drew on the same subscription while this run was going, so 42 sessions is a floor, not the arm's capacity.
+Study runs must be scheduled when no development work is drawing on the subscription, and the first clean primary run will measure capacity properly.
+
+At about 2.5 minutes per round and a limit that resets every five hours, one run of up to 150 rounds needs roughly one to two limit windows on its own.
+The early-stopping rule shortens most runs: the scripted arm, rerun under the new rules, stopped at query 107 after 50 queries without a Ladder improvement.
+
 ## Defects Found
 
 The point of a pilot is to find these before they contaminate a real run. Three would have invalidated the
