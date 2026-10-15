@@ -84,35 +84,18 @@ def test_default_interval_uses_frozen_constants():
     assert (result["lower"], result["upper"]) == pytest.approx((lower, upper))
 
 
-def test_cluster_resampling_keeps_whole_cyclones():
-    """Each resample must contain every case of a drawn cyclone, the same number of times."""
-    clusters = np.array(["A"] * 3 + ["B"] * 1 + ["C"] * 5 + ["D"] * 2)
-    seen = []
-
-    def record(indices):
-        seen.append(indices)
-        return 0.0
-
-    analysis.cluster_bootstrap(record, clusters, seed=1, n_resamples=200)
-    assert len(seen) == 200
-    for indices in seen:
-        drawn = clusters[indices]
-        assert len(np.unique(drawn)) <= 4
-        for name in np.unique(drawn):
-            members = np.flatnonzero(clusters == name)
-            taken = np.sort(indices[drawn == name])
-            copies = len(taken) // len(members)
-            assert np.array_equal(taken, np.sort(np.repeat(members, copies))), "a cyclone was split"
-        # Four cyclones drawn with replacement: the copies add up to four.
-        assert sum(int((drawn == n).sum()) // int((clusters == n).sum()) for n in np.unique(drawn)) == 4
-
-
-def test_fast_mean_path_matches_general_path():
-    p_a, p_b, y, clusters = _synthetic()
+def test_cluster_bootstrap_matches_a_naive_whole_cyclone_loop():
+    """Each resample is the mean over every case of each drawn cyclone, repeated per draw."""
+    p_a, p_b, y, clusters = _synthetic(n_clusters=15, per_cluster=4)
+    clusters = clusters[::-1].copy()  # unsorted ids, uneven positions
+    clusters[:3] = "C999"             # and one cyclone of a different size
     d = analysis.case_differences(p_a, p_b, y)
-    fast = analysis.cluster_bootstrap_mean(d, clusters, seed=11, n_resamples=300)
-    slow = analysis.cluster_bootstrap(lambda idx: d[idx].mean(), clusters, seed=11, n_resamples=300)
-    assert np.allclose(fast, slow)
+    names = np.unique(clusters)
+    members = [np.flatnonzero(clusters == name) for name in names]
+    rng = np.random.default_rng(13)
+    drawn = rng.integers(0, len(names), size=(300, len(names)))
+    naive = [d[np.concatenate([members[c] for c in row])].mean() for row in drawn]
+    assert np.allclose(analysis.cluster_bootstrap_mean(d, clusters, seed=13, n_resamples=300), naive)
 
 
 def test_single_cyclone_has_no_resampling_spread():
@@ -142,20 +125,35 @@ def test_difference_in_differences_point_value():
     assert out["lower"] <= out["estimand"] <= out["upper"]
 
 
-def test_difference_in_differences_resamples_partitions_independently():
-    """Each partition is resampled on its own child stream, over its own cyclones only."""
-    val, locked = _partition("V", 1), _partition("L", 2)
-    out = analysis.difference_in_differences(val, locked, seed=5, n_resamples=400, return_samples=True)
-    seed_val, seed_locked = np.random.SeedSequence(5).spawn(2)
+def test_difference_in_differences_resamples_each_partition_over_its_own_cyclones():
+    """With a constant locked difference, all spread comes from validation cyclones alone.
+
+    A single pooled cluster draw would vary the locked term (resamples with few or no
+    locked cyclones), so this pins the partitions to separate draws.
+    """
+    val = _partition("V", 1)
+    locked = _partition("L", 2)
+    locked["selected"] = locked["baseline"] + 0.0  # d = 0 on every locked case
+    out = analysis.difference_in_differences(val, locked, seed=5, n_resamples=400)
+    seed_val, _ = np.random.SeedSequence(5).spawn(2)
     d_val = analysis.case_differences(val["selected"], val["baseline"], val["y"])
-    d_locked = analysis.case_differences(locked["selected"], locked["baseline"], locked["y"])
-    assert np.array_equal(out["samples"]["validation"],
-                          analysis.cluster_bootstrap_mean(d_val, val["clusters"], seed_val, 400))
-    assert np.array_equal(out["samples"]["locked"],
-                          analysis.cluster_bootstrap_mean(d_locked, locked["clusters"], seed_locked, 400))
-    # Independence: the two components are uncorrelated across resamples.
-    r = np.corrcoef(out["samples"]["validation"], out["samples"]["locked"])[0, 1]
-    assert abs(r) < 0.15
+    lower, upper = np.quantile(analysis.cluster_bootstrap_mean(d_val, val["clusters"], seed_val, 400), [0.025, 0.975])
+    assert (out["lower"], out["upper"]) == pytest.approx((-upper, -lower))
+
+
+def test_difference_in_differences_sign_gain_that_vanishes_is_positive():
+    """A validation gain over the baseline that is gone on the locked test gives a positive estimand."""
+    rng = np.random.default_rng(0)
+    def part(prefix, gain):
+        y = (rng.random(300) < 0.2).astype(float)
+        base = np.full(300, 0.2)
+        selected = np.clip(base + gain * (y - 0.2), 0, 1)
+        return {"selected": selected, "baseline": base, "y": y,
+                "clusters": np.array([f"{prefix}{i // 5}" for i in range(300)])}
+    out = analysis.difference_in_differences(part("V", 0.5), part("L", 0.0), n_resamples=300)
+    assert out["validation_difference"] < 0
+    assert out["locked_difference"] == 0
+    assert out["estimand"] > 0 and out["lower"] > 0
 
 
 def test_difference_in_differences_refuses_shared_cyclones():
@@ -216,18 +214,26 @@ def test_reliability_band_brackets_observed_frequency():
 
 def test_floor_simulation_is_reproducible_and_shrinks_with_events():
     p_a, p_b, y, clusters = _synthetic(n_clusters=120, per_cluster=5, seed=4)
-    kwargs = dict(event_grid=(5, 20, 60), cyclone_grid=(10, 60), replicates=20, n_resamples=200, seed=9)
-    first = floor_simulation.simulate(p_a, p_b, y, clusters, **kwargs)
-    second = floor_simulation.simulate(p_a, p_b, y, clusters, **kwargs)
+    seasons = np.repeat(np.arange(2000, 2012), 50)  # ten cyclones per season
+    init_iso = np.array([f"{s}-08-{1 + i % 28:02d}" for i, s in enumerate(seasons)])
+    kwargs = dict(event_grid=(5, 20, 60), cyclone_grid=(10, 60), replicates=30, n_resamples=200, seed=9)
+    first = floor_simulation.simulate(p_a, p_b, y, clusters, seasons, init_iso, **kwargs)
+    second = floor_simulation.simulate(p_a, p_b, y, clusters, seasons, init_iso, **kwargs)
     assert first == second
     widths = [first["by_events"][k]["mean_half_width"] for k in (5, 20, 60)]
     assert widths[0] > widths[1] > widths[2]
     assert first["by_events"][20]["mean_events"] >= 20
     assert first["by_cyclones"][60]["mean_cyclones"] == 60
+    # Whole seasons: 10 cyclones is exactly one season, 60 exactly six.
+    assert first["by_cyclones"][10]["mean_seasons"] == 1
+    assert first["by_cyclones"][60]["mean_seasons"] == 6
 
 
-def test_floor_is_the_first_grid_point_that_stays_below_target():
-    table = {5: {"mean_half_width": 0.02}, 10: {"mean_half_width": 0.009},
-             20: {"mean_half_width": 0.011}, 40: {"mean_half_width": 0.008}}
-    assert floor_simulation._first_below(table, 0.01) == 40
-    assert floor_simulation._first_below({5: {"mean_half_width": 0.5}}, 0.01) is None
+def test_floor_requires_every_seed_to_clear_target_by_two_mc_se():
+    def table(widths, se=0.0002):
+        return {k: {"mean_half_width": w, "mc_se": se} for k, w in widths.items()}
+    clear = table({5: 0.02, 10: 0.0095, 20: 0.011, 40: 0.008, 60: 0.007})
+    assert floor_simulation.floor([clear]) == 40
+    marginal = table({5: 0.02, 10: 0.0095, 20: 0.011, 40: 0.0097, 60: 0.007})  # within 2 SE of target
+    assert floor_simulation.floor([clear, marginal]) == 60
+    assert floor_simulation.floor([table({5: 0.5})]) is None

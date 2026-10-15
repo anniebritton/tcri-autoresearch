@@ -8,9 +8,8 @@ No function here reads files or knows which partition its arrays came from.
 Sign convention: a paired difference is `first minus second` in Brier score, so a
 negative difference means the first forecast is better.
 
-Bootstrap draws are shared: every interval function draws cluster indices through
-`_draws`, in blocks of resamples, in the same order. The mean-based fast path and the
-general case-index path therefore see the same resamples for the same seed.
+Every interval function draws cluster indices through `_draws`, in blocks of
+resamples, so one seed gives one sequence of resamples everywhere.
 """
 
 from __future__ import annotations
@@ -119,28 +118,6 @@ def cluster_bootstrap_mean(
     return out
 
 
-def cluster_bootstrap(
-    statistic,
-    clusters: np.ndarray,
-    seed: int | np.random.SeedSequence = config.BOOTSTRAP_SEED,
-    n_resamples: int = config.BOOTSTRAP_RESAMPLES,
-) -> np.ndarray:
-    """Resampled values of `statistic(case_indices)`, resampling whole clusters.
-
-    For statistics that are not case means (average precision, ROC area). A cluster
-    drawn twice contributes its cases twice.
-    """
-    codes, n_clusters = _cluster_codes(clusters)
-    members = [np.flatnonzero(codes == c) for c in range(n_clusters)]
-    rng = np.random.default_rng(seed)
-    results = [
-        statistic(np.concatenate([members[c] for c in row]))
-        for _, drawn in _draws(n_clusters, rng, n_resamples)
-        for row in drawn
-    ]
-    return np.asarray(results, float)
-
-
 def paired_difference(
     p_a: np.ndarray,
     p_b: np.ndarray,
@@ -170,7 +147,6 @@ def difference_in_differences(
     seed: int = config.BOOTSTRAP_SEED,
     n_resamples: int = config.BOOTSTRAP_RESAMPLES,
     level: float = config.INTERVAL_LEVEL,
-    return_samples: bool = False,
 ) -> dict:
     """The primary estimand (RESEARCHPLAN.md, "Primary Estimand").
 
@@ -202,7 +178,7 @@ def difference_in_differences(
     samples_locked = cluster_bootstrap_mean(d_locked, locked["clusters"], seed_locked, n_resamples)
     samples = samples_locked - samples_val
     lower, upper = _interval(samples, level)
-    result = {
+    return {
         "estimand": float(d_locked.mean() - d_val.mean()),
         "lower": float(lower),
         "upper": float(upper),
@@ -211,9 +187,6 @@ def difference_in_differences(
         "selected_change": brier(locked["selected"], locked["y"]) - brier(validation["selected"], validation["y"]),
         "baseline_change": brier(locked["baseline"], locked["y"]) - brier(validation["baseline"], validation["y"]),
     }
-    if return_samples:
-        result["samples"] = {"validation": samples_val, "locked": samples_locked}
-    return result
 
 
 # ------------------------------------------------------------ breakdowns

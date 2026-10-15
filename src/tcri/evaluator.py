@@ -445,10 +445,17 @@ class Evaluator:
         """Fit a candidate on the given rows and return its probabilities on `target_x`.
 
         The same static check, bundle, and process or container boundary as
-        `score_candidate`; the target rows travel in the bundle's `val_x` slot, so the
-        candidate cannot tell which partition it is predicting. Used for final scoring
-        and the floor simulation, which need case-level predictions on the evaluator
-        side. Returns `(predictions, None)` or `(None, failure)`.
+        `score_candidate`. Used for final scoring and the floor simulation, which need
+        case-level predictions on the evaluator side. Returns `(predictions, None)` or
+        `(None, failure)`, predictions in the caller's row order.
+
+        Target rows are permuted with the same fixed seed as `shuffled_validation`
+        before they enter the bundle, and the predictions are un-permuted on return.
+        Callers pass rows sorted by cyclone and time, and in that order a candidate can
+        read a later case's intensity from the next row. On the validation partition
+        this reproduces `score_candidate`'s row order exactly. The permutation removes
+        row order as a case identifier; it does not hide which partition is being
+        predicted, which a candidate could still infer from the feature values.
         """
         rejection = static_check(candidate_path)
         if rejection is not None:
@@ -457,10 +464,11 @@ class Evaluator:
             )
         started = time.time()
         n_target = len(target_x)
+        order = np.random.default_rng(config.VALIDATION_SHUFFLE_SEED).permutation(n_target)
         with tempfile.TemporaryDirectory(prefix="tcri-candidate-") as workdir:
             work = Path(workdir)
             bundle = work / "data.npz"
-            np.savez(bundle, fit_x=fit_x, fit_y=fit_y, val_x=target_x,
+            np.savez(bundle, fit_x=fit_x, fit_y=fit_y, val_x=target_x[order],
                      feature_names=np.array(self.features, dtype=object))
             output = work / "predictions.npy"
             if isolation == "docker":
@@ -486,7 +494,9 @@ class Evaluator:
         check = self._score_predictions(predictions, np.zeros(n_target), time.time() - started)
         if check.status != "ok":
             return None, check
-        return predictions, None
+        restored = np.empty(n_target)
+        restored[order] = predictions
+        return restored, None
 
     @staticmethod
     def _run_in_process(

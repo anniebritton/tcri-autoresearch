@@ -1,95 +1,106 @@
 # Prospective Floor Simulation
 
-Run 2026-10-14 on the fitting partition (1982-2015) only.
+Run 2026-10-15 on the fitting partition (1982-2015) only.
 No validation, locked-test, or prospective case was read.
 Produced by `uv run python -m tcri.cli floor-simulation` with default settings, code in `src/tcri/floor_simulation.py`.
 
 ## Result
 
-* Expected cyclone-cluster 95 percent half-width on the paired Brier difference reaches the 0.01 target
-  (`PROSPECTIVE_TARGET_HALF_WIDTH`) and stays below it from **60 events** and from **50 physical cyclones**.
-* Written to `src/tcri/config.py` as `PROSPECTIVE_SIMULATED_MIN_EVENTS = 60` and `PROSPECTIVE_MIN_CYCLONES = 50`.
+* The expected cyclone-cluster 95 percent half-width on the paired Brier difference falls below the 0.01 target
+  (`PROSPECTIVE_TARGET_HALF_WIDTH`) by more than two Monte Carlo standard errors, under all three simulation seeds,
+  from **70 events** and from **45 physical cyclones**.
+* Written to `src/tcri/config.py` as `PROSPECTIVE_SIMULATED_MIN_EVENTS = 70` and `PROSPECTIVE_MIN_CYCLONES = 45`.
 * `PROSPECTIVE_MIN_EVENTS = 10` stays as the declared reporting convention.
-  At 10 events the expected half-width is about 0.026, more than twice the target, so 10 events supports counts and
+  At 10 events the expected half-width is about 0.019, nearly twice the target, so 10 events supports counts and
   data-path checks, not a skill claim.
-* A skill claim on the prospective test therefore needs at least 60 events, at least 50 cyclones,
+* A skill claim on the prospective test therefore needs at least 70 events, at least 45 cyclones,
   and an interval excluding zero.
   The post-freeze 2026 window is expected to fall well short of both floors.
+* The two floors are not redundant.
+  Subsamples reaching 70 events hold about 55 cyclones on average, and 45 cyclones hold about 58 events,
+  so either can bind in a given season.
 
 ## Method
 
 * **Forecasts.**
   The baseline candidate (`candidates/baseline.py`) is refitted once per fitting season with that season held out
-  (leave-one-season-out, 34 folds), through the evaluator's ordinary candidate process boundary
-  (`Evaluator.predict`).
+  (leave-one-season-out, 34 folds), through the evaluator's ordinary candidate boundary (`Evaluator.predict`),
+  which permutes target rows with a fixed seed so row order carries no case identity.
   Each held-out season is predicted by a model that never saw it.
 * **Reference.**
   The base-rate reference is recomputed per fold as the per-basin event frequency of the other 33 seasons,
   so the reference does not see the season it scores either.
 * **Quantity.**
   Paired Brier difference, baseline minus reference, on identical cases: the quantity a prospective skill claim tests.
-* **Event subsampling.**
-  For each k, a replicate takes physical cyclones in a fresh random order and stops at the first cyclone that brings the
-  event count to at least k, the way a season accumulates them.
-  Zero-event cyclones enter at their natural rate.
-* **Cyclone subsampling.**
-  For each n, a replicate draws n cyclones without replacement.
+* **Subsampling by season.**
+  Fitting seasons are drawn in random order without replacement.
+  Each drawn season contributes all its cyclones in chronological order of their first case,
+  and the subsample stops at the first cyclone that brings the event count to at least k, or at exactly n cyclones.
+  Within-season covariation, such as an active or a quiet year, is kept.
 * **Interval.**
   Cyclone-cluster percentile bootstrap, 95 percent, as frozen for the study, with 2,000 resamples per replicate
-  instead of 10,000; the reported quantity is a mean over 200 replicates, not one interval.
+  instead of 10,000; the reported quantity is a mean over 1,000 replicates, not one interval.
+* **Monte Carlo error.**
+  Each grid point reports the standard error of the mean half-width over its replicates.
+  The simulation runs under three seeds, `20261016`, `20261017`, and `20261018`.
 * **Floor rule.**
-  The smallest grid value from which every larger grid value also has mean half-width at or below 0.01.
-* Simulation seed `20261016`; 200 replicates per grid point.
+  The smallest grid value from which every larger grid value has mean half-width plus two Monte Carlo standard errors
+  below 0.01, under every seed.
+  An earlier 200-replicate, single-seed run that pooled cyclones across seasons gave 60 events and 50 cyclones;
+  60 events was within Monte Carlo error of the target and is superseded.
 
 ## Fitting-Period Sample
 
-* 20,086 cases, 1,366 events, 1,025 physical cyclones.
+* 20,086 cases, 1,366 events, 1,025 physical cyclones, 34 seasons.
 * Leave-one-season-out paired difference, baseline minus fold reference: -0.0078.
 
 ## Half-Width Against Events
 
-| Target k | Mean events | Mean cyclones | Mean cases | Mean half-width | 10th-90th percentile | Interval excludes zero |
-| --- | --- | --- | --- | --- | --- | --- |
-| 5 | 6.8 | 5.2 | 101 | 0.0181 | 0.0008-0.0440 | 0.34 |
-| 10 | 11.8 | 8.9 | 169 | 0.0256 | 0.0063-0.0540 | 0.20 |
-| 15 | 17.0 | 12.9 | 254 | 0.0205 | 0.0071-0.0394 | 0.20 |
-| 20 | 21.9 | 16.9 | 332 | 0.0172 | 0.0067-0.0293 | 0.18 |
-| 25 | 27.0 | 20.3 | 396 | 0.0157 | 0.0077-0.0257 | 0.20 |
-| 30 | 32.0 | 24.5 | 486 | 0.0131 | 0.0072-0.0211 | 0.16 |
-| 40 | 41.8 | 30.5 | 601 | 0.0124 | 0.0070-0.0195 | 0.28 |
-| 50 | 52.1 | 37.9 | 742 | 0.0116 | 0.0069-0.0176 | 0.36 |
-| 60 | 61.9 | 47.5 | 930 | 0.0099 | 0.0058-0.0149 | 0.33 |
-| 70 | 71.8 | 52.8 | 1,047 | 0.0093 | 0.0059-0.0133 | 0.43 |
-| 80 | 82.3 | 60.7 | 1,188 | 0.0090 | 0.0061-0.0129 | 0.50 |
-| 100 | 101.8 | 75.4 | 1,471 | 0.0082 | 0.0059-0.0112 | 0.65 |
-| 125 | 126.8 | 94.4 | 1,850 | 0.0073 | 0.0051-0.0102 | 0.72 |
-| 150 | 151.9 | 114.8 | 2,235 | 0.0066 | 0.0049-0.0084 | 0.83 |
-| 200 | 201.9 | 153.2 | 2,993 | 0.0056 | 0.0043-0.0072 | 0.91 |
-| 250 | 251.8 | 187.8 | 3,677 | 0.0051 | 0.0041-0.0061 | 0.96 |
-| 300 | 302.0 | 227.2 | 4,450 | 0.0045 | 0.0037-0.0054 | 0.99 |
+Mean half-width with its Monte Carlo standard error under each seed; the other columns are from the first seed.
+
+| Target k | Seed 1 | Seed 2 | Seed 3 | Mean events | Mean cyclones | Mean seasons | 10th-90th percentile | Excludes zero |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 5 | 0.0165 ± 0.0005 | 0.0153 ± 0.0004 | 0.0154 ± 0.0004 | 6.8 | 6.2 | 1.00 | 0.0025-0.0398 | 0.40 |
+| 10 | 0.0183 ± 0.0004 | 0.0188 ± 0.0004 | 0.0190 ± 0.0004 | 12.3 | 10.7 | 1.00 | 0.0072-0.0358 | 0.18 |
+| 15 | 0.0164 ± 0.0003 | 0.0161 ± 0.0003 | 0.0165 ± 0.0003 | 16.9 | 13.6 | 1.03 | 0.0069-0.0258 | 0.22 |
+| 20 | 0.0147 ± 0.0002 | 0.0151 ± 0.0002 | 0.0151 ± 0.0003 | 22.2 | 17.4 | 1.02 | 0.0052-0.0255 | 0.22 |
+| 25 | 0.0129 ± 0.0002 | 0.0127 ± 0.0002 | 0.0131 ± 0.0002 | 26.5 | 20.6 | 1.05 | 0.0058-0.0201 | 0.18 |
+| 30 | 0.0126 ± 0.0002 | 0.0128 ± 0.0002 | 0.0127 ± 0.0002 | 32.0 | 23.8 | 1.11 | 0.0053-0.0213 | 0.23 |
+| 40 | 0.0107 ± 0.0002 | 0.0109 ± 0.0002 | 0.0112 ± 0.0002 | 42.3 | 32.2 | 1.55 | 0.0046-0.0160 | 0.34 |
+| 50 | 0.0105 ± 0.0001 | 0.0103 ± 0.0001 | 0.0103 ± 0.0001 | 51.8 | 39.6 | 1.79 | 0.0061-0.0150 | 0.35 |
+| 60 | 0.0097 ± 0.0001 | 0.0095 ± 0.0001 | 0.0098 ± 0.0001 | 62.0 | 46.9 | 2.02 | 0.0058-0.0140 | 0.42 |
+| 70 | 0.0091 ± 0.0001 | 0.0089 ± 0.0001 | 0.0089 ± 0.0001 | 72.0 | 54.8 | 2.28 | 0.0055-0.0128 | 0.45 |
+| 80 | 0.0085 ± 0.0001 | 0.0083 ± 0.0001 | 0.0084 ± 0.0001 | 81.9 | 61.8 | 2.49 | 0.0051-0.0117 | 0.54 |
+| 90 | 0.0081 ± 0.0001 | 0.0080 ± 0.0001 | 0.0081 ± 0.0001 | 92.1 | 69.3 | 2.79 | 0.0052-0.0108 | 0.56 |
+| 100 | 0.0075 ± 0.0001 | 0.0075 ± 0.0001 | 0.0076 ± 0.0001 | 102.0 | 77.5 | 3.03 | 0.0050-0.0101 | 0.60 |
+| 120 | 0.0071 ± 0.0001 | 0.0069 ± 0.0001 | 0.0070 ± 0.0001 | 122.0 | 91.7 | 3.51 | 0.0049-0.0096 | 0.68 |
+| 150 | 0.0063 ± 0.0001 | 0.0062 ± 0.0001 | 0.0064 ± 0.0001 | 152.1 | 114.5 | 4.24 | 0.0045-0.0083 | 0.80 |
+| 200 | 0.0055 ± 0.0000 | 0.0055 ± 0.0000 | 0.0055 ± 0.0000 | 202.0 | 151.6 | 5.47 | 0.0042-0.0071 | 0.93 |
+| 300 | 0.0045 ± 0.0000 | 0.0046 ± 0.0000 | 0.0045 ± 0.0000 | 301.9 | 226.9 | 7.96 | 0.0036-0.0056 | 0.99 |
+
+At 60 events seed 3 gives 0.00980 ± 0.00012, within two standard errors of the target, which is why the floor is 70.
+The 110, 130, 140, 175, and 250 grid points are in the JSON output and continue the same decline.
 
 ## Half-Width Against Cyclones
 
-| Cyclones | Mean events | Mean cases | Mean half-width | 10th-90th percentile | Interval excludes zero |
-| --- | --- | --- | --- | --- | --- |
-| 5 | 6.9 | 99 | 0.0214 | 0.0042-0.0498 | 0.20 |
-| 10 | 12.7 | 192 | 0.0172 | 0.0057-0.0316 | 0.17 |
-| 15 | 19.6 | 291 | 0.0157 | 0.0067-0.0264 | 0.18 |
-| 20 | 26.8 | 394 | 0.0133 | 0.0068-0.0225 | 0.21 |
-| 25 | 33.9 | 496 | 0.0124 | 0.0064-0.0193 | 0.27 |
-| 30 | 40.3 | 599 | 0.0118 | 0.0068-0.0167 | 0.31 |
-| 40 | 53.2 | 776 | 0.0105 | 0.0062-0.0146 | 0.34 |
-| 50 | 68.1 | 990 | 0.0095 | 0.0057-0.0130 | 0.44 |
-| 60 | 81.6 | 1,173 | 0.0087 | 0.0062-0.0116 | 0.49 |
-| 80 | 108.4 | 1,569 | 0.0077 | 0.0057-0.0098 | 0.65 |
-| 100 | 131.9 | 1,955 | 0.0067 | 0.0051-0.0083 | 0.66 |
-| 125 | 167.3 | 2,443 | 0.0060 | 0.0047-0.0073 | 0.82 |
-| 150 | 199.3 | 2,952 | 0.0055 | 0.0045-0.0067 | 0.87 |
-| 200 | 266.6 | 3,923 | 0.0048 | 0.0040-0.0056 | 0.92 |
-| 250 | 334.1 | 4,900 | 0.0044 | 0.0038-0.0050 | 0.99 |
-| 300 | 402.9 | 5,888 | 0.0040 | 0.0035-0.0045 | 1.00 |
+| Cyclones | Seed 1 | Seed 2 | Seed 3 | Mean events | Mean seasons | 10th-90th percentile | Excludes zero |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 5 | 0.0178 ± 0.0004 | 0.0174 ± 0.0004 | 0.0175 ± 0.0004 | 5.4 | 1.00 | 0.0035-0.0434 | 0.33 |
+| 10 | 0.0144 ± 0.0003 | 0.0145 ± 0.0003 | 0.0139 ± 0.0003 | 10.9 | 1.00 | 0.0046-0.0283 | 0.33 |
+| 20 | 0.0127 ± 0.0002 | 0.0130 ± 0.0002 | 0.0127 ± 0.0002 | 26.4 | 1.00 | 0.0057-0.0215 | 0.29 |
+| 30 | 0.0116 ± 0.0002 | 0.0115 ± 0.0002 | 0.0115 ± 0.0002 | 40.3 | 1.40 | 0.0052-0.0208 | 0.29 |
+| 35 | 0.0105 ± 0.0001 | 0.0106 ± 0.0001 | 0.0105 ± 0.0001 | 45.5 | 1.85 | 0.0052-0.0151 | 0.29 |
+| 40 | 0.0100 ± 0.0001 | 0.0097 ± 0.0001 | 0.0101 ± 0.0001 | 51.5 | 1.98 | 0.0054-0.0147 | 0.36 |
+| 45 | 0.0093 ± 0.0001 | 0.0093 ± 0.0001 | 0.0095 ± 0.0001 | 58.4 | 2.00 | 0.0056-0.0136 | 0.39 |
+| 50 | 0.0089 ± 0.0001 | 0.0090 ± 0.0001 | 0.0089 ± 0.0001 | 65.1 | 2.04 | 0.0056-0.0121 | 0.42 |
+| 60 | 0.0083 ± 0.0001 | 0.0083 ± 0.0001 | 0.0083 ± 0.0001 | 78.9 | 2.46 | 0.0051-0.0120 | 0.47 |
+| 80 | 0.0073 ± 0.0001 | 0.0072 ± 0.0001 | 0.0071 ± 0.0001 | 106.3 | 3.08 | 0.0051-0.0099 | 0.61 |
+| 100 | 0.0065 ± 0.0001 | 0.0066 ± 0.0001 | 0.0066 ± 0.0001 | 131.0 | 3.88 | 0.0048-0.0085 | 0.68 |
+| 150 | 0.0055 ± 0.0000 | 0.0055 ± 0.0000 | 0.0055 ± 0.0000 | 199.7 | 5.46 | 0.0042-0.0069 | 0.86 |
+| 200 | 0.0048 ± 0.0000 | 0.0048 ± 0.0000 | 0.0048 ± 0.0000 | 265.5 | 7.12 | 0.0038-0.0058 | 0.96 |
+| 300 | 0.0039 ± 0.0000 | 0.0039 ± 0.0000 | 0.0039 ± 0.0000 | 398.1 | 10.45 | 0.0033-0.0045 | 1.00 |
 
-The "interval excludes zero" column is the fraction of replicates whose interval excludes zero.
+The "excludes zero" column is the fraction of replicates whose interval excludes zero.
 It is a rough power figure for an effect of the fitting-period size, not a property of the floors.
 
 ## Limits
@@ -98,13 +109,16 @@ It is a rough power figure for an effect of the fitting-period size, not a prope
   At k = 5 the mean half-width is lower than at k = 10, and its 10th percentile is near zero.
   With a handful of cyclones the cluster bootstrap cannot express between-cyclone variation,
   which is the few-clusters failure Cameron et al. (2008) describe.
-  The floor rule requires the half-width to stay below target at every larger grid value, so this artifact cannot set a floor.
+  The floor rule requires every larger grid value to clear the target, so this artifact cannot set a floor.
 * **One candidate.**
   The baseline's spread stands in for the selected candidates'.
   A sharper candidate can have larger per-case loss differences against the reference and may need more events.
+* **Whole seasons, not late seasons.**
+  A drawn season contributes cyclones from its start; the 2026 post-freeze window holds only late-season storms,
+  whose event mix may differ.
 * **Fitting-period climate and data vintage.**
-  The 1982-2015 developmental record, pooled over both basins, may differ from a 2026 late-season sample dominated by
-  one basin and scored on real-time `lsdiag` predictors.
+  The 1982-2015 developmental record, pooled over both basins, may differ from a 2026 sample dominated by one basin
+  and scored on real-time `lsdiag` predictors.
 * **Grid resolution.**
   The floors are grid points, so the true crossing lies between the previous grid point and the reported one
-  (50-60 events, 40-50 cyclones).
+  (60-70 events, 40-45 cyclones).
