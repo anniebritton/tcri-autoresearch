@@ -326,6 +326,18 @@ class Evaluator:
         meta = subset[["physical_id", "atcf_id", "init_iso", "season", "basin"]].reset_index(drop=True)
         return features, labels, meta
 
+    def labels_at(self, partition: str, threshold_kt: int) -> np.ndarray:
+        """Outcome labels for a partition at a sensitivity threshold, in `matrices` order.
+
+        Used only to rescore frozen final candidates; fitting always uses the primary
+        30 kt labels. The locked-partition rule applies exactly as in `matrices`.
+        """
+        if partition in config.LOCKED_PARTITIONS and not self.allow_locked:
+            raise LockedPartitionError(f"partition {partition!r} is locked")
+        subset = self.frame[self.frame["partition"] == partition]
+        delta = subset["delta_vmax_kt"].to_numpy(dtype=np.float64)
+        return (delta >= threshold_kt).astype(np.float64)
+
     def shuffled_validation(self) -> tuple[np.ndarray, np.ndarray]:
         """Validation features in a fixed random order, with the matching labels.
 

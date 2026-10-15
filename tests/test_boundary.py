@@ -310,3 +310,18 @@ def test_static_check_allows_slashes_in_docstrings_only(tmp_path):
     path = tmp_path / "path.py"
     path.write_text('"""Doc."""\nP = "agu-26/data/derived/cases.parquet"\n')
     assert static_check(path) is not None
+
+
+def test_sensitivity_labels_nest_and_respect_the_lock():
+    """25 kt events include all 30 kt events, which include all 35 kt events; locked data stays locked."""
+    from tcri.evaluator import Evaluator, LockedPartitionError
+
+    evaluator = Evaluator()
+    evaluator.prepare()
+    _, primary, _ = evaluator.matrices("fit")
+    low = evaluator.labels_at("fit", 25)
+    high = evaluator.labels_at("fit", 35)
+    assert np.array_equal(evaluator.labels_at("fit", 30), primary)
+    assert np.all(low >= primary) and np.all(primary >= high)
+    with pytest.raises(LockedPartitionError):
+        evaluator.labels_at("locked_test", 25)

@@ -51,6 +51,12 @@ OPEN_PARTITIONS = frozenset({"fit", "validation"})
 # Target definition: probability that maximum sustained wind rises by at least this
 # many knots over the following outcome window.
 RI_THRESHOLD_KT = 30
+
+# Sensitivity thresholds for scoring final candidates. Best-track intensity carries
+# roughly 8-14 kt of uncertainty per fix (Landsea & Franklin 2013), large against a
+# 30 kt difference. Candidates are fitted on the 30 kt labels only; these change
+# nothing but the scoring labels.
+SENSITIVITY_THRESHOLDS_KT = (25, 35)
 OUTCOME_WINDOW_H = 24
 
 # Synoptic initialization hours.
