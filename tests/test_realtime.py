@@ -312,3 +312,16 @@ def test_full_season_2026_scores_through_final_scoring(tmp_path, at_sea, monkeyp
                                        "full_season_2026", n_resamples=10)
     assert record["failures"] == {} and record["partition"] == "full_season_2026"
     assert [r["event"] for r in final_scoring._read_jsonl(final_scoring.ledger_path())][-1] == "final_scoring_completed"
+    # Floors are in the locked output, and the full season is descriptive whatever its counts.
+    floors = record["prospective_floors"]
+    assert floors["descriptive_only"] and "not prospective" in floors["reason"]
+    assert set(floors["floors"]) == {"min_events_declared", "min_events_simulated", "min_cyclones"}
+    claim = record["results"]["30kt"]["copy"]["skill_claim_vs_reference"]
+    assert claim["satisfied"] is False and claim["descriptive_only"] is True
+    # One season: every jackknife is null with a reason, never NaN.
+    for threshold in record["results"].values():
+        for entry in threshold.values():
+            for key in ("jackknife_vs_reference", "jackknife_vs_baseline"):
+                if key in entry:
+                    json.dumps(entry[key], allow_nan=False)
+                    assert entry[key]["jackknife_se"] is None and entry[key]["reason"]

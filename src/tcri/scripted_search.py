@@ -21,7 +21,9 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from tcri import nulls
-from tcri.agent_loop import code_sha256, kept_code, read_log, refuse_unless_resuming, restore_ladder
+from tcri.agent_loop import (
+    code_sha256, kept_code, read_log, refuse_unless_resuming, restore_ladder, save_ladder_best,
+)
 from tcri.evaluator import Evaluator, Ladder
 
 SEED = 20260819
@@ -122,6 +124,7 @@ class Query:
     ladder_improved: bool = False
     null_replicate: int | None = None
     code_sha256: str = ""
+    ladder_losses_sha256: str = ""
 
 
 def sample_params(rng: random.Random) -> dict:
@@ -140,7 +143,7 @@ def run(
 
     A workdir that already holds a log is refused unless `resume` is set. Resuming
     replays the seeded draws against the logged parameters, checks every kept candidate
-    against its logged hash, and rescores the Ladder best to restore the Ladder.
+    against its logged hash, and restores the Ladder from the best's stored case losses.
     """
     evaluator = evaluator or Evaluator()
     log_path = workdir / "scripted_search.jsonl"
@@ -166,8 +169,7 @@ def run(
     improved = [q for q in results if q.ladder_improved]
     if improved:
         best = improved[-1]
-        restore_ladder(ladder, evaluator, workdir / f"candidate_{best.index:04d}.py", best.score, best.released,
-                       timeout_seconds, isolation)
+        restore_ladder(ladder, workdir, best.index, best.ladder_losses_sha256, best.score, best.released)
     with log_path.open("a") as log:
         for index in range(len(results), budget):
             # The same stopping rule as the agent arm, so arms differ only in how they search.
@@ -197,6 +199,8 @@ def run(
                 null_replicate=evaluator.null_replicate,
                 code_sha256=code_sha256(code),
             )
+            if query.ladder_improved:
+                query.ladder_losses_sha256 = save_ladder_best(workdir, index, ladder.best_losses)
             results.append(query)
             log.write(json.dumps(asdict(query)) + "\n")
             log.flush()

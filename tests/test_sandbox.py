@@ -422,7 +422,8 @@ def test_run_stops_after_consecutive_session_failures(tmp_path):
         def prepare(self):
             pass
 
-    attempts = agent_loop.run(10, tmp_path, backend=Failing(), evaluator=NoEvaluator(), max_consecutive_failures=3)
+    attempts = agent_loop.run(10, tmp_path, backend=Failing(), evaluator=NoEvaluator(), max_consecutive_failures=3,
+                             isolation="process")
     assert len(attempts) == 3
     assert json.loads((tmp_path / "stopped.json").read_text())["stopped_at_index"] == 3
 
@@ -447,6 +448,6 @@ def test_run_stops_after_patience_rounds_without_ladder_improvement(tmp_path):
 
             return CandidateResult(status="ok", score=0.06, wall_seconds=0.0, case_losses=np.full(50, 0.06))
 
-    attempts = agent_loop.run(20, tmp_path, backend=Stub(), evaluator=FlatEvaluator(), patience=5)
+    attempts = agent_loop.run(20, tmp_path, backend=Stub(), evaluator=FlatEvaluator(), patience=5, isolation="process")
     assert len(attempts) == 6, "round 0 raises the Ladder; five flat rounds follow, then the run stops"
     assert json.loads((tmp_path / "stopped.json").read_text())["stopped_at_index"] == 6

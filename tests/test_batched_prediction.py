@@ -174,17 +174,26 @@ def test_a_model_that_cannot_be_pickled_fails_at_fit(tmp_path):
     assert "pickle" in result.stderr_tail.lower()
 
 
-def test_a_rewritten_model_pickle_reaches_no_later_batch(monkeypatch):
+def test_a_rewritten_model_pickle_reaches_no_later_batch(tmp_path, monkeypatch):
     """Review finding: every predict process loaded one shared model.pkl, which a candidate could rewrite."""
+    import tempfile
+
     from tcri import evaluator as evaluator_module
 
     monkeypatch.setattr(evaluator_module, "static_check", lambda path: None)
+    # The candidate writes `../model.pkl`; a private temp root shows where that lands.
+    root = tmp_path / "tmp"
+    root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(root))
     evaluator = _evaluator()
     fit_x, fit_y, _ = evaluator.matrices("fit")
     val_x, _, meta = evaluator.matrices("validation")
     p, failure = evaluator.predict(MODEL_WRITE, fit_x, fit_y, val_x, meta["physical_id"].to_numpy())
     assert failure is None
     assert np.all(p == 0.01), "a later batch loaded a model rewritten by an earlier one"
+    # Batch directories sit in a per-scoring parent that is deleted with the scoring,
+    # so a file written through `..` does not outlive it.
+    assert list(root.iterdir()) == []
 
 
 @pytest.mark.parametrize("source", [

@@ -19,6 +19,7 @@ one.
 from __future__ import annotations
 
 import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -158,10 +159,18 @@ class HeadlessBackend:
 
             transcripts = self.run_dir / "transcripts"
             transcripts.mkdir(parents=True, exist_ok=True)
-            transcript_path = transcripts / f"transcript_{index:04d}.jsonl"
-            transcript_path.write_text(session.stdout)
+            # A session interrupted before its record leaves a transcript at this index,
+            # and the resumed run repeats the index. That transcript is the only record
+            # of what the first session did, so the repeat's files take a suffix instead.
+            suffix = ""
+            if (transcripts / f"transcript_{index:04d}.jsonl").exists() or (transcripts / f"stderr_{index:04d}.txt").exists():
+                suffix = "-resumed-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            transcript_path = transcripts / f"transcript_{index:04d}{suffix}.jsonl"
+            with transcript_path.open("x") as handle:
+                handle.write(session.stdout)
             if session.stderr:
-                (transcripts / f"stderr_{index:04d}.txt").write_text(session.stderr)
+                with (transcripts / f"stderr_{index:04d}{suffix}.txt").open("x") as handle:
+                    handle.write(session.stderr)
 
             events = transcript_audit.parse_events(session.stdout)
             audit = transcript_audit.audit(events)

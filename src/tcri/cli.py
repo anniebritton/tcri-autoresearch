@@ -109,6 +109,9 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
         "contract_sha256": hashlib.sha256(getattr(backend, "contract", "").encode()).hexdigest(),
         "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    manifests = loop_module.read_log(workdir / "manifests.jsonl")
+    if args.resume and manifests:
+        loop_module.check_resume_manifest(manifests[0], manifest)
     with (workdir / "manifests.jsonl").open("a") as handle:
         handle.write(json.dumps(manifest, sort_keys=True) + "\n")
     attempts = loop_module.run(
@@ -198,7 +201,8 @@ def cmd_score_final(args: argparse.Namespace) -> None:
             final_scoring.check_locked(candidates, args.partition, args.fit_variant, label_set, out_dir)
         evaluator = Evaluator(allow_locked=locked, unlock_reason=args.unlock_reason if locked else None,
                               null_replicate=null)
-        evaluator.prepare()
+        # `score_final` prepares the case table inside its refusal handler, so a failed
+        # preparation after the unlock is recorded as a refusal, not left unaccounted.
         return final_scoring.score_final(
             evaluator, candidates, args.partition, fit_variant=args.fit_variant, out_dir=out_dir,
         )

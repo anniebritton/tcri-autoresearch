@@ -232,7 +232,8 @@ The candidate contract is now two functions, `fit(fit_x, fit_y, feature_names)` 
 The evaluator fits once in one process, then predicts target cases in batches that each hold at most one case per physical cyclone, every batch in a fresh process with its own copy of the model.
 Only the runner container keeps each batch from every other batch's files.
 A second review on 2026-10-15 showed that on the host a candidate could pass rows between batches through files written beside its batch directory, or by rewriting the one model pickle every batch loaded: a candidate that fitted only a constant reached 0.0625 on validation that way.
-The process path now gives each batch its own temporary directory and model copy, the static check rejects file writers and readers imported by name (`from numpy import load`), and every reported result, agent loop, scripted arm, and final scoring on every partition, is scored in the container.
+The process path now gives each batch its own temporary directory and model copy inside a private parent directory that is deleted after each scoring, the static check rejects the listed reader and writer names also when imported by name (`from numpy import load`), and every reported result, agent loop, scripted arm, and final scoring on every partition, is scored in the container.
+On the process path, batches of one scoring can still share files through that parent, and writers the static check does not list, such as `shelve`, remain open; the container is the only boundary.
 A malformed prediction file, such as a zip archive left where `predictions.npy` belongs, is now the candidate's recorded failure instead of an uncaught exception.
 Each cyclone's cases go to a random subset of the batches, so batch sizes are roughly equal and a small batch does not reveal that its members belong to long-lived storms.
 The cyclone grouping stays on the evaluator side.

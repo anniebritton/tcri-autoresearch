@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tcri import analysis, cli, config, final_scoring
+from tcri import analysis, cli, config, final_scoring, shipsrii
 from tcri.evaluator import Evaluator, LockedPartitionError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "final_scoring"
@@ -79,6 +79,29 @@ class SyntheticEvaluator(Evaluator):
 def process_isolation(monkeypatch):
     """The production code, minus containers: tests score in subprocesses."""
     monkeypatch.setattr(final_scoring, "ISOLATION", "process")
+
+
+@pytest.fixture(autouse=True)
+def synthetic_shipsrii(tmp_path, monkeypatch):
+    """A matched SHIPS-RII table for the synthetic cases, in the real table's columns.
+
+    Every fifth case has no usable probability, and storm AL01 of 2016 is matched to an
+    eastern-Pacific file, as Bonnie 2022 and Otto 2016 are in the archive.
+    """
+    frame = SyntheticEvaluator().prepare()
+    cases = frame[frame["partition"].isin(["validation", "locked_test"])].reset_index(drop=True)
+    usable = cases.index % 5 != 0
+    table = cases[["atcf_id", "physical_id", "basin", "season", "init_iso", "partition"]].assign(
+        stem=cases["atcf_id"] + cases["init_iso"],
+        status=np.where(usable, "ok", "missing_probability"),
+        rii_30_24=np.where(usable, 0.2, np.nan),
+        file_basin=np.where(cases["atcf_id"] == "AL012016", "EP", cases["basin"]),
+        match_method=np.where(cases["atcf_id"] == "AL012016", "physical_id", "atcf_id"),
+    )
+    path = tmp_path / "shipsrii_matched.parquet"
+    table.to_parquet(path, index=False)
+    monkeypatch.setattr(shipsrii, "MATCHED_TABLE", path)
+    return table
 
 
 def _open() -> SyntheticEvaluator:
@@ -325,8 +348,12 @@ def test_modern_and_full_fits_carry_separate_ledger_keys(tmp_path, monkeypatch):
     candidates = _candidates(tmp_path)
     _score(evaluator, candidates, "locked_test", fit_variant="full")
     _score(evaluator, candidates, "locked_test", fit_variant="modern")
-    with pytest.raises(final_scoring.AlreadyScoredError):
+    # The baseline cannot fit the modern era's one-class labels, so the second modern
+    # session is refused for the failed baseline before it reaches the repeat check.
+    with pytest.raises((final_scoring.AlreadyScoredError, final_scoring.LedgerError)):
         _score(evaluator, candidates, "locked_test", fit_variant="modern")
+    started = {(r["candidate"], r["fit_variant"]) for r in _ledger() if r["event"] == "final_scoring_started"}
+    assert {("baseline", "full"), ("agent_run1", "full"), ("baseline", "modern")} <= started
 
 
 def test_baseline_is_scored_once_and_reused_by_later_arms(tmp_path, monkeypatch):
@@ -621,3 +648,160 @@ def test_primary_estimand_refuses_a_half_scored_outside_the_container(tmp_path, 
     monkeypatch.setattr(final_scoring, "ISOLATION", "docker")
     with pytest.raises(ValueError, match="isolation"):
         final_scoring.primary_estimand(val, locked, n_resamples=20)
+
+
+def test_reconciliation_checks_outputs_in_every_directory_the_ledger_names(tmp_path):
+    """Review finding: only the default output directory was checked."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    _stray_unlocks("2026-10-15T03:00:00Z")
+    (elsewhere / "locked_test-full-real-Y.json").write_text(json.dumps({"unlock_utc": "2026-10-15T03:00:00Z"}))
+    final_scoring._append({"event": "final_scoring_started", "output": str(elsewhere / "locked_test-full-real-Y")})
+    with pytest.raises(final_scoring.LedgerError, match="it scored"):
+        final_scoring.reconcile_audit("2026-10-15T03:00:00Z", "claims it scored nothing")
+
+
+# ------------------------------------------------- locked-session hardening
+
+
+def test_a_failed_baseline_stops_the_session_and_leaves_candidate_keys_unused(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    record = _score(evaluator, {"baseline": FAILING_CANDIDATE, "agent_run1": MEAN_CANDIDATE}, "locked_test")
+    assert record["failures"]["agent_run1"]["status"] == "not_scored_baseline_failed"
+    events = _ledger()
+    started = [r["candidate"] for r in events if r["event"] == "final_scoring_started"]
+    assert started == ["baseline"], "a candidate's one locked scoring was spent on an undefined comparison"
+    assert events[-1]["event"] == "final_scoring_completed"
+
+
+def test_predictions_are_on_disk_before_analysis_runs(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("analysis failed")
+
+    monkeypatch.setattr(analysis, "summary", broken)
+    out = tmp_path / "out"
+    with pytest.raises(RuntimeError, match="analysis failed"):
+        _score(evaluator, _candidates(tmp_path), "locked_test", out_dir=out)
+    (npz,) = out.glob("*.npz")
+    data = np.load(npz)
+    assert {"pred_baseline", "pred_agent_run1", "labels_30kt"} <= set(data.files)
+    assert not list(out.glob("*.json"))
+    assert _ledger()[-1]["event"] == "final_scoring_aborted"
+
+
+def test_a_preparation_failure_after_the_unlock_is_a_refusal(tmp_path, monkeypatch):
+    """Review finding: `prepare` ran outside the refusal handler, leaving the unlock unaccounted."""
+
+    class Broken(SyntheticEvaluator):
+        def prepare(self):
+            raise AssertionError("seeded defect")
+
+    monkeypatch.setenv(config.UNLOCK_ENV_VAR, "test: synthetic data only")
+    evaluator = Broken(allow_locked=True, unlock_reason="test")
+    with pytest.raises(AssertionError, match="seeded defect"):
+        _score(evaluator, _candidates(tmp_path), "locked_test")
+    assert [r["event"] for r in _ledger()] == ["final_scoring_refused"]
+    assert final_scoring.unaccounted_unlocks() == []
+
+
+def test_a_refusal_after_locked_rows_were_read_leaves_the_unlock_unaccounted(tmp_path, monkeypatch):
+    """Review finding: a script could read locked arrays, then have a refusal account for its unlock."""
+    evaluator = _unlocked(monkeypatch)
+    evaluator.matrices("locked_test")
+    with pytest.raises(LockedPartitionError, match="inside the repository"):
+        _score(evaluator, _candidates(tmp_path), "locked_test", out_dir=config.REPO_ROOT / "tmp-out")
+    (event,) = _ledger()
+    assert event["event"] == "final_scoring_refused" and "unlock_utc" not in event
+    assert event["unaccounted_unlock_utc"] == evaluator.unlock_utc
+    assert event["locked_reads_before_session"] == 1
+    assert [r["utc"] for r in final_scoring.unaccounted_unlocks()] == [evaluator.unlock_utc]
+
+
+def test_a_refusal_without_prior_locked_reads_accounts_for_the_unlock(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    with pytest.raises(LockedPartitionError):
+        _score(evaluator, _candidates(tmp_path), "locked_test", out_dir=config.REPO_ROOT / "tmp-out")
+    (event,) = _ledger()
+    assert event["unlock_utc"] == evaluator.unlock_utc and event["locked_reads_before_session"] == 0
+    assert final_scoring.unaccounted_unlocks() == []
+
+
+# ------------------------------------------------------ SHIPS-RII reference
+
+
+def test_validation_reports_the_shipsrii_comparison_on_the_matched_subset(tmp_path, synthetic_shipsrii):
+    record = _score(_open(), _candidates(tmp_path), "validation")
+    data = np.load(record["output"] + ".npz")
+    rii, y = data["shipsrii"], data["labels_30kt"]
+    matched = np.isfinite(rii)
+    assert 0 < matched.sum() < len(rii)
+
+    block = record["shipsrii_reference"]
+    assert block["coverage"] == pytest.approx(matched.mean())
+    assert block["matched_subset"]["n_cases"] == int(matched.sum())
+    assert block["matched_subset"]["event_rate"] == pytest.approx(y[matched].mean())
+    assert block["full_partition"]["event_rate"] == pytest.approx(y.mean())
+    assert set(block["coverage_by_basin"]) == {"AL", "EP"}
+
+    # Bonnie 2022 / Otto 2016 analogue: listed, counted under the case basin.
+    flagged = block["cross_basin_cases"]
+    assert flagged["n_cases"] == int((data["shipsrii_cross_basin"]).sum()) > 0
+    assert {c["atcf_id"] for c in flagged["cases"]} == {"AL012016"}
+    assert all(c["basin"] == "AL" and c["file_basin"] == "EP" for c in flagged["cases"])
+    in_subset = data["shipsrii_cross_basin"] & matched
+    assert flagged["n_in_matched_subset"] == int(in_subset.sum()) > 0
+    assert int((data["shipsrii_cross_basin"] & ~matched).sum()) > 0, "an unusable cross-basin file is still listed"
+
+    for name in ("baseline", "agent_run1"):
+        comparison = record["results"]["30kt"][name]["vs_shipsrii"]
+        p = data[f"pred_{name}"]
+        expected = analysis.paired_difference(p[matched], rii[matched], y[matched], data["clusters"][matched],
+                                              n_resamples=20)
+        assert comparison["pooled"] == pytest.approx(expected)
+        assert set(comparison) == {"pooled", "AL", "EP"}
+        assert "vs_shipsrii" not in record["results"]["25kt"][name], "SHIPS-RII is a 30 kt probability only"
+    json.loads(Path(record["output"] + ".json").read_text(), parse_constant=pytest.fail)
+
+
+def test_a_stale_matched_table_is_refused(tmp_path, synthetic_shipsrii):
+    synthetic_shipsrii.iloc[1:].to_parquet(shipsrii.MATCHED_TABLE, index=False)
+    with pytest.raises(ValueError, match="rii-coverage"):
+        _score(_open(), _candidates(tmp_path), "validation")
+
+
+def test_null_labels_carry_no_shipsrii_comparison(tmp_path):
+    evaluator = SyntheticEvaluator(null_replicate=0)
+    evaluator.prepare()
+    record = _score(evaluator, _candidates(tmp_path), "validation")
+    assert "shipsrii_reference" not in record
+    assert "vs_shipsrii" not in record["results"]["30kt"]["agent_run1"]
+
+
+# --------------------------------------------------------- prospective floors
+
+
+@pytest.mark.parametrize("events, cyclones, upper, satisfied", [
+    (80, 50, -0.01, True),
+    (80, 50, 0.01, False),  # interval includes zero
+    (40, 50, -0.01, False),  # above the declared 10 but below the simulated event floor
+    (80, 30, -0.01, False),  # below the cyclone floor
+])
+def test_the_skill_claim_rule_needs_every_floor_and_a_favorable_interval(events, cyclones, upper, satisfied):
+    y = np.r_[np.ones(events), np.zeros(200)]
+    clusters = np.arange(len(y)) % cyclones
+    floors = final_scoring.floor_counts(y, clusters, "prospective")
+    assert (floors["n_events"], floors["n_cyclones"]) == (events, cyclones)
+    pooled = {"n_events": events, "n_cyclones": cyclones, "lower": upper - 0.02, "upper": upper}
+    claim = final_scoring.skill_claim(pooled, floors, "prospective")
+    assert claim["satisfied"] is satisfied
+    assert claim["descriptive_only"] is not floors["counts_met"]
+    full = final_scoring.floor_counts(y, clusters, "full_season_2026")
+    assert full["descriptive_only"] and not final_scoring.skill_claim(pooled, full, "full_season_2026")["satisfied"]
+
+
+def test_jackknife_with_one_season_is_null_with_a_reason():
+    out = analysis.leave_one_season_out(np.full(4, 0.2), np.full(4, 0.1), np.array([0, 1, 0, 1]), np.full(4, 2026))
+    assert out["jackknife_se"] is None and out["leave_out"] is None and "season" in out["reason"]
+    json.dumps(out, allow_nan=False)

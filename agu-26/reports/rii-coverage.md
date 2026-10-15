@@ -134,6 +134,19 @@ It is not like for like in two respects, both fixed in the protocol:
 
 Later analysis reports the matched subset's event rate beside the full population's; that comparison is not made here.
 
+## Use In Final Scoring
+
+`tcri score-final` on `validation` or `locked_test` with real labels reads this match table through `shipsrii.aligned` and reports, at 30 kt only:
+
+* each candidate's and the baseline's paired Brier difference against SHIPS-RII on the cases with status `ok`, pooled and by case basin, with cyclone-cluster intervals (`vs_shipsrii`);
+* the matched subset's case, cyclone, and event counts and event rate beside the full partition's, coverage overall and by basin and season, and the reference's own Brier score on the subset (`shipsrii_reference`).
+
+Event rates come from the labels the evaluator releases, so the locked-test rates exist only in an unlocked session's output.
+A match table that does not hold exactly the scored partition's cases is refused before any candidate is scored.
+The Bonnie 2022 and Otto 2016 cases matched to eastern-Pacific files are listed in `shipsrii_reference.cross_basin_cases` and flagged case by case in the `.npz`; until their stratum is decided they count under the case basin (`AL`) and in the pooled result.
+Otto's two validation cases have sentinel probabilities, so they are listed but are not in the matched subset.
+This path is tested on synthetic data, and its alignment with the real validation cases (3,216 usable of 3,491) was checked without reading any label.
+
 ## 2026 Capture
 
 The same parser reads all 1,133 files of the 2026 real-time capture: 1,124 with a probability, 9 sentinel, 0 failed.

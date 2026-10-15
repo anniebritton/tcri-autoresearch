@@ -230,14 +230,19 @@ def leave_one_season_out(p_a, p_b, y, seasons) -> dict:
     """Descriptive jackknife: the pooled paired difference with each season removed.
 
     The jackknife standard error uses the usual (g-1)/g scaling over g seasons; with
-    three locked seasons it is a sensitivity display, not an interval.
+    three locked seasons it is a sensitivity display, not an interval. A partition with
+    one season (2026) has nothing left after removing it, so every value is `None`
+    with the reason, which keeps the output standard JSON.
     """
     p_a, p_b, y, seasons = map(np.asarray, (p_a, p_b, y, seasons))
     unique = sorted(np.unique(seasons))
+    if len(unique) < 2:
+        return {"leave_out": None, "min": None, "max": None, "jackknife_se": None,
+                "reason": f"undefined with {len(unique)} season(s); removing one leaves no cases"}
     leave_out = {int(s): paired_brier_difference(p_a[seasons != s], p_b[seasons != s], y[seasons != s]) for s in unique}
     values = np.array(list(leave_out.values()))
     g = len(values)
-    standard_error = float(np.sqrt((g - 1) / g * np.sum((values - values.mean()) ** 2))) if g > 1 else float("nan")
+    standard_error = float(np.sqrt((g - 1) / g * np.sum((values - values.mean()) ** 2)))
     return {"leave_out": leave_out, "min": float(values.min()), "max": float(values.max()), "jackknife_se": standard_error}
 
 

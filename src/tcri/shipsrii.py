@@ -16,7 +16,9 @@ but only when exactly one such file exists.
 
 This module reads case identifiers only. It refuses a case table carrying anything
 else, so outcome labels cannot enter the coverage audit: coverage describes guidance
-availability, and scoring the reference belongs to later analysis code.
+availability. `aligned` hands the matched probabilities to final scoring in case order,
+still without labels; the reference is scored there, against labels the evaluator
+releases.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from tcri import config
@@ -153,3 +156,42 @@ def coverage_table(result: MatchResult) -> pd.DataFrame:
     ).reset_index()
     table["coverage"] = (table["with_probability"] / table["eligible"]).round(3)
     return table
+
+
+MATCHED_TABLE = config.DERIVED_DIR / "shipsrii_matched.parquet"
+SCORED_PARTITIONS = ("validation", "locked_test")
+
+
+def aligned(meta: pd.DataFrame, partition: str, table: Path | None = None) -> dict:
+    """The matched SHIPS-RII probability for each case of `meta`, in `meta` order.
+
+    `meta` holds the evaluator's `atcf_id`, `init_iso`, and `basin` for one partition.
+    The matched table must hold exactly that partition's cases, or it was built from a
+    different population and is refused. A case without a usable probability (no file,
+    a sentinel, a zero-byte file) is NaN. `cross_basin` flags cases matched to a file
+    issued under another basin than the case's own (Bonnie 2022 and Otto 2016 in the
+    archive), usable or not. Their basin stratum is undecided, so they stay under the
+    case basin and are listed.
+    """
+    path = Path(table or MATCHED_TABLE)
+    matched = pd.read_parquet(path)
+    matched = matched[matched["partition"] == partition]
+    keys = meta[["atcf_id", "init_iso"]].astype(str).reset_index(drop=True)
+    joined = keys.merge(matched, on=["atcf_id", "init_iso"], how="left", indicator=True)
+    if len(matched) != len(keys) or len(joined) != len(keys) or (joined["_merge"] != "both").any():
+        raise ValueError(f"{path} does not hold exactly the {partition} cases; rerun `tcri rii-coverage`")
+    usable = joined["status"].eq("ok").to_numpy()
+    probability = np.where(usable, joined["rii_30_24"].to_numpy(dtype=float), np.nan)
+    case_basin = meta["basin"].astype(str).to_numpy()
+    file_basin = joined["file_basin"].astype(object).to_numpy()
+    cross = np.array([pd.notna(f) and f != b for f, b in zip(file_basin, case_basin)], dtype=bool)
+    return {
+        "probability": probability,
+        "cross_basin": cross,
+        "cross_basin_cases": [
+            {"atcf_id": a, "init_iso": t, "basin": b, "file_basin": f, "usable": bool(u)}
+            for a, t, b, f, u in zip(keys["atcf_id"][cross], keys["init_iso"][cross], case_basin[cross],
+                                     file_basin[cross], usable[cross])
+        ],
+        "table": str(path),
+    }

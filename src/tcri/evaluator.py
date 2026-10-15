@@ -13,8 +13,10 @@ The boundary is enforced by construction, not by convention:
 * Only the runner container (`isolation="docker"`) keeps one batch's rows out of every
   other batch's reach: each step sees one private mount and nothing else. The
   `process` path runs candidate code as the invoking user, so a candidate can still
-  write a file in one batch and read it in a later one. It is a development tool;
-  every reported result is produced in the container.
+  write a file in one batch and read it in a later one of the same scoring (through
+  `..`, the scoring's private parent directory, or any path it names). The parent is
+  deleted after the scoring, but nothing else on the host is protected. It is a
+  development tool; every reported result is produced in the container.
 * The candidate returns probabilities. The evaluator scores them and returns a single
   rounded aggregate number.
 * Locked partitions are never materialized into arrays without an explicit unlock and
@@ -356,6 +358,9 @@ class Evaluator:
         self._frame: pd.DataFrame | None = None
         self._features: list[str] | None = None
         self.build_report: dict = {}
+        # Reads of locked rows through `_partition_frame`. Final scoring records the count
+        # so a refused session cannot silently account for an unlock that read labels.
+        self.locked_reads = 0
 
     @staticmethod
     def _record_unlock(reason: str) -> str:
@@ -541,6 +546,8 @@ class Evaluator:
 
     def _partition_frame(self, partition: str) -> pd.DataFrame:
         """Rows of one partition. The 2026 partitions come from the real-time tables."""
+        if partition in config.LOCKED_PARTITIONS:
+            self.locked_reads = getattr(self, "locked_reads", 0) + 1
         if partition in config.REALTIME_PARTITIONS:
             from tcri import realtime
 
@@ -640,7 +647,8 @@ class Evaluator:
             return CandidateResult(status=status, score=None, wall_seconds=time.time() - started,
                                    stderr_tail=stderr[-2000:], detail=detail)
 
-        with tempfile.TemporaryDirectory(prefix="tcri-candidate-") as workdir:
+        with tempfile.TemporaryDirectory(prefix="tcri-candidate-") as workdir, \
+                tempfile.TemporaryDirectory(prefix="tcri-batches-") as batches_parent:
             work = Path(workdir)
             fit_dir = work / "fit"
             fit_dir.mkdir()
@@ -661,16 +669,24 @@ class Evaluator:
                 if problems:
                     return
                 rows = batches[index]
-                # A directory of its own, outside `work`, holding its own copy of the
-                # model: no sibling batch or shared pickle is reachable through `..`.
-                batch_dir = Path(tempfile.mkdtemp(prefix="tcri-batch-"))
+                # Outside `work`, so the shared pickle is not reachable through `..`.
+                # On the process path every batch of this scoring shares the private
+                # parent, which is removed with the scoring; only the container separates
+                # batches.
+                batch_dir = Path(tempfile.mkdtemp(prefix="tcri-batch-", dir=batches_parent))
                 try:
-                    shutil.copyfile(model, batch_dir / "model.pkl")
+                    if isolation == "docker":
+                        batch_model = model  # the runner copies it into the batch's own mount
+                    else:
+                        # A per-batch copy, so a batch that rewrites its model cannot
+                        # hand state to the next.
+                        batch_model = batch_dir / "model.pkl"
+                        shutil.copyfile(model, batch_model)
                     np.savez(batch_dir / "batch.npz", x=target_x[rows], feature_names=names)
                     output = batch_dir / "predictions.npy"
                     outcome = _run_step(
                         isolation, candidate_path,
-                        ["predict", batch_dir / "model.pkl", batch_dir / "batch.npz", output],
+                        ["predict", batch_model, batch_dir / "batch.npz", output],
                         output, batch_dir, max(1, int(deadline - time.time())), memory_limit_mb,
                     )
                     if outcome is not None:

@@ -53,6 +53,20 @@ Rules that make the locked result auditable:
 * An evaluator built with `null_replicate=k` scores label set `null-k`: the 30 kt null
   labels from the frozen generator, on historical partitions only, with the plan's
   false-claim rule applied to each candidate against the null base-rate reference.
+* In a locked session whose baseline failed, no other candidate is scored: each is
+  recorded as `not_scored_baseline_failed` and keeps its ledger key unused.
+* The case-level `.npz` is written as soon as every prediction exists, before any
+  analysis, so a failure in analysis or in writing the `.json` loses no prediction.
+* A refusal accounts for this session's unlock only when no locked rows were read
+  through the evaluator before `score_final` began; otherwise the unlock stays
+  unaccounted, for `reconcile-audit` to attest by name.
+* Validation and locked-test scoring with real labels also compare every candidate with
+  the operational SHIPS-RII 30 kt / 24 h probability on the exactly matched subset
+  (`tcri.shipsrii`), at 30 kt only, with the subset's size, coverage, and event rate
+  beside the full partition's.
+* The 2026 partitions carry the prospective floors: event and cyclone counts against
+  the frozen floors, and each candidate's skill-claim rule. These counts are written to
+  the locked output only.
 
 The fitting-period base-rate reference is the frozen 1982-2015 per-basin event
 frequency for both fit variants: the reference is protocol, not part of the model.
@@ -73,7 +87,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tcri import analysis, config
+from tcri import analysis, config, shipsrii
 from tcri.evaluator import Evaluator, LockedPartitionError
 
 THRESHOLDS_KT = (config.RI_THRESHOLD_KT, *config.SENSITIVITY_THRESHOLDS_KT)
@@ -186,7 +200,11 @@ def reconcile_audit(entry_utc: str, reason: str) -> dict:
             raise LedgerError(f"the unlock audit {config.UNLOCK_AUDIT_PATH} has no unlock at {entry_utc}")
         if not any(r.get("utc") == entry_utc for r in unaccounted_unlocks()):
             raise LedgerError(f"the unlock at {entry_utc} is already accounted for in {ledger_path()}")
-        for output in sorted(default_out_dir().glob("*.json")):
+        # Every directory a scoring session was pointed at, not only the default one.
+        directories = {default_out_dir()} | {
+            Path(r["output"]).parent for r in _read_jsonl(ledger_path()) if r.get("output")
+        }
+        for output in sorted(path for directory in directories for path in directory.glob("*.json")):
             try:
                 recorded = json.loads(output.read_text()).get("unlock_utc")
             except (ValueError, OSError):
@@ -315,8 +333,11 @@ def _read_partition(evaluator: Evaluator, partition: str, fit_variant: str) -> d
         # Sensitivity thresholds do not exist for null labels.
         labels = {config.RI_THRESHOLD_KT: primary}
     rates = evaluator.base_rate_reference()
+    rii = None
+    if partition in shipsrii.SCORED_PARTITIONS and getattr(evaluator, "null_replicate", None) is None:
+        rii = shipsrii.aligned(meta, partition)
     return {
-        "fit_x": fit_x, "fit_y": fit_y, "target_x": target_x, "labels": labels, "rates": rates,
+        "fit_x": fit_x, "fit_y": fit_y, "target_x": target_x, "labels": labels, "rates": rates, "shipsrii": rii,
         "reference": meta["basin"].map(lambda basin: rates.get(basin, rates["_all"])).to_numpy(dtype=float),
         # Fixed-width strings, not object arrays, so the saved case file loads without pickle.
         "clusters": meta["physical_id"].to_numpy(dtype=str),
@@ -357,6 +378,7 @@ def score_final(
     plan = {name: "baseline" if name != "baseline" and hashes[name] == hashes["baseline"] else "score"
             for name in candidates}
     unlock_utc = getattr(evaluator, "unlock_utc", None)
+    reads_before = getattr(evaluator, "locked_reads", 0)
     context = {"partition": partition, "fit_variant": fit_variant, "label_set": label_set, "output": str(stem)}
 
     with ledger_lock() if locked else nullcontext():
@@ -370,13 +392,19 @@ def score_final(
                 plan = check_locked(candidates, partition, fit_variant, label_set, out_dir, own_unlock_utc=unlock_utc)
                 if stem.with_suffix(".json").exists() or stem.with_suffix(".npz").exists():
                     raise FileExistsError(f"refusing to overwrite locked output {stem}")
+            evaluator.frame  # prepares the case table inside this handler, so a failure is a refusal
             data = _read_partition(evaluator, partition, fit_variant)
         except Exception as exc:
             # A refusal after this session's unlock accounts for the unlock, which
-            # scored nothing, so it does not block every later session.
+            # scored nothing, so it does not block every later session. If locked rows
+            # were read before this session began, the unlock may have been used, so
+            # the refusal is recorded without accounting for it.
             if locked and unlock_utc and any(r.get("utc") == unlock_utc for r in unaccounted_unlocks()):
-                _append({"event": "final_scoring_refused", "unlock_utc": unlock_utc,
-                         "reason": f"{type(exc).__name__}: {exc}"[:400], "utc": _utc(), **context})
+                event = {"event": "final_scoring_refused", "reason": f"{type(exc).__name__}: {exc}"[:400],
+                         "locked_reads_before_session": reads_before,
+                         "locked_reads_at_refusal": getattr(evaluator, "locked_reads", 0), "utc": _utc(), **context}
+                event["unlock_utc" if reads_before == 0 else "unaccounted_unlock_utc"] = unlock_utc
+                _append(event)
             raise
         if locked:
             # Accounts for this session's unlock even when every candidate is reused.
@@ -426,6 +454,12 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
                 raise LedgerError("stored baseline predictions do not align with this partition's cases")
             predictions[name] = stored["predictions"]
             continue
+        if locked and "baseline" in failures:
+            # The estimand needs the baseline on these cases; scoring would spend the
+            # candidate's one locked scoring on a comparison that cannot be made.
+            failures[name] = {"status": "not_scored_baseline_failed",
+                              "detail": {"reason": "the baseline failed in this session"}, "stderr_tail": ""}
+            continue
         if locked:
             # Written immediately before this candidate's own scoring, and closed by a
             # scored or failed entry whatever happens.
@@ -450,6 +484,27 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
                 event = "final_scoring_scored" if status == "ok" else "final_scoring_failed"
                 _append({"event": event, "status": status, "utc": _utc(), **entry})
 
+    # Every prediction is on disk before any analysis runs.
+    scored_utc = _utc()
+    rii = data.get("shipsrii")
+    stem.parent.mkdir(parents=True, exist_ok=True)
+    mode = "x" if locked else "w"
+    with stem.with_suffix(".npz").open(mode + "b") as handle:
+        np.savez(
+            handle,
+            partition=np.array(partition), fit_variant=np.array(context["fit_variant"]),
+            label_set=np.array(label_set), scored_utc=np.array(scored_utc), isolation=np.array(ISOLATION),
+            failed=np.array(sorted(failures), dtype=str),
+            clusters=clusters, basins=basins, seasons=seasons, reference=reference,
+            candidate_hashes=np.array([f"{name}={sha}" for name, sha in sorted(hashes.items())]),
+            **({"shipsrii": rii["probability"], "shipsrii_cross_basin": rii["cross_basin"]} if rii else {}),
+            **{f"labels_{t}kt": y for t, y in labels.items()},
+            **{f"pred_{name}": p for name, p in predictions.items()},
+        )
+
+    floors = None
+    if partition in config.REALTIME_PARTITIONS and label_set == "real":
+        floors = floor_counts(labels[config.RI_THRESHOLD_KT], clusters, partition)
     boot = {"n_resamples": n_resamples}
     results: dict = {}
     for threshold, y in labels.items():
@@ -467,6 +522,10 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
                 # Brier difference against the null base-rate reference lies wholly below zero.
                 interval = analysis.paired_difference(p, reference, y, clusters, **boot)
                 entry["null_false_claim"] = {**interval, "false_claim": bool(interval["upper"] < 0)}
+            if threshold == config.RI_THRESHOLD_KT and rii is not None:
+                entry["vs_shipsrii"] = shipsrii_comparison(p, rii["probability"], y, clusters, basins, **boot)
+            if threshold == config.RI_THRESHOLD_KT and floors is not None:
+                entry["skill_claim_vs_reference"] = skill_claim(entry["vs_reference"]["pooled"], floors, partition)
             if name != "baseline" and "baseline" in predictions:
                 base = predictions["baseline"]
                 entry["vs_baseline"] = analysis.by_basin(p, base, y, clusters, basins, **boot)
@@ -475,7 +534,6 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
             per_threshold[name] = entry
         results[f"{threshold}kt"] = per_threshold
 
-    scored_utc = _utc()
     record = {
         **{key: context[key] for key in ("partition", "fit_variant", "label_set")},
         "scored_utc": scored_utc,
@@ -496,22 +554,92 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
         "reliability_bin_edges": list(config.RELIABILITY_BIN_EDGES),
         "results": results,
     }
-    stem.parent.mkdir(parents=True, exist_ok=True)
-    mode = "x" if locked else "w"
+    if rii is not None:
+        record["shipsrii_reference"] = shipsrii_subset(rii, labels[config.RI_THRESHOLD_KT], clusters, basins, seasons)
+    if floors is not None:
+        record["prospective_floors"] = floors
     with stem.with_suffix(".json").open(mode) as handle:
         handle.write(json.dumps(record, indent=2, default=float) + "\n")
-    with stem.with_suffix(".npz").open(mode + "b") as handle:
-        np.savez(
-            handle,
-            partition=np.array(partition), fit_variant=np.array(context["fit_variant"]),
-            label_set=np.array(label_set), scored_utc=np.array(scored_utc), isolation=np.array(ISOLATION),
-            failed=np.array(sorted(failures), dtype=str),
-            clusters=clusters, basins=basins, seasons=seasons, reference=reference,
-            candidate_hashes=np.array([f"{name}={sha}" for name, sha in sorted(hashes.items())]),
-            **{f"labels_{t}kt": y for t, y in labels.items()},
-            **{f"pred_{name}": p for name, p in predictions.items()},
-        )
     return record
+
+
+def shipsrii_comparison(p, rii, y, clusters, basins, **bootstrap) -> dict:
+    """Paired Brier difference against SHIPS-RII on the matched subset, pooled and by case basin.
+
+    Negative means the candidate is better. Only cases with a usable SHIPS-RII
+    probability enter; the primary population is unchanged.
+    """
+    mask = np.isfinite(rii)
+    if not mask.any():
+        return {"pooled": None, "reason": "no case has a usable SHIPS-RII probability"}
+    return analysis.by_basin(np.asarray(p)[mask], rii[mask], np.asarray(y)[mask], np.asarray(clusters)[mask],
+                             np.asarray(basins)[mask], **bootstrap)
+
+
+def shipsrii_subset(rii: dict, y, clusters, basins, seasons) -> dict:
+    """Size, coverage, and event rate of the matched subset beside the full partition's."""
+    y, clusters, basins, seasons = map(np.asarray, (y, clusters, basins, seasons))
+    mask = np.isfinite(rii["probability"])
+
+    def describe(rows) -> dict:
+        n = int(rows.sum())
+        return {"n_cases": n, "n_cyclones": int(len(np.unique(clusters[rows]))), "n_events": int(y[rows].sum()),
+                "event_rate": float(y[rows].mean()) if n else None}
+
+    def coverage(groups) -> dict:
+        return {str(g): {"n_cases": int((groups == g).sum()), "n_matched": int((mask & (groups == g)).sum()),
+                         "coverage": float(mask[groups == g].mean())} for g in sorted(np.unique(groups))}
+
+    return {
+        "reference": "operational SHIPS-RII 30 kt / 24 h probability (stext SHIPS-RII row), exactly matched",
+        "table": rii["table"],
+        "threshold_kt": config.RI_THRESHOLD_KT,
+        "full_partition": describe(np.ones(len(y), dtype=bool)),
+        "matched_subset": describe(mask),
+        "coverage": float(mask.mean()) if len(mask) else None,
+        "coverage_by_basin": coverage(basins),
+        "coverage_by_season": coverage(seasons),
+        "brier_shipsrii_matched": analysis.brier(rii["probability"][mask], y[mask]) if mask.any() else None,
+        "cross_basin_cases": {
+            "n_cases": len(rii["cross_basin_cases"]),
+            "n_in_matched_subset": sum(case["usable"] for case in rii["cross_basin_cases"]),
+            "stratum": "undecided; counted under the case basin per basin, and in the pooled result",
+            "cases": rii["cross_basin_cases"],
+        },
+    }
+
+
+def floor_counts(y, clusters, partition: str) -> dict:
+    """Event and cyclone counts against the frozen prospective floors."""
+    n_events, n_cyclones = int(np.sum(y)), int(len(np.unique(clusters)))
+    floors = {"min_events_declared": config.PROSPECTIVE_MIN_EVENTS,
+              "min_events_simulated": config.PROSPECTIVE_SIMULATED_MIN_EVENTS,
+              "min_cyclones": config.PROSPECTIVE_MIN_CYCLONES}
+    met = {"min_events_declared": n_events >= floors["min_events_declared"],
+           "min_events_simulated": n_events >= floors["min_events_simulated"],
+           "min_cyclones": n_cyclones >= floors["min_cyclones"]}
+    counts_met = all(met.values())
+    if partition != "prospective":
+        reason = "full-season 2026 is out-of-sample, not prospective, and is reported descriptively"
+    elif not counts_met:
+        reason = "below the prospective floors: counts, data-path checks, and label changes only"
+    else:
+        reason = None
+    return {"n_events": n_events, "n_cyclones": n_cyclones, "floors": floors, "met": met,
+            "counts_met": counts_met, "descriptive_only": reason is not None, "reason": reason}
+
+
+def skill_claim(pooled: dict, floors: dict, partition: str) -> dict:
+    """The plan's skill-claim rule for one candidate against the base-rate reference.
+
+    A claim needs every count floor met and the cyclone-cluster interval on the paired
+    Brier difference wholly below zero (the favorable side), on the prospective
+    partition only.
+    """
+    excludes_zero = bool(pooled["upper"] < 0)
+    return {"counts_met": floors["counts_met"], "interval_excludes_zero_favorably": excludes_zero,
+            "satisfied": bool(partition == "prospective" and floors["counts_met"] and excludes_zero),
+            "descriptive_only": floors["descriptive_only"]}
 
 
 def primary_estimand(

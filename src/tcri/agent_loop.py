@@ -30,7 +30,9 @@ from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Protocol
 
-from tcri import nulls
+import numpy as np
+
+from tcri import config, nulls
 from tcri.evaluator import CandidateResult, Evaluator, Ladder
 
 CONTRACT = """You are revising one Python file that predicts tropical-cyclone rapid intensification.
@@ -76,6 +78,7 @@ class Attempt:
     ladder_threshold: float | None = None
     null_replicate: int | None = None  # set for null-label control runs
     code_sha256: str = ""  # of the candidate file kept beside the log
+    ladder_losses_sha256: str = ""  # of ladder_best_<index>.npy, set when this attempt raised the Ladder
 
 
 class AgentBackend(Protocol):
@@ -216,20 +219,67 @@ def refuse_unless_resuming(log_path: Path, resume: bool) -> None:
 
 def kept_code(workdir: Path, index: int, recorded_sha: str) -> str:
     """A logged attempt's candidate file, checked against the hash in its record."""
-    code = (workdir / f"candidate_{index:04d}.py").read_text()
-    # Records written before the hash existed carry an empty one and are taken as kept.
-    if recorded_sha and code_sha256(code) != recorded_sha:
-        raise RuntimeError(f"candidate_{index:04d}.py no longer matches its logged hash; the run cannot be resumed")
+    if not recorded_sha:
+        raise RuntimeError(f"attempt {index} kept a candidate but logged no hash for it; the run cannot be resumed")
+    path = workdir / f"candidate_{index:04d}.py"
+    if not path.exists():
+        raise RuntimeError(f"{path.name} is missing; the run cannot be resumed")
+    code = path.read_text()
+    if code_sha256(code) != recorded_sha:
+        raise RuntimeError(f"{path.name} no longer matches its logged hash; the run cannot be resumed")
     return code
 
 
-def restore_ladder(ladder: Ladder, evaluator, candidate: Path, logged_score: float | None, released: float,
-                   timeout_seconds: int, isolation: str) -> None:
-    """Rescore the logged Ladder best to recover its per-case losses, which are never logged."""
-    outcome = evaluator.score_candidate(candidate, timeout_seconds=timeout_seconds, isolation=isolation)
-    if outcome.status != "ok" or outcome.score != logged_score:
-        raise RuntimeError(f"rescoring {candidate.name} did not reproduce its logged score; the run cannot be resumed")
-    ladder.restore(outcome.case_losses, released)
+def check_kept_candidates(workdir: Path, records: list) -> dict[int, str]:
+    """Check every record that kept a candidate file; return each one's code.
+
+    Only a session that raised before returning any code keeps no file, and it logs no
+    hash. Every other record must carry a hash that its file still matches.
+    """
+    codes = {}
+    for record in records:
+        if record.code_sha256 or (workdir / f"candidate_{record.index:04d}.py").exists():
+            codes[record.index] = kept_code(workdir, record.index, record.code_sha256)
+    return codes
+
+
+def save_ladder_best(workdir: Path, index: int, losses: np.ndarray) -> str:
+    """Keep the new Ladder best's per-case losses on the host and return the file's hash.
+
+    The run directory is never mounted into an agent or runner container, so the
+    losses stay evaluator-side. Resuming restores the Ladder from this file instead of
+    rescoring the candidate, which a nondeterministic candidate would not reproduce.
+    """
+    path = workdir / f"ladder_best_{index:04d}.npy"
+    np.save(path, np.asarray(losses, dtype=np.float64), allow_pickle=False)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def restore_ladder(ladder: Ladder, workdir: Path, index: int, recorded_sha: str, logged_score: float | None,
+                   released: float) -> None:
+    """Restore the Ladder from the stored losses of the logged best, checked against its record."""
+    path = workdir / f"ladder_best_{index:04d}.npy"
+    if not recorded_sha or not path.exists():
+        raise RuntimeError(f"the Ladder best (attempt {index}) has no stored case losses; the run cannot be resumed")
+    if hashlib.sha256(path.read_bytes()).hexdigest() != recorded_sha:
+        raise RuntimeError(f"{path.name} no longer matches its logged hash; the run cannot be resumed")
+    losses = np.load(path, allow_pickle=False)
+    # The logged score is the rounded mean; anything further off is another candidate's losses.
+    if logged_score is None or abs(float(np.mean(losses)) - logged_score) > 0.5 * 10 ** -config.SCORE_DECIMALS + 1e-12:
+        raise RuntimeError(f"{path.name} does not reproduce the logged score of attempt {index}")
+    ladder.restore(losses, released)
+
+
+RESUME_MANIFEST_KEYS = ("backend", "model", "contract_sha256", "null_replicate")
+
+
+def check_resume_manifest(first: dict, current: dict) -> None:
+    """Refuse a resume that would continue a run with a different arm or sandbox."""
+    differs = [key for key in RESUME_MANIFEST_KEYS if first.get(key) != current.get(key)]
+    if (first.get("sandbox") or {}).get("images") != (current.get("sandbox") or {}).get("images"):
+        differs.append("sandbox images")
+    if differs:
+        raise RuntimeError(f"resuming would change {', '.join(differs)} from the run's first manifest; use a new workdir")
 
 
 def run(
@@ -238,7 +288,7 @@ def run(
     backend: AgentBackend | None = None,
     evaluator: Evaluator | None = None,
     timeout_seconds: int = 900,
-    isolation: str = "process",
+    isolation: str = "docker",
     max_consecutive_failures: int | None = None,
     patience: int | None = None,
     resume: bool = False,
@@ -246,9 +296,9 @@ def run(
     """Run the loop up to `iterations` attempts in total, appending each to the run's log.
 
     A workdir that already holds a log is refused unless `resume` is set. Resuming
-    replays the log, checks every kept candidate file against its logged hash, rescores
-    the Ladder best to restore the Ladder, and continues from the next index. Candidate
-    files are never overwritten.
+    replays the log, checks every kept candidate file against its logged hash, restores
+    the Ladder from the best's stored case losses, and continues from the next index.
+    Candidate files are never overwritten.
     """
     backend = backend or StubBackend()
     evaluator = evaluator or Evaluator()
@@ -269,13 +319,14 @@ def run(
     attempts = [Attempt(**{k: v for k, v in record.items() if k in known}) for record in read_log(log_path)]
     if [a.index for a in attempts] != list(range(len(attempts))):
         raise RuntimeError(f"{log_path} does not hold one run with consecutive indices")
-    codes = {a.index: kept_code(workdir, a.index, a.code_sha256)
-             for a in attempts if a.status not in ("agent_error", "audit_failed")}
+    kept = check_kept_candidates(workdir, attempts)
+    # Prompts show only scored and interrupted attempts' code, as in the uninterrupted run.
+    codes = {index: code for index, code in kept.items()
+             if attempts[index].status not in ("agent_error", "audit_failed")}
     ladder = Ladder()
     best = ladder_best(attempts)
     if best is not None:
-        restore_ladder(ladder, evaluator, workdir / f"candidate_{best.index:04d}.py", best.score, best.released,
-                       timeout_seconds, isolation)
+        restore_ladder(ladder, workdir, best.index, best.ladder_losses_sha256, best.score, best.released)
 
     with log_path.open("a") as log:
         orphan = workdir / f"candidate_{len(attempts):04d}.py"
@@ -394,6 +445,8 @@ def run(
                 agent_meta=meta,
             )
             attempt.null_replicate, attempt.code_sha256 = null_replicate, sha
+            if attempt.ladder_improved:
+                attempt.ladder_losses_sha256 = save_ladder_best(workdir, index, ladder.best_losses)
             attempts.append(attempt)
             log.write(json.dumps(asdict(attempt)) + "\n")
             log.flush()
