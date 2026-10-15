@@ -105,41 +105,41 @@ A run ends after 50 iterations without a released improvement or at 150, and its
 released improvement, which is scored once on the locked test under an audited unlock and a score-once ledger.
 
 ```mermaid
-flowchart TB
-    subgraph AG["Agent container, fresh each iteration"]
-        direction LR
-        S["Claude Code session"] --> C["candidate.py<br/>fit and predict"]
-    end
-    subgraph EV["Evaluator, hidden from the agent"]
-        direction LR
-        K["Static check and<br/>fit on 1982-2015"] --> P["Batched prediction and<br/>validation Brier score"]
-        P --> L["Ladder<br/>releases only significant<br/>improvements"]
-    end
-    C --> K
-    L --> H["History renderer<br/>append-only log"]
-    H --> S
-    L -. "selected candidate" .-> T["Locked test<br/>scored once"]
+flowchart LR
+    S["Agent session<br/>edits candidate.py"]:::agent --> K["Static check<br/>and fit"]:::fixed
+    K --> P["Batched prediction<br/>and Brier score"]:::fixed
+    P --> L["Ladder"]:::fixed
+    L -- "history" --> S
+    L -. "selected" .-> T["Locked test,<br/>scored once"]:::locked
+    classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#000
+    classDef fixed fill:#e5e7eb,stroke:#4b5563,color:#000
+    classDef locked fill:#fde2e2,stroke:#b91c1c,color:#000
 ```
 
-*Figure 2. Flow of a single agent iteration through the evaluator and the Ladder mechanism; the scripted arm follows
-the same path, with a random draw from a fixed model family in place of the agent container.*
+*Figure 2. Flow of a single agent iteration, with the agent's step in blue, the evaluator's fixed steps in grey,
+and the locked test in red; the scripted arm follows the same path, with a random draw from a fixed model family in
+place of the agent session.*
 
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph IN["Fixed inputs"]
-        direction LR
-        SES["Agent session<br/>Bash, Edit, Glob, Grep, Read, Write<br/>no web search or internet access"]:::fixed
-        DAT["Fitting cases, 1982-2015<br/>predictors known at initialization"]:::fixed
+        direction TB
+        SES["Agent session<br/>six local tools,<br/>no web or internet"]:::fixed
+        DAT["Fitting cases<br/>1982-2015, predictors<br/>known at initialization"]:::fixed
     end
-    subgraph CAND["Written by the agent in candidate.py"]
-        direction LR
-        FEA["Features and preprocessing<br/>derived features, imputation,<br/>scaling, selection"]:::agent --> MOD["Model and training<br/>any scikit-learn model,<br/>hyperparameters, weighting, seeds"]:::agent
-        MOD --> OUT["Probability output<br/>how predict turns a<br/>case into a probability"]:::agent
+    subgraph CAND["Written by the agent"]
+        direction TB
+        FEA["Features and<br/>preprocessing"]:::agent
+        MOD["Model family<br/>and training"]:::agent
+        OUT["Probability<br/>output"]:::agent
+        FEA --> MOD --> OUT
     end
     subgraph EVAL["Fixed by the evaluator"]
-        direction LR
-        EXE["Execution<br/>fit once, predict in batches<br/>of one case per cyclone"]:::fixed --> SCO["Validation Brier score<br/>labels never shown"]:::fixed
-        SCO --> LAD["Ladder<br/>one released score"]:::fixed
+        direction TB
+        EXE["Fit once, predict<br/>one case per cyclone"]:::fixed
+        SCO["Validation Brier<br/>labels never shown"]:::fixed
+        LAD["Ladder<br/>one released score"]:::fixed
+        EXE --> SCO --> LAD
     end
     IN --> CAND --> EVAL
     classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#000
