@@ -20,7 +20,7 @@ import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from tcri.evaluator import Evaluator
+from tcri.evaluator import Evaluator, Ladder
 
 SEED = 20260819
 
@@ -112,6 +112,8 @@ class Query:
     status: str
     score: float | None
     wall_seconds: float
+    released: float | None = None
+    ladder_improved: bool = False
 
 
 def sample_params(rng: random.Random) -> dict:
@@ -131,18 +133,24 @@ def run(budget: int, workdir: Path, evaluator: Evaluator | None = None) -> list[
     rng = random.Random(SEED)
 
     results: list[Query] = []
+    # The scripted arm selects through the same Ladder as the agent arm, so both
+    # arms' final candidates are chosen by one rule: the last significant improvement.
+    ladder = Ladder()
     with log_path.open("a") as log:
         for index in range(budget):
             params = sample_params(rng)
             candidate = workdir / f"candidate_{index:04d}.py"
             candidate.write_text(TEMPLATE.format(params=params))
             outcome = evaluator.score_candidate(candidate)
+            step = ladder.submit(outcome.case_losses) if outcome.status == "ok" else None
             query = Query(
                 index=index,
                 params=params,
                 status=outcome.status,
                 score=outcome.score,
                 wall_seconds=round(outcome.wall_seconds, 2),
+                released=step.released if step else None,
+                ladder_improved=bool(step and step.improved),
             )
             results.append(query)
             log.write(json.dumps(asdict(query)) + "\n")

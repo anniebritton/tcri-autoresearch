@@ -29,7 +29,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from tcri.evaluator import CandidateResult, Evaluator
+from tcri.evaluator import CandidateResult, Evaluator, Ladder
 
 CONTRACT = """You are revising one Python file that predicts tropical-cyclone rapid intensification.
 
@@ -55,13 +55,16 @@ explaining the change.
 class Attempt:
     index: int
     status: str
-    score: float | None
+    score: float | None  # investigator only; the agent sees `released`
     rationale: str
     wall_seconds: float
     agent_seconds: float = 0.0
     usage: dict = field(default_factory=dict)
     error: str = ""
     agent_meta: dict = field(default_factory=dict)
+    released: float | None = None  # the Ladder's output, the only score the agent sees
+    ladder_improved: bool = False
+    ladder_threshold: float | None = None
 
 
 class AgentBackend(Protocol):
@@ -112,33 +115,44 @@ def fit_predict(fit_x, fit_y, val_x, feature_names):
         return code, rationale, {}, {}
 
 
+def ladder_best(attempts: list[Attempt]) -> Attempt | None:
+    """The attempt that last raised the Ladder: the current best as the agent sees it."""
+    improved = [a for a in attempts if a.ladder_improved]
+    return improved[-1] if improved else None
+
+
 def render_history(attempts: list[Attempt], codes: dict[int, str], window: int = 3) -> str:
     """Deterministically render prior attempts into prompt text.
 
-    The rule is fixed: the most recent `window` attempts, plus the best-scoring attempt
-    so far if it falls outside that window. No unbudgeted history ablation is part of
-    the primary study.
+    The rule is fixed: the most recent `window` attempts, plus the current Ladder best
+    if it falls outside that window. Only the Ladder's released score is shown; the
+    raw score of an attempt that did not improve significantly never reaches the
+    agent. No unbudgeted history ablation is part of the primary study.
     """
     if not attempts:
         return "This is the first attempt. No prior results exist."
 
-    scored = [a for a in attempts if a.score is not None]
     selected = list(attempts[-window:])
-    if scored:
-        best = min(scored, key=lambda a: a.score)
-        if best.index not in {a.index for a in selected}:
-            selected = [best] + selected
+    best = ladder_best(attempts)
+    if best is not None and best.index not in {a.index for a in selected}:
+        selected = [best] + selected
 
     lines = []
     for attempt in selected:
-        score = "failed" if attempt.score is None else f"{attempt.score:.6f}"
-        lines.append(f"--- attempt {attempt.index} (validation Brier: {score}) ---")
         if attempt.status == "audit_failed":
             # Neither the code nor the rationale of a session that broke the boundary
             # is shown again, so nothing it found can propagate to later sessions.
+            lines.append(f"--- attempt {attempt.index} ---")
             lines.append("status: audit_failed")
             lines.append("")
             continue
+        if attempt.status != "ok":
+            header = "failed"
+        elif attempt.ladder_improved:
+            header = f"{attempt.released:.6f}, a significant improvement and the new best"
+        else:
+            header = f"{attempt.released:.6f}, the unchanged best; this attempt did not improve on it significantly"
+        lines.append(f"--- attempt {attempt.index} (validation Brier: {header}) ---")
         lines.append(f"rationale: {attempt.rationale}")
         if attempt.status != "ok":
             lines.append(f"status: {attempt.status}")
@@ -157,15 +171,15 @@ BASELINE_CANDIDATE = Path(__file__).resolve().parents[2] / "candidates" / "basel
 
 
 def starting_code(attempts: list[Attempt], codes: dict[int, str]) -> str:
-    """The file an iteration starts from: the best-scoring candidate so far, else the baseline.
+    """The file an iteration starts from: the current Ladder best, else the baseline.
 
     Like the history renderer, this is a pure function of the append-only log, so a
-    run's inputs are reproducible from its record. Ties go to the earlier attempt.
+    run's inputs are reproducible from its record. It is also the run's selected
+    final candidate when the run ends.
     """
-    scored = [a for a in attempts if a.score is not None and a.index in codes]
-    if not scored:
+    best = ladder_best(attempts)
+    if best is None or best.index not in codes:
         return BASELINE_CANDIDATE.read_text()
-    best = min(scored, key=lambda a: (a.score, a.index))
     return codes[best.index]
 
 
@@ -189,6 +203,7 @@ def run(
 
     attempts: list[Attempt] = []
     codes: dict[int, str] = {}
+    ladder = Ladder()
 
     with log_path.open("a") as log:
         for index in range(iterations):
@@ -273,10 +288,14 @@ def run(
                 outcome = CandidateResult(
                     status="error", score=None, wall_seconds=0.0, stderr_tail=f"{type(exc).__name__}: {exc}"
                 )
+            step = ladder.submit(outcome.case_losses) if outcome.status == "ok" else None
             attempt = Attempt(
                 index=index,
                 status=outcome.status,
                 score=outcome.score,
+                released=step.released if step else None,
+                ladder_improved=bool(step and step.improved),
+                ladder_threshold=round(step.threshold, 8) if step else None,
                 rationale=rationale,
                 wall_seconds=round(outcome.wall_seconds, 2),
                 agent_seconds=round(agent_seconds, 2),

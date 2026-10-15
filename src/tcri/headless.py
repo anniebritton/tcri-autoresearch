@@ -47,9 +47,10 @@ network, or execute code dynamically, and string literals other than docstrings 
 not contain `/` or `\\`. A candidate that breaks these rules is rejected unscored.
 
 After this session ends, an evaluator outside this environment fits your file and
-returns one aggregate validation score: a Brier score, where lower is better. You never
-see validation labels or per-case results, and no study data exists in this
-environment.
+scores it on validation data with the Brier score, where lower is better. The score
+reported back is a leaderboard: it changes only when a file beats the best so far by a
+statistically significant margin, and otherwise repeats the best so far. You never see
+validation labels or per-case results, and no study data exists in this environment.
 
 `python smoke_test.py` runs your file on random arrays of the right width. It catches
 crashes and malformed output; its numbers say nothing about the score.

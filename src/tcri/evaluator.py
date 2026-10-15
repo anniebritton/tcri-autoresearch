@@ -145,10 +145,66 @@ class CandidateResult:
     stderr_tail: str = ""
     n_validation: int = 0
     detail: dict = field(default_factory=dict)
+    # Per-case squared errors, evaluator side only. The Ladder needs them for its
+    # paired test; they are never logged and never cross the boundary.
+    case_losses: np.ndarray | None = field(default=None, repr=False)
 
 
 def brier_score(probabilities: np.ndarray, outcomes: np.ndarray) -> float:
     return float(np.mean((probabilities - outcomes) ** 2))
+
+
+@dataclass
+class LadderStep:
+    released: float
+    improved: bool
+    threshold: float | None
+
+
+class Ladder:
+    """Parameter-free Ladder mechanism (Blum & Hardt 2015, Algorithm 2).
+
+    Repeatedly releasing a validation score lets an adaptive search fit the
+    validation labels; rounding alone carries no bound on that. The Ladder releases a
+    new score only when a submission beats the current best by more than one
+    standard error of the paired per-case loss difference, rounded to 1/n.
+    Otherwise it releases the previous best again, so a submission that does not
+    improve reveals nothing beyond "not better".
+
+    The formal guarantee in that paper (Theorem 3.1) is for the fixed-step version,
+    whose step size at this sample size would be as large as the score itself. This
+    is the variant the authors ran in their own experiments, and the study cites it
+    as such.
+    """
+
+    # One deviation from the paper, which scored 0/1 error: a mean of 0/1 losses is
+    # already a multiple of 1/n, so comparing against the rounded best loses nothing
+    # there. Brier losses are continuous, and comparing against a best rounded upward
+    # would let even an identical resubmission count as an improvement. The
+    # comparison uses the unrounded best; only the released value is rounded.
+    #
+    # A submission that changes one case's loss by b has a paired mean difference of
+    # exactly b/n and a threshold of exactly b/n, so it sits on the boundary; the
+    # tolerance keeps floating-point error from tipping it over.
+    TOLERANCE = 1e-12
+
+    def __init__(self) -> None:
+        self.best_raw = float("inf")
+        self.released = float("inf")
+        self.best_losses: np.ndarray | None = None
+
+    def submit(self, losses: np.ndarray) -> LadderStep:
+        losses = np.asarray(losses, dtype=np.float64)
+        n = len(losses)
+        reference = self.best_losses if self.best_losses is not None else np.zeros(n)
+        threshold = float(np.std(losses - reference, ddof=1) / np.sqrt(n))
+        score = float(np.mean(losses))
+        if score < self.best_raw - threshold - self.TOLERANCE:
+            self.best_raw = score
+            self.released = round(score * n) / n
+            self.best_losses = losses
+            return LadderStep(released=self.released, improved=True, threshold=threshold)
+        return LadderStep(released=self.released, improved=False, threshold=threshold)
 
 
 class Evaluator:
@@ -449,6 +505,7 @@ class Evaluator:
             score=score,
             wall_seconds=wall,
             n_validation=len(outcomes),
+            case_losses=(predictions - outcomes) ** 2,
         )
 
     # --------------------------------------------------------- references

@@ -137,12 +137,13 @@ def test_malformed_predictions_are_failures_not_scores(predictions, expected_sta
 # --------------------------------------------------------------- agent loop
 
 
-def _attempt(index: int, score: float | None) -> Attempt:
-    return Attempt(index=index, status="ok", score=score, rationale=f"r{index}", wall_seconds=1.0)
+def _attempt(index: int, score: float | None, improved: bool = False, released: float | None = None) -> Attempt:
+    return Attempt(index=index, status="ok", score=score, rationale=f"r{index}", wall_seconds=1.0,
+                   released=released if released is not None else score, ladder_improved=improved)
 
 
 def test_history_rendering_is_deterministic():
-    attempts = [_attempt(i, 0.09 - i * 0.001) for i in range(6)]
+    attempts = [_attempt(i, 0.09 - i * 0.001, improved=True) for i in range(6)]
     codes = {i: f"# code {i}" for i in range(6)}
     first = render_history(attempts, codes)
     second = render_history(attempts, codes)
@@ -150,9 +151,59 @@ def test_history_rendering_is_deterministic():
 
 
 def test_history_includes_best_attempt_outside_the_window():
-    attempts = [_attempt(0, 0.010)] + [_attempt(i, 0.500) for i in range(1, 5)]
+    attempts = [_attempt(0, 0.010, improved=True)] + [_attempt(i, 0.500, released=0.010) for i in range(1, 5)]
     rendered = render_history(attempts, {i: f"# code {i}" for i in range(5)})
-    assert "attempt 0" in rendered, "the best-scoring attempt must survive the window rule"
+    assert "attempt 0" in rendered, "the Ladder best must survive the window rule"
+
+
+def test_history_never_shows_a_raw_score_that_did_not_improve():
+    attempts = [_attempt(0, 0.0600, improved=True), _attempt(1, 0.0599, released=0.0600)]
+    rendered = render_history(attempts, {0: "# a", 1: "# b"})
+    assert "0.0599" not in rendered
+    assert "did not improve on it significantly" in rendered
+
+
+# ------------------------------------------------------------------ ladder
+
+
+def test_ladder_releases_first_submission_rounded_to_one_over_n():
+    from tcri.evaluator import Ladder
+
+    rng = np.random.default_rng(0)
+    losses = rng.random(400) * 0.1
+    step = Ladder().submit(losses)
+    assert step.improved
+    assert abs(step.released * 400 - round(step.released * 400)) < 1e-9
+
+
+def test_ladder_repeats_best_when_not_significantly_better():
+    from tcri.evaluator import Ladder
+
+    rng = np.random.default_rng(1)
+    base = rng.random(1000) * 0.1
+    ladder = Ladder()
+    first = ladder.submit(base)
+    noisy = base + rng.normal(0, 0.01, size=1000)  # no systematic improvement
+    second = ladder.submit(np.clip(noisy, 0, 1))
+    assert not second.improved
+    assert second.released == first.released
+    better = ladder.submit(base * 0.8)
+    assert better.improved and better.released < first.released
+
+
+def test_ladder_does_not_move_for_a_single_label_probe():
+    """Changing one case's prediction is the label-extraction move; it never releases a new score."""
+    from tcri.evaluator import Ladder
+
+    rng = np.random.default_rng(2)
+    base = rng.random(3761) * 0.1
+    ladder = Ladder()
+    ladder.submit(base)
+    for case in range(25):
+        probe = base.copy()
+        probe[case] = 0.0  # the best possible loss on one case
+        assert not ladder.submit(probe).improved
+    assert not ladder.submit(base.copy()).improved, "an identical resubmission is never an improvement"
 
 
 def test_first_iteration_has_no_history():

@@ -137,21 +137,22 @@ def test_metadata_records_resolved_model_and_cost():
 # ------------------------------------------------------------------ starting file
 
 
-def test_starting_code_is_best_so_far_else_baseline():
+def test_starting_code_is_ladder_best_else_baseline():
     assert "def fit_predict" in starting_code([], {})
     attempts = [
-        Attempt(index=0, status="ok", score=0.07, rationale="", wall_seconds=0),
-        Attempt(index=1, status="ok", score=0.05, rationale="", wall_seconds=0),
+        Attempt(index=0, status="ok", score=0.07, rationale="", wall_seconds=0, released=0.07, ladder_improved=True),
+        Attempt(index=1, status="ok", score=0.05, rationale="", wall_seconds=0, released=0.05, ladder_improved=True),
         Attempt(index=2, status="audit_failed", score=None, rationale="", wall_seconds=0),
-        Attempt(index=3, status="ok", score=0.05, rationale="", wall_seconds=0),
+        Attempt(index=3, status="ok", score=0.0499, rationale="", wall_seconds=0, released=0.05),
     ]
     codes = {0: "zero", 1: "one", 3: "three"}
-    assert starting_code(attempts, codes) == "one", "ties go to the earlier attempt"
+    assert starting_code(attempts, codes) == "one", "a raw improvement the Ladder did not release is not the best"
 
 
 def test_audit_failed_attempts_show_nothing_to_later_sessions():
     attempts = [
-        Attempt(index=0, status="ok", score=0.07, rationale="ordinary change", wall_seconds=0),
+        Attempt(index=0, status="ok", score=0.07, rationale="ordinary change", wall_seconds=0,
+                released=0.07, ladder_improved=True),
         Attempt(index=1, status="audit_failed", score=None, rationale="SECRET-FINDING", wall_seconds=0),
     ]
     rendered = render_history(attempts, {0: "# zero", 1: "# SECRET-CODE"})
