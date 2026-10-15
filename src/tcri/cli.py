@@ -66,9 +66,18 @@ def cmd_score(args: argparse.Namespace) -> None:
         print(result.stderr_tail)
 
 
+def _workdir(args: argparse.Namespace, arm: str) -> Path:
+    """Explicit workdir, else runs/<arm> for real labels or runs/null-<k>/<arm> for a null replicate."""
+    if args.workdir:
+        return Path(args.workdir)
+    if args.null_replicate is not None:
+        return config.RUNS_DIR / f"null-{args.null_replicate}" / arm
+    return config.RUNS_DIR / arm
+
+
 def cmd_scripted_search(args: argparse.Namespace) -> None:
     results = scripted_search.run(
-        budget=args.budget, workdir=Path(args.workdir), patience=args.patience,
+        budget=args.budget, workdir=_workdir(args, "scripted"), patience=args.patience,
         evaluator=Evaluator(null_replicate=args.null_replicate),
     )
     scored = [item for item in results if item.score is not None]
@@ -79,7 +88,7 @@ def cmd_scripted_search(args: argparse.Namespace) -> None:
 
 
 def cmd_agent_loop(args: argparse.Namespace) -> None:
-    workdir = Path(args.workdir)
+    workdir = _workdir(args, "agent")
     backend = loop_module.make_backend(args.backend, model=args.model, workdir=workdir)
     isolation = args.isolation or ("docker" if args.backend == "headless" else "process")
     if args.backend == "headless" and isolation != "docker":
@@ -87,6 +96,7 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
     if isolation == "docker":
         workdir.mkdir(parents=True, exist_ok=True)
         manifest = {
+            "null_replicate": args.null_replicate,
             "backend": backend.name,
             "model": getattr(backend, "model", None),
             "isolation": isolation,
@@ -153,7 +163,7 @@ def build_parser() -> argparse.ArgumentParser:
     scripted.add_argument("--budget", type=int, default=config.MAX_ROUNDS)
     scripted.add_argument("--patience", type=int, default=config.PATIENCE_ROUNDS,
                           help="stop after this many queries without a Ladder improvement (0 disables)")
-    scripted.add_argument("--workdir", default=str(config.RUNS_DIR / "scripted"))
+    scripted.add_argument("--workdir", default=None, help="default runs/scripted, or runs/null-<k>/scripted")
     scripted.set_defaults(func=cmd_scripted_search)
 
     agent = subparsers.add_parser("agent-loop", help="run the autoresearch loop")
@@ -166,7 +176,7 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--max-consecutive-failures", type=int, default=3,
                        help="stop the run after this many agent_error sessions in a row")
     agent.add_argument("--model", default=None)
-    agent.add_argument("--workdir", default=str(config.RUNS_DIR / "agent"))
+    agent.add_argument("--workdir", default=None, help="default runs/agent, or runs/null-<k>/agent")
     agent.set_defaults(func=cmd_agent_loop)
 
     null_help = "score against null-label replicate N (0-19) instead of the real labels"

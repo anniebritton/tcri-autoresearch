@@ -61,7 +61,7 @@ def test_equal_length_strata_move_whole_cyclone_sequences():
     frame = synthetic_cases()
     frame = frame[frame.groupby("physical_id")["init_iso"].transform("size") == 12]
     frame = frame[frame["partition"] == "fit"]
-    spec = nulls.StrataSpec(length_edges=(100.0,), event_edges=(1.0, 4.0))
+    spec = nulls.StrataSpec(length_edges=(100.0,))
     frame = frame.assign(null=nulls.generate(frame, spec, replicate=0))
     ordered = frame.sort_values(["physical_id", "init_iso"])
     real = {tuple(g) for _, g in ordered.groupby("physical_id")["ri_label"]}
@@ -98,6 +98,40 @@ def test_sparse_strata_merge_by_the_written_rule():
     # Basin is never merged away.
     basin_of = cyclones.set_index(strata)["basin"]
     assert basin_of.groupby(level=0).nunique().max() == 1
+
+
+def test_merge_rule_stops_when_every_cyclone_is_placed_early():
+    """Ten identical cyclones fill one full-key stratum; later levels must not run."""
+    cyclones = pd.DataFrame({"basin": ["AL"] * 10, "season": [2005] * 10, "length": [12] * 10})
+    strata = nulls.assign_strata(cyclones, nulls.StrataSpec(length_edges=(9.0, 16.0, 27.0)))
+    assert strata.nunique() == 1 and strata.iloc[0].startswith("L0:")
+
+
+def test_null_breaks_cyclone_level_signal():
+    """A feature that marks real event cyclones must not mark null event cyclones.
+
+    Strata use no outcome-derived or candidate-visible attribute except basin, so a
+    cyclone's own event status does not travel with its label sequence.
+    """
+    frame = synthetic_cases(seed=5, cyclones_per_partition=200)
+    rows = frame[frame["partition"] == "fit"].copy()
+    rows["null"] = nulls.generate(rows, nulls.freeze_strata(frame), replicate=0)
+    by_cyclone = rows.groupby("physical_id").agg(real=("ri_label", "max"), null=("null", "max"))
+    marker = by_cyclone["real"]  # a perfect cyclone-level predictor of real events
+    assert np.corrcoef(marker, by_cyclone["real"])[0, 1] == pytest.approx(1.0)
+    assert abs(np.corrcoef(marker, by_cyclone["null"])[0, 1]) < 0.25
+
+
+def test_null_and_real_records_never_share_a_log(tmp_path):
+    log = tmp_path / "attempts.jsonl"
+    log.write_text('{"index": 0, "score": 0.07}\n')
+    nulls.assert_log_matches(log, None)
+    with pytest.raises(RuntimeError, match="different label set"):
+        nulls.assert_log_matches(log, 3)
+    log.write_text('{"index": 0, "null_replicate": 3}\n')
+    nulls.assert_log_matches(log, 3)
+    with pytest.raises(RuntimeError):
+        nulls.assert_log_matches(log, None)
 
 
 def _evaluator(frame: pd.DataFrame, unlocked: bool) -> Evaluator:

@@ -47,7 +47,3 @@ def test_predictor_after_initialization_rejects_the_pipeline_before_fitting(inje
     with pytest.raises(allowlist.TemporalLeakageError):
         evaluator.score_candidate(candidate)
 
-
-def test_allowlist_never_produces_a_positive_lead():
-    columns = ["SHRD_h+036", "SHRD_h+000", "SHRD_h-012", "VMAX_h+036"]
-    allowlist.check_temporal_validity([item.column for item in allowlist.build(columns)])

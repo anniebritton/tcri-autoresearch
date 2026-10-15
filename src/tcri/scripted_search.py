@@ -20,6 +20,7 @@ import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from tcri import nulls
 from tcri.evaluator import Evaluator, Ladder
 
 SEED = 20260819
@@ -114,6 +115,7 @@ class Query:
     wall_seconds: float
     released: float | None = None
     ladder_improved: bool = False
+    null_replicate: int | None = None
 
 
 def sample_params(rng: random.Random) -> dict:
@@ -130,6 +132,7 @@ def run(budget: int, workdir: Path, evaluator: Evaluator | None = None, patience
     evaluator.prepare()
     workdir.mkdir(parents=True, exist_ok=True)
     log_path = workdir / "scripted_search.jsonl"
+    nulls.assert_log_matches(log_path, evaluator.null_replicate)
     rng = random.Random(SEED)
 
     results: list[Query] = []
@@ -157,6 +160,7 @@ def run(budget: int, workdir: Path, evaluator: Evaluator | None = None, patience
                 wall_seconds=round(outcome.wall_seconds, 2),
                 released=step.released if step else None,
                 ladder_improved=bool(step and step.improved),
+                null_replicate=evaluator.null_replicate,
             )
             results.append(query)
             log.write(json.dumps(asdict(query)) + "\n")

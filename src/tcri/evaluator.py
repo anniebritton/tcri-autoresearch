@@ -281,13 +281,15 @@ class Evaluator:
         frame["partition"] = cases.assign_partition(frame["season"])
         frame = frame[frame["partition"].notna()]
         cases.assert_partition_integrity(frame)
-        # Row-level label and alignment checks read only partitions this evaluator may
-        # materialize; locked rows are checked when they are unlocked.
+        # Checks that read no outcome value run on every partition, so a defect in
+        # locked rows surfaces before any unlock. Checks that read outcome winds or
+        # labels run only on partitions this evaluator may materialize.
+        dataset.check_wind_units(frame)
+        dataset.check_time_alignment(frame, best_track)
+        dataset.check_outcome_interval(frame, labels=False)
         readable = frame[frame["partition"].isin(self._readable_partitions())]
         dataset.check_label_provenance(readable, best_track)
-        dataset.check_wind_units(readable)
         dataset.check_outcome_interval(readable)
-        dataset.check_time_alignment(readable)
 
         candidate_features = predictor_columns + list(allowlist.DERIVED_FIELDS)
 

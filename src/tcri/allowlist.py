@@ -103,17 +103,25 @@ def is_allowed_row(row: str) -> bool:
     )
 
 
+def lead_hours(column: str) -> int | None:
+    """Lead time encoded in a `ROW_h+NNN` column name, or None when there is none."""
+    row, sep, lead_token = column.partition("_h")
+    if not sep or not row:
+        return None
+    try:
+        return int(lead_token)
+    except ValueError:
+        return None
+
+
 def build(available_columns: list[str]) -> list[AllowedField]:
     """Select the allowlisted subset of a case table's columns."""
     allowed: list[AllowedField] = []
     for column in available_columns:
-        if "_h" not in column:
+        lead = lead_hours(column)
+        if lead is None:
             continue
-        row, _, lead_token = column.partition("_h")
-        try:
-            lead = int(lead_token)
-        except ValueError:
-            continue
+        row = column.partition("_h")[0]
         if lead > 0:
             continue
         if lead not in ALLOWED_LEADS:
@@ -148,26 +156,20 @@ class TemporalLeakageError(AssertionError):
 
 def feature_valid_time_hours(column: str) -> int | None:
     """Valid time of a candidate-visible feature relative to initialization, if resolvable."""
-    if column in DERIVED_FIELDS:
-        return 0
-    row, sep, lead_token = column.partition("_h")
-    if not sep or not row:
-        return None
-    try:
-        return int(lead_token)
-    except ValueError:
-        return None
+    return 0 if column in DERIVED_FIELDS else lead_hours(column)
 
 
 def check_temporal_validity(features: list[str]) -> None:
     """Reject the pipeline if any feature has a positive or unknown valid time.
 
-    `build` already drops positive leads. This check is the independent backstop: it
-    runs on the final feature list immediately before any fit, and it fails closed on
-    a feature whose time cannot be resolved, rather than trusting how the list was made.
+    `build` already drops positive leads. This is a name-level backstop on the final
+    feature list, run immediately before any fit: it catches a feature that reaches
+    the list by any other route, and fails closed on one whose time cannot be
+    resolved. It shares `lead_hours` with `build`, so it cannot catch a slot that is
+    mislabelled at parse time, and derived fields are trusted at t=0 by registry.
     """
-    invalid = [name for name in features if (feature_valid_time_hours(name) is None
-                                             or feature_valid_time_hours(name) > 0)]
+    times = {name: feature_valid_time_hours(name) for name in features}
+    invalid = [name for name, hours in times.items() if hours is None or hours > 0]
     if invalid:
         raise TemporalLeakageError(
             f"{len(invalid)} candidate-visible features are not known at initialization: {invalid[:5]}"

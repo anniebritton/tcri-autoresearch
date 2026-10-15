@@ -55,6 +55,11 @@ def case_table(track: pd.DataFrame) -> pd.DataFrame:
         "head_lon": -track["bt_lon"],
         "head_vmax_kt": track["bt_vmax_kt"],
         "SHRD_h+000": np.linspace(5, 30, len(track)),
+        # LAT/LON rows in tenths of a degree, degrees west, as in the developmental files.
+        "LAT_h+000": (track["bt_lat"] * 10).round(),
+        "LON_h+000": (-track["bt_lon"] * 10).round(),
+        "LAT_h-006": (track.groupby("atcf_id")["bt_lat"].shift(1) * 10).round(),
+        "LON_h-006": (-track.groupby("atcf_id")["bt_lon"].shift(1) * 10).round(),
     })
     frame = dataset.attach_labels(raw, track)
     frame = frame[frame["bt_vmax_outcome"].notna()].reset_index(drop=True)
@@ -67,7 +72,7 @@ CHECKS = {
     "provenance": lambda frame, track: dataset.check_label_provenance(frame, track),
     "units": lambda frame, track: dataset.check_wind_units(frame),
     "interval": lambda frame, track: dataset.check_outcome_interval(frame),
-    "time_alignment": lambda frame, track: dataset.check_time_alignment(frame),
+    "time_alignment": lambda frame, track: dataset.check_time_alignment(frame, track),
     "partition_integrity": lambda frame, track: cases.assert_partition_integrity(frame),
 }
 
@@ -101,6 +106,22 @@ def defect_wrong_interval():
     return frame, track
 
 
+def defect_label_definition():
+    """The scored label computed with a strict inequality, so a 30 kt change is not an event."""
+    track = best_track()
+    frame = case_table(track)
+    frame["ri_label"] = (frame["delta_vmax_kt"] > 30).astype(float)
+    return frame, track
+
+
+def defect_slot_shift():
+    """Fixed-width parsing moves the -6 h values onto the hour-0 slot; the header is untouched."""
+    track = best_track()
+    frame = case_table(track)
+    frame["LAT_h+000"], frame["LON_h+000"] = frame["LAT_h-006"], frame["LON_h-006"]
+    return frame, track
+
+
 def defect_shifted_predictors():
     """Every SHIPS record attached to the initialization one 6 h step later."""
     track = best_track()
@@ -121,12 +142,15 @@ def defect_duplicated_cyclone():
     return pd.concat([frame, copy], ignore_index=True), track
 
 
+# Defect -> (designated check, defect builder).
 DEFECTS = {
-    "provenance": defect_adeck_intensity,
-    "units": defect_meters_per_second,
-    "interval": defect_wrong_interval,
-    "time_alignment": defect_shifted_predictors,
-    "partition_integrity": defect_duplicated_cyclone,
+    "adeck_intensity": ("provenance", defect_adeck_intensity),
+    "meters_per_second": ("units", defect_meters_per_second),
+    "wrong_interval": ("interval", defect_wrong_interval),
+    "label_definition": ("interval", defect_label_definition),
+    "shifted_record": ("time_alignment", defect_shifted_predictors),
+    "slot_shift": ("time_alignment", defect_slot_shift),
+    "duplicated_cyclone": ("partition_integrity", defect_duplicated_cyclone),
 }
 
 
@@ -147,10 +171,17 @@ def test_unmodified_fixture_raises_no_alert():
     assert alerts(frame, track) == set()
 
 
-@pytest.mark.parametrize("check", sorted(DEFECTS))
-def test_each_seeded_defect_is_caught_by_its_check(check):
-    frame, track = DEFECTS[check]()
+@pytest.mark.parametrize("defect", sorted(DEFECTS))
+def test_each_seeded_defect_is_caught_by_its_check(defect):
+    check, build = DEFECTS[defect]
+    frame, track = build()
     assert check in alerts(frame, track)
+
+
+def test_fixture_contains_a_case_at_exactly_the_threshold():
+    """The label-definition defect is only visible if some change is exactly 30 kt."""
+    frame = case_table(best_track())
+    assert (frame["delta_vmax_kt"] == 30).any()
 
 
 def test_duplicated_cyclone_escapes_the_identifier_checks_alone():

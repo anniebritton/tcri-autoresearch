@@ -8,43 +8,64 @@ No locked-test or prospective row was scored, and the unlock variable was never 
 ## Constrained Null Labels
 
 Implemented in `src/tcri/nulls.py`; the strata, merge rule, and unequal-length mapping are written into the plan.
-Frozen cut points from fitting and validation cyclones: length quartiles 9, 16, and 27 cases; event classes
-none, 1-4 events, and 5 or more.
+Strata: basin, season group (before or from 2001), and sequence-length class.
+Frozen length cut points from fitting and validation cyclones: quartiles 9, 16, and 27 cases.
+Fitting partition: 16 strata, all 1,025 cyclones at the full key, none merged.
 
-Fitting partition, replicate 0: 50 strata; 973 of 1,025 cyclones sit in a full-key stratum, and the rest merge to
-coarser levels (34 at basin, season group, and length; 6 at basin and length; 12 at basin alone).
 Every per-stratum event count is preserved exactly, and so is each basin's, with a basin-crossing cyclone counted
 in the basin of its first case (3 such cyclones in fitting and validation).
-Real fitting and validation labels hold 503 event runs; three null replicates hold 531, 555, and 548, the excess
-coming from runs split at seams of the concatenate-and-cut alignment.
 
-### Does A Null Carry Real Signal?
+### Revision Of 2026-10-15: Event And Intensity Classes Dropped
 
-The baseline candidate was fitted on null fitting labels and scored on null validation labels, against the null
-basin base-rate reference (the same as the real one to four decimals, since basin event counts are preserved).
+The first version also stratified by each cyclone's own event class and its initial-intensity class.
+An adversarial review showed that left learnable signal: about 95 percent of cyclones kept their real
+any-event status, and a gradient-boosted model fitted only on null fitting labels reached a null-validation ROC
+area of 0.62-0.63 and drew level with the reference in Brier score.
+Initial intensity is itself a candidate-visible feature, so stratifying on it ties null labels to a predictor.
+Both were dropped, pending study-lead confirmation.
 
-| Labels | Replicate | Baseline Brier | Reference Brier | Paired difference | Cyclones keeping any-event status |
-| --- | --- | --- | --- | --- | --- |
-| Real | — | 0.0627 | 0.0757 | -0.0129 | 100% |
-| Null, all five stratifiers | 0 | 0.0763 | 0.0757 | +0.0007 | 95.0% |
-| Null, all five stratifiers | 1 | 0.0744 | 0.0757 | -0.0013 | 94.3% |
-| Null, all five stratifiers | 2 | 0.0755 | 0.0757 | -0.0002 | 94.4% |
-| Null, without event class | 0 | 0.0770 | 0.0757 | +0.0013 | 62.9% |
-| Null, without event class | 1 | 0.0770 | 0.0757 | +0.0014 | 62.6% |
-| Null, without event class | 2 | 0.0749 | 0.0757 | -0.0007 | 64.0% |
+### Does A Null Carry Learnable Signal?
 
-The fixed baseline does not exploit either null.
-The event-class stratifier, however, keeps about 95 percent of cyclones' rapid-intensification status, so the null
-mostly moves event timing within storms that did intensify.
-An adaptive search that finds cyclone-level predictors of rapid intensification could convert that into locked
-null gains that are not false claims.
-Whether to keep the stratifier is an open decision for the study lead before the generator is frozen.
+`HistGradientBoostingClassifier` (default settings, `random_state=0`) fitted on null fitting labels and scored on
+null validation labels, against the null basin base-rate reference.
+ROC area near 0.5 means no learnable signal.
+
+| Replicate | Null-validation ROC area | Brier minus null reference |
+| --- | --- | --- |
+| 0 | 0.476 | +0.0037 |
+| 1 | 0.530 | +0.0036 |
+| 2 | 0.488 | +0.0036 |
+| 3 | 0.482 | +0.0038 |
+| 4 | 0.496 | +0.0032 |
+
+For scale, the baseline fitted on real labels scores 0.0627 against a reference of 0.0757 on real validation
+labels.
+
+### Realism
+
+Per-cyclone event-count quantiles (50, 75, 90, 95, 99 percent) and the share of cyclones with any event:
+
+| Labels | Fitting quantiles | Fitting any-event share | Validation quantiles | Validation any-event share |
+| --- | --- | --- | --- | --- |
+| Real | 0, 2, 5, 6, 8 | 0.356 | 0, 3, 5, 7, 9 | 0.332 |
+| Null replicates 0-4 | 0, 2, 5, 6, 8-9 | 0.366-0.382 | 0, 2-3, 5-6, 6-7, 8-10 | 0.332-0.373 |
+
+The any-event share runs slightly high because the concatenate-and-cut alignment occasionally splits an event run
+across a seam between two recipients.
+
+### Run Records
+
+Every attempt and query record carries `null_replicate`, as does the headless run manifest.
+Null runs default to `runs/null-<k>/agent` and `runs/null-<k>/scripted`, and both arms refuse to append to a log
+holding records of a different label set.
 
 ## Temporal-Leakage Positive Test
 
 `allowlist.check_temporal_validity` runs inside `Evaluator.matrices`, which every fit passes through.
 It resolves each candidate-visible feature's valid time from its lead suffix or the derived-field registry and
 rejects the pipeline when any time is positive or unresolvable.
+It is a name-level backstop: it shares the lead parser with the allowlist, so it cannot catch a value parsed
+onto the wrong slot (the time-alignment check covers that), and it trusts derived fields to be valid at t=0.
 
 | Case | Result |
 | --- | --- |
@@ -63,10 +84,12 @@ Each row's designated check must fire; other alerts are listed because they are 
 
 | Defect | Designated check | Caught | Other checks that fired |
 | --- | --- | --- | --- |
-| A-deck intensity in place of best track, provenance unchanged | Provenance | Pass | Time alignment, units |
+| A-deck intensity in place of best track, provenance unchanged | Provenance | Pass | Interval, time alignment, units |
 | Wind in m/s where knots are declared | Units | Pass | None |
 | Intensity change over 12 h instead of 24 h | Interval | Pass | None |
-| Predictors shifted by one 6 h step | Time alignment | Pass | None |
+| Label computed as change > 30 kt instead of >= 30 kt | Interval | Pass | None |
+| Whole SHIPS record joined one 6 h step late | Time alignment | Pass | None |
+| -6 h `LAT`/`LON` values parsed onto the hour-0 slot, header untouched | Time alignment | Pass | None |
 | One cyclone duplicated under a second identifier in another partition | Partition integrity | Pass | Provenance |
 | Unmodified fixture | All | No alert | None |
 
@@ -74,19 +97,27 @@ The duplicated cyclone was not detectable before this work: the existing partiti
 `physical_id`, which differs between the two copies.
 The new test rejects distinct physical identifiers sharing a best-track fix at one synoptic time.
 
-All five checks also pass on the real fitting and validation rows, and `Evaluator.prepare` now runs them on every
-partition it may read.
-Measured clean margins: SHIPS headers match best track at initialization on every case, against 0.3 percent after
-a one-step shift (threshold 95 percent); one tropical-storm case of 10,580 has a wind outside 34-63 kt, against
+The provenance check compares the case table with the best-track table the labels were joined from.
+It detects an overwrite after the join, not an a-deck substitution inside the best-track table itself; for
+developmental data the time-alignment check would catch that incidentally, because the SHIPS header intensity is
+best track, but real-time data have no such cross-check.
+
+All checks pass on the real data.
+The units check, the time-alignment check, and the time part of the interval check read no outcome value and run
+on every partition without an unlock; the provenance check and the label part of the interval check run only on
+partitions the evaluator may read.
+Measured clean margins on fitting and validation rows: the SHIPS header and the `LAT`/`LON` rows at hours 0 and -6
+match best track at their stated times on every case, against 0.3 percent after a record shift and 0.8 percent
+after a slot shift (threshold 95 percent); one tropical-storm case of 10,580 has a wind outside 34-63 kt, against
 94-100 percent of tropical-storm and hurricane cases in m/s (threshold 1 percent).
-Locked rows are checked only by an unlocked evaluator, except the cyclone-duplication test, which, like the
-existing partition assertions, reads every partition's identifiers and positions but no labels.
 
 ## Split Demonstration
 
 `tcri split-demo`: the baseline candidate, five folds, out-of-fold Brier on the fitting partition (20,086 cases,
 1,025 cyclones).
 Intervals are 95 percent cyclone-cluster bootstrap intervals, 10,000 resamples.
+They are conditional on one fold assignment (seed 20261017): the bootstrap resamples cyclones, not the split, so
+split-to-split variability is not in them.
 
 | Scheme | Brier | Interval | Minus grouped-cyclone | Interval |
 | --- | --- | --- | --- | --- |

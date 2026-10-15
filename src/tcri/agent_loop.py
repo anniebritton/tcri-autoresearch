@@ -29,6 +29,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from tcri import nulls
 from tcri.evaluator import CandidateResult, Evaluator, Ladder
 
 CONTRACT = """You are revising one Python file that predicts tropical-cyclone rapid intensification.
@@ -65,6 +66,7 @@ class Attempt:
     released: float | None = None  # the Ladder's output, the only score the agent sees
     ladder_improved: bool = False
     ladder_threshold: float | None = None
+    null_replicate: int | None = None  # set for null-label control runs
 
 
 class AgentBackend(Protocol):
@@ -201,6 +203,8 @@ def run(
         backend.bind_features(evaluator.features)
     workdir.mkdir(parents=True, exist_ok=True)
     log_path = workdir / "attempts.jsonl"
+    null_replicate = getattr(evaluator, "null_replicate", None)
+    nulls.assert_log_matches(log_path, null_replicate)
 
     attempts: list[Attempt] = []
     codes: dict[int, str] = {}
@@ -241,6 +245,7 @@ def run(
                     agent_seconds=round(time.time() - agent_started, 2),
                     error=f"{type(exc).__name__}: {exc}"[:400],
                 )
+                attempt.null_replicate = null_replicate
                 attempts.append(attempt)
                 log.write(json.dumps(asdict(attempt)) + "\n")
                 log.flush()
@@ -262,6 +267,7 @@ def run(
                     error=str(meta.get("final_text", ""))[:400],
                     agent_meta=meta,
                 )
+                attempt.null_replicate = null_replicate
                 attempts.append(attempt)
                 log.write(json.dumps(asdict(attempt)) + "\n")
                 log.flush()
@@ -282,6 +288,7 @@ def run(
                     error="; ".join(audit.get("violations", []))[:400],
                     agent_meta=meta,
                 )
+                attempt.null_replicate = null_replicate
                 attempts.append(attempt)
                 log.write(json.dumps(asdict(attempt)) + "\n")
                 log.flush()
@@ -309,6 +316,7 @@ def run(
                 error=outcome.stderr_tail[-400:] if outcome.status == "error" else "",
                 agent_meta=meta,
             )
+            attempt.null_replicate = null_replicate
             attempts.append(attempt)
             log.write(json.dumps(asdict(attempt)) + "\n")
             log.flush()
