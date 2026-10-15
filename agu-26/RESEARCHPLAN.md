@@ -219,7 +219,7 @@ physical-time case occurs twice.
 | Historical SHIPS features, 1982–2023 | CIRA developmental files | Verified remotely; download and hashing pending |
 | Historical labels, 1982–2023 | NHC HURDAT2 | Verified remotely; download, hashing, and join audit pending |
 | Historical operational SHIPS fields | NHC MESSAGES `lsdiag`, 2016–2023 | Verified remotely |
-| Historical SHIPS-RII probabilities | NHC MESSAGES `stext`, 2016–2023 | Verified but incomplete; matched-coverage audit pending |
+| Historical SHIPS-RII probabilities | NHC MESSAGES `stext`, 2016–2023 | Retrieved and hashed 2026-10-15; matched coverage measured in [`reports/rii-coverage.md`](reports/rii-coverage.md) |
 | 2026 real-time SHIPS features | Live NHC `lsdiag` | Verified and retained locally through 2 August |
 | 2026 SHIPS-RII probabilities | Live NHC `stext` | Verified and retained locally through 2 August |
 | 2026 public a-decks | Live NHC `aid_public` | Verified remotely; local versioned capture pending |

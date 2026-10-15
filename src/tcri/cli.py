@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from tcri import config, dataset, identity, sandbox, scripted_search
+from tcri import config, dataset, identity, sandbox, scripted_search, shipsrii
 from tcri import agent_loop as loop_module
 from tcri.evaluator import Evaluator
 
@@ -109,6 +109,25 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
         print(f"best score: {best.score} at attempt {best.index}")
 
 
+def cmd_rii_coverage(args: argparse.Namespace) -> None:
+    # Identifiers only leave the evaluator frame; no label column reaches the audit.
+    cases_keys = shipsrii.case_keys(Evaluator().prepare())
+    mapping = pd.read_parquet(config.DERIVED_DIR / "identity_mapping.parquet")
+    result = shipsrii.match(shipsrii.parse_archive(), cases_keys, mapping)
+    result.matched.to_parquet(config.DERIVED_DIR / "shipsrii_matched.parquet", index=False)
+    files = result.files
+    print("files by season and status:")
+    print(files.pivot_table(index="season", columns="status", values="stem", aggfunc="size", fill_value=0).to_string())
+    print("files by layout:", files["layout"].value_counts(dropna=False).to_dict())
+    print("duplicate stems across year directories:", result.duplicate_stems)
+    print("failed files:", files.loc[files["status"] == "failed", ["filename", "reason"]].to_dict("records"))
+    print("missing-probability reasons:", files.loc[files["status"] == "missing_probability", "reason"].value_counts().to_dict())
+    print("unmatched files by reason:")
+    print(files["unmatched_reason"].value_counts().to_string())
+    print("coverage of eligible cases:")
+    print(shipsrii.coverage_table(result).to_string(index=False))
+
+
 def cmd_sandbox_build(args: argparse.Namespace) -> None:
     print(json.dumps(sandbox.build_images(), indent=2))
     sandbox.ensure_egress()
@@ -158,6 +177,9 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--model", default=None)
     agent.add_argument("--workdir", default=str(config.RUNS_DIR / "agent"))
     agent.set_defaults(func=cmd_agent_loop)
+
+    rii = subparsers.add_parser("rii-coverage", help="match SHIPS-RII stext probabilities to eligible cases, 2016-2023")
+    rii.set_defaults(func=cmd_rii_coverage)
 
     build_sandbox = subparsers.add_parser("sandbox-build", help="build the sandbox images and start the egress proxy")
     build_sandbox.set_defaults(func=cmd_sandbox_build)

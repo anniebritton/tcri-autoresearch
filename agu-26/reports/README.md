@@ -17,5 +17,7 @@ here — the difference is only that this directory is not auto-loaded.
   found, known limitations carried forward, and an explicit list of what the pilot does not establish.
 * [`methods-basis.md`](methods-basis.md) — every non-agent method, its verified peer-reviewed or operational
   basis, whether that basis covers our use, and the changes required before the protocol freezes.
+* [`rii-coverage.md`](rii-coverage.md) — matched coverage of the operational SHIPS-RII 30 kt / 24 h probability
+  over eligible 2016-2023 cases, from the NHC `stext` archive. Case counts only; no labels are read.
 
 None of these opens the locked historical test or the prospective test.
