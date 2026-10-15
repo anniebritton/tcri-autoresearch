@@ -9,10 +9,13 @@ same-basin pair flagged by `tcri.identity.resolve` and for every case the physic
 deduplication rule touches, with a blank decision line for each. It changes no mapping
 and no rule.
 
-It carries no outcome information. Eligibility is reported as a yes/no and a partition
-name only; best-track winds are never read, and no label, event, or score field is
-written. Figures are hand-written SVG so the packet needs no plotting dependency, and
-their coordinates are rounded so reruns produce identical bytes.
+It carries no outcome information. Eligibility is reported as a partition name only;
+best-track winds are never written, and no label, event, or score field is. HURDAT2
+status is collapsed to stage (tropical, subtropical, extratropical, other), because
+`TD`/`TS`/`HU` are wind bands and a status at time T bounds the outcome wind of the
+case initialized at T-24 h. Figures are hand-written SVG so the packet needs no
+plotting dependency, and their coordinates are rounded so reruns produce identical
+bytes.
 """
 
 from __future__ import annotations
@@ -34,9 +37,13 @@ SVG_WIDTH = 640
 MARGIN_DEG = 3.0
 DECISION_LINE = "Decision: [ ] merge  [ ] keep separate   Reason: ____"
 
-# A pair is called a data artifact only on this evidence: the two centres coincide
-# (within 1 km) at a shared synoptic time, the signature of one system filed twice.
-ARTIFACT_KM = 1.0
+STAGES = {"TD": "tropical", "TS": "tropical", "HU": "tropical",
+          "SD": "subtropical", "SS": "subtropical", "EX": "extratropical"}
+
+
+def stage(status: str) -> str:
+    """HURDAT2 status reduced to stage, with no wind-band information."""
+    return STAGES.get(status, "other")
 
 
 def _hours(start: str, end: str) -> float:
@@ -51,18 +58,22 @@ def _short(iso: str) -> str:
 # --------------------------------------------------------------------- facts
 
 
+def with_land_flags(frame: pd.DataFrame, best_track: pd.DataFrame) -> pd.DataFrame:
+    """Add the position-only land flags, following tracks by physical cyclone."""
+    if "land_at_init" in frame.columns:
+        return frame
+    track = best_track.assign(physical_id=best_track["atcf_id"].map(
+        dict(zip(frame["atcf_id"], frame["physical_id"]))).fillna(best_track["atcf_id"]))
+    return frame.join(landmask.land_flags(frame, track))
+
+
 def eligibility_by_identifier(case_table: pd.DataFrame, best_track: pd.DataFrame) -> dict[str, list[str]]:
     """Partition names holding eligible cases, per ATCF identifier.
 
     `case_table` must carry `physical_id`. Land flags are computed unless already
     present, so a test can supply them.
     """
-    frame = case_table
-    if "land_at_init" not in frame.columns:
-        track = best_track.assign(physical_id=best_track["atcf_id"].map(
-            dict(zip(frame["atcf_id"], frame["physical_id"]))).fillna(best_track["atcf_id"]))
-        frame = frame.join(landmask.land_flags(frame, track))
-    eligible = cases.apply_eligibility(frame).frame
+    eligible = cases.apply_eligibility(with_land_flags(case_table, best_track)).frame
     eligible = eligible.assign(partition=cases.assign_partition(eligible["season"]))
     eligible = eligible[eligible["partition"].notna()]
     return {key: sorted(group["partition"].unique()) for key, group in eligible.groupby("atcf_id")}
@@ -82,7 +93,7 @@ def pair_facts(pairs: pd.DataFrame, best_track: pd.DataFrame, case_ids: set[str]
                 "name": str(track["storm_name"].iloc[0]),
                 "first": track["init_iso"].iloc[0],
                 "last": track["init_iso"].iloc[-1],
-                "status_at_closest": at_closest["status"].iloc[0] if len(at_closest) else "n/a",
+                "stage_at_closest": stage(at_closest["status"].iloc[0]) if len(at_closest) else "n/a",
                 "has_cases": atcf in case_ids,
                 "eligible_partitions": eligible.get(atcf, []),
                 "track": track[["init_iso", "bt_lat", "bt_lon"]].reset_index(drop=True),
@@ -103,23 +114,28 @@ def pair_facts(pairs: pd.DataFrame, best_track: pd.DataFrame, case_ids: set[str]
             "gap_hours": -span if span < 0 else None,
             "shared_times": int(len(merged)),
             "shared_times_within_review_km": int((distances <= identity.REVIEW_KM).sum()),
-            "artifact": bool((distances <= ARTIFACT_KM).any()),
             "legs": legs,
         })
     return facts
 
 
-def dedup_cases(case_table: pd.DataFrame, predictor_columns: list[str]) -> list[dict]:
+def dedup_cases(duplicated: pd.DataFrame, predictor_columns: list[str]) -> list[dict]:
     """Every (physical cyclone, time) the deduplication rule resolves, and why.
 
-    The kept record is whatever `identity.deduplicate_physical_time` keeps; the reason
-    is read off the rule's own sort keys.
+    `duplicated` holds only the records that share a (physical_id, init_iso) key and
+    must carry the land-flag columns, so eligibility can be evaluated for each record
+    as if it were the one kept. The kept record is whatever
+    `identity.deduplicate_physical_time` keeps; the reason is read off the rule's sort
+    keys, which assumes exactly two records per key, so a larger group fails loudly.
     """
-    duplicated = case_table[case_table.duplicated(["physical_id", "init_iso"], keep=False)]
     if duplicated.empty:
         return []
+    sizes = duplicated.groupby(["physical_id", "init_iso"]).size()
+    if (sizes != 2).any():
+        raise ValueError(f"deduplication groups not of size 2: {sizes[sizes != 2].to_dict()}")
     kept, _ = identity.deduplicate_physical_time(duplicated, predictor_columns)
     kept_ids = dict(zip(zip(kept["physical_id"], kept["init_iso"]), kept["atcf_id"]))
+    eligible_index = set(cases.apply_eligibility(duplicated).frame.index)
     present = [column for column in predictor_columns if column in duplicated.columns]
     records = []
     for (physical, init), group in duplicated.groupby(["physical_id", "init_iso"], sort=True):
@@ -127,12 +143,24 @@ def dedup_cases(case_table: pd.DataFrame, predictor_columns: list[str]) -> list[
         keep = group[group["atcf_id"] == keep_id].iloc[0]
         other = group[group["atcf_id"] != keep_id].iloc[0]
         keep_n, other_n = int(keep[present].notna().sum()), int(other[present].notna().sum())
+        both_labelled = pd.notna(keep["ri_label"]) and pd.notna(other["ri_label"])
+        if both_labelled and keep["ri_label"] != other["ri_label"]:
+            raise ValueError(f"labels disagree for {physical} {init}; the packet's claim would be false")
         if pd.notna(keep["ri_label"]) != pd.notna(other["ri_label"]):
-            reason = "step 1: only the kept record has a 24 h outcome in its best track"
+            reason = "step 1: only the kept record has a best-track fix 24 h later"
         elif keep_n != other_n:
             reason = f"step 2: more allowlisted predictors present ({keep_n} vs {other_n})"
         else:
-            reason = f"step 3: tie on steps 1-2 ({keep_n} predictors each); basin, storm-number order"
+            reason = f"step 3: same on steps 1-2 ({keep_n} predictors each); basin, storm-number order"
+        differing = [column for column in present
+                     if not (pd.isna(keep[column]) and pd.isna(other[column])) and keep[column] != other[column]]
+        eligible = (keep.name in eligible_index, other.name in eligible_index)
+        if not any(eligible):
+            effect = "ineligible under either choice; cannot affect any result"
+        elif all(eligible):
+            effect = "eligible under either choice"
+        else:
+            effect = "eligibility depends on the choice"
         records.append({
             "physical_id": physical,
             "init_iso": init,
@@ -140,12 +168,15 @@ def dedup_cases(case_table: pd.DataFrame, predictor_columns: list[str]) -> list[
             "removed": other["atcf_id"],
             "partition": cases.assign_partition(pd.Series([int(keep["season"])])).iloc[0],
             "reason": reason,
+            "differing": differing,
+            "both_labelled": bool(both_labelled),
+            "effect": effect,
         })
     return records
 
 
 def handoff_facts(best_track: pd.DataFrame, mapping: pd.DataFrame) -> list[dict]:
-    """The two sequential hand-offs decided 2026-10-15, with their current mapping."""
+    """The two sequential hand-offs decided 2026-10-15 UTC, with their current mapping."""
     physical = dict(zip(mapping["atcf_id"], mapping["physical_id"]))
     out = []
     for first_id, second_id, decision in (
@@ -275,8 +306,8 @@ def render(facts: list[dict], dedup: list[dict], handoffs: list[dict], figure_re
         "Background: [`identity-inspection.md`](identity-inspection.md).",
         "",
         "Eligibility is given as a partition name only; best-track winds, outcomes, and scores are omitted.",
-        "Status codes are HURDAT2's: `TD` depression, `TS` storm, `HU` hurricane, `EX` extratropical, "
-        "`SD`/`SS` subtropical, `LO` low, `DB` disturbance, `WV` wave.",
+        "HURDAT2 status is shown as stage only (tropical, subtropical, extratropical, other), because the "
+        "depression, storm, and hurricane codes are wind bands that would bound an outcome wind.",
         "",
         "## Same-Basin Review Pairs",
         "",
@@ -285,8 +316,6 @@ def render(facts: list[dict], dedup: list[dict], handoffs: list[dict], figure_re
         "The current method never merges a same-basin pair; each decision confirms or overturns the assumption "
         "that the pair is two storms.",
         "Pairs are ordered by minimum separation.",
-        f"A pair is flagged as a data artifact only when the two centres coincide within {ARTIFACT_KM:.0f} km at a "
-        f"shared time; {sum(f['artifact'] for f in facts) or 'no'} pair(s) meet that test.",
         "",
         "| # | Pair | Names | Minimum separation | Season |",
         "|---|---|---|---|---|",
@@ -312,9 +341,13 @@ def render(facts: list[dict], dedup: list[dict], handoffs: list[dict], figure_re
             f"| HURDAT2 name | {a['name']} | {b['name']} |",
             f"| First fix | {_short(a['first'])} | {_short(b['first'])} |",
             f"| Last fix | {_short(a['last'])} | {_short(b['last'])} |",
-            f"| Status at closest approach | `{a['status_at_closest']}` | `{b['status_at_closest']}` |",
+            f"| Stage at closest approach | {a['stage_at_closest']} | {b['stage_at_closest']} |",
             f"| Developmental cases | {_eligibility_text(a)} | {_eligibility_text(b)} |",
             "",
+        ]
+        if not a["has_cases"] and not b["has_cases"]:
+            lines.append("* No effect on any partition: neither identifier has developmental cases.")
+        lines += [
             f"* Minimum separation: {fact['separation_km']:.0f} km at {_short(fact['closest_iso'])}.",
             f"* Tracks in time: {timing}; {fact['shared_times']} shared fix time{plural}, "
             f"{fact['shared_times_within_review_km']} within {identity.REVIEW_KM:.0f} km.",
@@ -322,8 +355,6 @@ def render(facts: list[dict], dedup: list[dict], handoffs: list[dict], figure_re
         if a["last"] == b["first"] or b["last"] == a["first"]:
             ender, starter = (a, b) if a["last"] == b["first"] else (b, a)
             lines.append(f"* `{ender['atcf']}`'s last fix is at the same time as `{starter['atcf']}`'s first fix.")
-        if fact["artifact"]:
-            lines.append(f"* Data artifact: the centres coincide within {ARTIFACT_KM:.0f} km at a shared time.")
         lines += [
             "",
             f"![{a['atcf']} and {b['atcf']} tracks]({figure_rel}/{a['atcf']}_{b['atcf']}.svg)",
@@ -339,38 +370,49 @@ def render(facts: list[dict], dedup: list[dict], handoffs: list[dict], figure_re
         "arrive twice under two identifiers.",
         "The current rule keeps one record per physical cyclone and initialization time:",
         "",
-        "1. prefer the record whose own best track has a 24 h outcome;",
+        "1. prefer the record whose own best track has a fix 24 h after initialization;",
         "2. then the record with more non-missing allowlisted predictors;",
         "3. then the earlier (basin, storm number), which keeps the Atlantic leg.",
         "",
+        "Steps 2 and 3 compare predictor counts, not values; where the two records' values differ, the choice "
+        "changes what a candidate sees.",
+        "Where both records have a fix 24 h later, both carry the same label, so the choice never changes a label.",
+        "",
         "Decision on the rule: [ ] accept  [ ] change   Reason: ____",
         "",
-        f"The rule resolves {len(dedup)} physical-time cases.",
-        "Each row names the record kept and the step that decided it.",
+        f"The rule resolves {len(dedup)} physical-time cases, "
+        f"{sum(r['effect'].startswith('ineligible') for r in dedup)} of them ineligible under either choice.",
+        "Each row names the record kept, the step that decided it, whether the two records' predictor values are "
+        "identical, and whether the choice can affect eligibility.",
         "",
     ]
     by_cyclone: dict[str, list[dict]] = {}
     for record in dedup:
         by_cyclone.setdefault(record["physical_id"], []).append(record)
     for physical, records in by_cyclone.items():
-        legs = sorted({records[0]["kept"], records[0]["removed"], *(r["kept"] for r in records),
-                       *(r["removed"] for r in records)})
+        legs = sorted({*(r["kept"] for r in records), *(r["removed"] for r in records)})
+        differing = sorted({column for r in records for column in r["differing"]})
         lines += [
             f"### `{physical}` ({' / '.join(f'`{leg}`' for leg in legs)}), partition `{records[0]['partition']}`",
             "",
-            "| Initialization | Kept | Removed | Why | Decision |",
-            "|---|---|---|---|---|",
+            "Allowlisted predictors whose values differ between the records in at least one row: "
+            + (", ".join(f"`{c}`" for c in differing) if differing else "none") + ".",
+            "",
+            "| Initialization | Kept | Removed | Why | Predictor values | Eligibility | Decision |",
+            "|---|---|---|---|---|---|---|",
         ]
         for record in records:
+            values = f"differ in {len(record['differing'])} columns" if record["differing"] else "identical"
             lines.append(f"| {_short(record['init_iso'])} | `{record['kept']}` | `{record['removed']}` | "
-                         f"{record['reason']} | [ ] agree [ ] keep other |")
+                         f"{record['reason']} | {values} | {record['effect']} | "
+                         f"[ ] keep `{legs[0]}` [ ] keep `{legs[1]}` |")
         lines.append("")
 
     lines += [
-        "## Sequential Hand-Offs, Decided 2026-10-15",
+        "## Sequential Hand-Offs, Decided 2026-10-15 UTC",
         "",
         "Track overlap cannot detect a storm renamed across basins when its two tracks share no synoptic time.",
-        "Both cases in range were decided by Annie Britton on 2026-10-15 and are recorded in "
+        "Both cases in range were decided by Annie Britton on 2026-10-15 UTC and are recorded in "
         "`tcri.identity.MANUAL_MERGES`; they need no further decision.",
         "",
         "| First leg | Second leg | Gap | Distance across gap | Decision | Same physical id in mapping |",
@@ -401,16 +443,19 @@ def main() -> None:
     eligible = eligibility_by_identifier(subset, best_track)
     facts = pair_facts(pairs, best_track, set(subset["atcf_id"]), eligible)
 
-    FIGURE_DIR.mkdir(parents=True, exist_ok=True)
-    land = landmask.land_geometry()
-    for fact in facts:
-        path = FIGURE_DIR / f"{fact['atcf_a']}_{fact['atcf_b']}.svg"
-        path.write_text(track_svg(fact, land))
-
-    text = render(facts, dedup_cases(raw, predictor_columns), handoff_facts(best_track, mapping),
-                  "figures/identity-review")
-    PACKET_PATH.write_text(text)
+    duplicated = raw[raw.duplicated(["physical_id", "init_iso"], keep=False)]
+    dedup = dedup_cases(with_land_flags(duplicated, best_track), predictor_columns)
+    write_packet(facts, dedup, handoff_facts(best_track, mapping), PACKET_PATH, FIGURE_DIR,
+                 landmask.land_geometry())
     print(f"written: {PACKET_PATH} ({len(facts)} pairs)")
+
+
+def write_packet(facts, dedup, handoffs, packet_path: Path, figure_dir: Path, land=None) -> None:
+    figure_dir.mkdir(parents=True, exist_ok=True)
+    for fact in facts:
+        (figure_dir / f"{fact['atcf_a']}_{fact['atcf_b']}.svg").write_text(track_svg(fact, land))
+    rel = figure_dir.relative_to(packet_path.parent).as_posix()
+    packet_path.write_text(render(facts, dedup, handoffs, rel))
 
 
 if __name__ == "__main__":
