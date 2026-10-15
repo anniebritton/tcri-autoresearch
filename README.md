@@ -112,31 +112,25 @@ A run ends after 50 iterations without a released improvement or at 150, and its
 released improvement, which is scored once on the locked test under an audited unlock and a score-once ledger.
 
 ```mermaid
-flowchart TB
-    subgraph ITER["One iteration, repeated up to 150 times per run and stopped after 50 without a Ladder gain"]
-        direction LR
-        S["Agent session<br/>edits candidate.py"]:::agent --> K["Static check<br/>and fit"]:::fixed
-        K --> P["Batched prediction<br/>and Brier score"]:::fixed
-        P --> L["Ladder"]:::fixed
-        L -- "history" --> S
-    end
-    subgraph AFTER["After every run is frozen"]
-        direction LR
-        SEL["Selected candidate<br/>last Ladder gain of each run"]:::fixed --> RUNS["10 agent runs<br/>20 null-label runs<br/>1 scripted run"]:::fixed
-        RUNS --> LOCK["Validation and locked test<br/>each candidate scored once"]:::locked
-        LOCK --> OUT["Primary estimand and<br/>null false-claim count"]:::locked
-    end
-    ITER --> AFTER
+%%{init: {"flowchart": {"rankSpacing": 30, "nodeSpacing": 30, "padding": 10}}}%%
+flowchart LR
+    S["Agent session<br/>edits candidate.py"]:::agent --> E["Evaluator scores it;<br/>Ladder releases<br/>a score"]:::fixed
+    E --> D{"Stop?<br/>150 rounds or<br/>50 with no gain"}:::fixed
+    D -- "no: next iteration" --> S
+    D -- "yes: keep last gain" --> R{"All runs done?<br/>10 agent, 20 null,<br/>1 scripted"}:::fixed
+    R -- "no: next run" --> S
+    R -- "yes" --> OUT["Each candidate scored<br/>once on the locked test;<br/>estimand computed"]:::locked
     classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#000
     classDef fixed fill:#e5e7eb,stroke:#4b5563,color:#000
     classDef locked fill:#fde2e2,stroke:#b91c1c,color:#000
 ```
 
-*Figure 2. Study procedure, in which each run repeats the iteration in the upper panel until its stopping rule is
-met, and the selected candidates of every run are frozen before each is scored once on the validation and locked
-test periods; the agent's step is shown in blue, the evaluator's fixed steps in grey, and the steps that touch locked
-data in red, and the scripted arm follows the same path with a random draw from a fixed model family in place of the
-agent session.*
+*Figure 2. Study procedure as two nested loops: within a run, each iteration returns to a fresh agent session until
+the stopping rule is met, and the run then keeps its last Ladder gain as its selected candidate; the procedure repeats
+across ten agent runs, twenty null-label runs, and one scripted run, after which every selected candidate is scored
+once on the locked test.
+The agent's step is shown in blue, the evaluator's fixed steps in grey, and the locked scoring in red, and the
+scripted run follows the same path with a random draw from a fixed model family in place of the agent session.*
 
 ```mermaid
 flowchart LR
