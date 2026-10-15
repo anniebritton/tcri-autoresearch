@@ -200,7 +200,7 @@ physical-time case occurs twice.
 | 2026 SHIPS-RII probabilities | Live NHC `stext` | Verified and retained locally through 2 August |
 | 2026 public a-decks | Live NHC `aid_public` | Verified remotely; local versioned capture pending |
 | 2026 working labels | Live NHC `btk` | Verified remotely; local versioned capture pending |
-| Physical-cyclone identity | IBTrACS and NHC index | Verified; ambiguous cases still require review |
+| Physical-cyclone identity | Track co-location, cross-checked against IBTrACS v04r01 `SID` | Mapping agrees with IBTrACS for 1982-2023 (2026-10-15); two sequential hand-offs and same-basin review pairs still require domain review |
 | Final 2026 labels | Future HURDAT2 release | Not yet available |
 | 2026 developmental/operational comparison | Future CIRA developmental release | Not yet available; release date unknown |
 

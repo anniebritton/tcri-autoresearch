@@ -219,3 +219,69 @@ def audit_case_table(cases: pd.DataFrame, mapping: pd.DataFrame) -> dict:
         "cases_with_training_number_80_89": int(((storm_numbers >= 80) & (storm_numbers <= 89)).sum()),
         "cases_missing_physical_id": int(joined["physical_id"].isna().sum()),
     }
+
+
+def check_against_ibtracs(mapping: pd.DataFrame, ibtracs_paths: list, seasons: tuple[int, int] = (1982, 2023)) -> dict:
+    """Compare the physical-cyclone mapping with IBTrACS storm identifiers (SID).
+
+    Only rows IBTrACS takes from NHC's own best track (`USA_AGENCY` beginning
+    `hurdat`) are used. Rows sourced from JTWC reuse NHC ATCF numbers for unrelated
+    or pre-genesis tracks, which would manufacture false merges: in v04r01, two JTWC
+    fixes on Henriette (1989) carry `EP121989`, which in HURDAT2 is Ismael.
+
+    Since 2016 NHC keeps a storm's Atlantic number through a crossing into the
+    eastern Pacific, so HURDAT2, and therefore IBTrACS, never carries the eastern-
+    Pacific number that the operational SHIPS files assign. Such an identifier is
+    confirmed when its merged Atlantic partner's SID has eastern-Pacific track points.
+    """
+    lo, hi = seasons
+    frames = [
+        pd.read_csv(path, usecols=["SID", "SEASON", "BASIN", "USA_ATCF_ID", "USA_AGENCY"],
+                    skiprows=[1], dtype=str, keep_default_na=False)
+        for path in ibtracs_paths
+    ]
+    ib = pd.concat(frames).drop_duplicates()
+    ib = ib[ib["USA_AGENCY"].str.startswith("hurdat")]
+    pairs = {
+        (sid, part.strip().upper())
+        for sid, ids in ib[["SID", "USA_ATCF_ID"]].drop_duplicates().itertuples(index=False)
+        for part in str(ids).split(":")
+        if part.strip()
+    }
+    keyed = pd.DataFrame(sorted(pairs), columns=["SID", "atcf"])
+    sid_basins = ib.groupby("SID")["BASIN"].apply(set).to_dict()
+
+    ours = mapping.assign(atcf=mapping["atcf_id"].str.upper())
+    ours = ours[ours["atcf"].str[:2].isin(["AL", "EP"]) & ours["atcf"].str[-4:].astype(int).between(lo, hi)]
+    keyed = keyed[keyed["atcf"].isin(set(ours["atcf"]))]
+    sid_of = keyed.groupby("atcf")["SID"].agg(set).to_dict()
+
+    unmatched = sorted(set(ours["atcf"]) - set(sid_of))
+    confirmed_by_partner, unexplained = [], []
+    for atcf in unmatched:
+        partners = ours.loc[ours["physical_id"] == ours.loc[ours["atcf"] == atcf, "physical_id"].iloc[0], "atcf"]
+        partner_sids = set().union(*(sid_of.get(p, set()) for p in partners if p != atcf))
+        if atcf.startswith("EP") and any("EP" in sid_basins.get(sid, set()) for sid in partner_sids):
+            confirmed_by_partner.append(atcf)
+            sid_of[atcf] = partner_sids
+        else:
+            unexplained.append(atcf)
+
+    ours_groups = {frozenset(g) for _, g in ours.groupby("physical_id")["atcf"]}
+    sid_groups: dict[str, set] = {}
+    for atcf, sids in sid_of.items():
+        for sid in sids:
+            sid_groups.setdefault(sid, set()).add(atcf)
+    ib_groups = {frozenset(g) for g in sid_groups.values()}
+    return {
+        "atcf_ids": len(set(ours["atcf"])),
+        "physical_cyclones": len(ours_groups),
+        "ibtracs_storms": len(ib_groups),
+        "ids_under_more_than_one_sid": sorted(a for a, s in sid_of.items() if len(s) > 1),
+        "confirmed_by_partner_track": confirmed_by_partner,
+        "unexplained_unmatched": unexplained,
+        "merged_in_both": sorted(sorted(g) for g in ours_groups & ib_groups if len(g) > 1),
+        "mapping_only": sorted(sorted(g) for g in ours_groups - ib_groups),
+        "ibtracs_only": sorted(sorted(g) for g in ib_groups - ours_groups),
+        "agree": ours_groups == ib_groups and not unexplained,
+    }

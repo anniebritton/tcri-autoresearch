@@ -17,6 +17,7 @@ agu-26/data/rt2026/*/
 # files.sha256 tracked; the bytes themselves are refetchable from the pinned URLs.
 agu-26/data/dev-ships/*.txt
 agu-26/data/hurdat2/*.txt
+agu-26/data/ibtracs/*.csv
 agu-26/data/docs/*.pdf
 
 # Derived tables, rebuildable with `tcri build-dataset` and `tcri resolve-identity`

@@ -118,16 +118,31 @@ enough that the pair should be checked against the season's storm history rather
 * Partition integrity holds: no physical cyclone spans two partitions, and no physical-time case occurs twice
   after deduplication. Both are asserted in `tcri.cases.assert_partition_integrity` and covered by tests.
 
+## IBTrACS Cross-Check, 2026-10-15
+
+Run with `uv run python -m tcri.cli check-identity` against IBTrACS v04r01 (see [`../data/ibtracs/`](../data/ibtracs/)).
+
+* All 1,444 Atlantic and eastern-Pacific identifiers from 1982-2023 resolve to the same 1,438 physical cyclones under
+  IBTrACS `SID` as under this mapping. The two partitions of identifiers are identical.
+* All six cross-basin merges are single storms in IBTrACS.
+* Three eastern-Pacific identifiers (`EP222016`, `EP042022`, `EP182022`) are absent from IBTrACS because NHC kept the
+  Atlantic number through those crossings (Otto, Bonnie, Julia). Each is confirmed by its Atlantic partner's `SID`
+  having eastern-Pacific track points.
+* The comparison uses only rows IBTrACS takes from NHC best track. Including JTWC-sourced rows produces false
+  disagreements: two JTWC fixes on Henriette (1989) are tagged `EP121989`, which in HURDAT2 is Ismael, about 2,700 km
+  east; and six 1982 JTWC-only tracks reuse the numbers of named NHC storms.
+
+The 150 km merge threshold therefore has an independent, citable confirmation (Knapp et al. 2010; Gahtan et al. 2024).
+
 ## Outstanding
 
-* The plan calls for IBTrACS `SID` and `USA_ATCF_ID` as the authoritative cross-basin key. This inspection uses
-  track co-location instead. The six merges are unambiguous enough that IBTrACS is unlikely to change them, but
-  the join has not been done and remains a freeze-gate item.
 * **Sequential hand-offs are invisible to this method.** Merging requires a shared synoptic time, so a storm
   renamed across basins with a gap between its two tracks is never detected. Two cases exist in range:
   `AL031996`/`EP071996` (Cesar/Douglas, 6 h gap, 195 km) and `EP012008`/`AL012008` (Alma/Arthur, 12 h, 283 km).
   Both fall inside the fitting partition, so partition integrity holds today; the cost is to cyclone-clustered
   resampling, which treats one physical storm as two. The partition assertions cannot catch this, because
   unmerged identifiers carry distinct physical ids and pass silently.
+  IBTrACS does not settle them: it follows HURDAT2 and gives each leg its own `SID` (`1996207N12297` and
+  `1996211N13270`; `2008150N10274` and `2008152N18273`). Whether each pair is one physical cyclone is a domain call.
 * The 14 same-basin review pairs need domain sign-off.
 * The deduplication rule needs domain sign-off.

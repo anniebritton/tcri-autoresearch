@@ -1,0 +1,23 @@
+{
+  "collection": "IBTrACS v04r01, North Atlantic and eastern Pacific basin files",
+  "notes": "Used only to check the physical-cyclone mapping (tcri check-identity); never a source of labels or predictors. IBTrACS is updated in place under a fixed version name, so the content hash, not the filename, pins the bytes. Cite Knapp et al. 2010 and Gahtan et al. 2024 (doi:10.25921/82ty-9e16).",
+  "files": [
+    {
+      "filename": "ibtracs.NA.list.v04r01.csv",
+      "url": "https://www.ncei.noaa.gov/data/international-best-track-archive-for-climate-stewardship-ibtracs/v04r01/access/csv/ibtracs.NA.list.v04r01.csv",
+      "retrieved_utc": "2026-10-15T00:28:00Z",
+      "last_modified": "Tue, 13 Oct 2026 08:58:48 GMT",
+      "bytes": 57577752,
+      "sha256": "4f640622259c6e4d30ccbea454ee838a1cfa88f3c06115fe5a56460de33f2094"
+    },
+    {
+      "filename": "ibtracs.EP.list.v04r01.csv",
+      "url": "https://www.ncei.noaa.gov/data/international-best-track-archive-for-climate-stewardship-ibtracs/v04r01/access/csv/ibtracs.EP.list.v04r01.csv",
+      "retrieved_utc": "2026-10-15T00:28:00Z",
+      "last_modified": "Tue, 13 Oct 2026 08:58:42 GMT",
+      "bytes": 47175737,
+      "sha256": "44d3c76baa29b1a16a19cb021355c514e851122e0b28dc05e2a302c3678b721a"
+    }
+  ],
+  "superseded": []
+}

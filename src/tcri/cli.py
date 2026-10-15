@@ -36,6 +36,12 @@ def cmd_resolve_identity(args: argparse.Namespace) -> None:
     print(json.dumps(identity.audit_case_table(dataset.load(), result.mapping), indent=2))
 
 
+def cmd_check_identity(args: argparse.Namespace) -> None:
+    mapping = pd.read_parquet(config.DERIVED_DIR / "identity_mapping.parquet")
+    paths = [config.IBTRACS_DIR / name for name in config.IBTRACS_FILES]
+    print(json.dumps(identity.check_against_ibtracs(mapping, paths), indent=2))
+
+
 def cmd_prepare(args: argparse.Namespace) -> None:
     evaluator = Evaluator()
     evaluator.prepare()
@@ -119,6 +125,9 @@ def build_parser() -> argparse.ArgumentParser:
     resolve = subparsers.add_parser("resolve-identity", help="build the physical-cyclone mapping")
     resolve.add_argument("--since", type=int, default=1982)
     resolve.set_defaults(func=cmd_resolve_identity)
+
+    check = subparsers.add_parser("check-identity", help="compare the cyclone mapping with IBTrACS")
+    check.set_defaults(func=cmd_check_identity)
 
     prepare = subparsers.add_parser("prepare", help="report the eligible population and partitions")
     prepare.add_argument("--report", default=None, help="write the build report as JSON")

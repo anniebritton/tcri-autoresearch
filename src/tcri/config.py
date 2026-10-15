@@ -16,6 +16,8 @@ DEV_SHIPS_DIR = DATA_ROOT / "dev-ships"
 HURDAT2_DIR = DATA_ROOT / "hurdat2"
 DOCS_DIR = DATA_ROOT / "docs"
 RT2026_DIR = DATA_ROOT / "rt2026"
+IBTRACS_DIR = DATA_ROOT / "ibtracs"
+IBTRACS_FILES = ("ibtracs.NA.list.v04r01.csv", "ibtracs.EP.list.v04r01.csv")
 
 DERIVED_DIR = DATA_ROOT / "derived"
 REPORTS_DIR = REPO_ROOT / "agu-26" / "reports"
