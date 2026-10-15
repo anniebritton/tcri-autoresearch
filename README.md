@@ -84,8 +84,13 @@ gantt
 
 ### Autoresearch Loop and Evaluator
 
-Each iteration is a fresh, headless Claude Code session in a container whose only mount is a scratch directory, with
-network access limited to the model provider and every transcript audited (Figure 2).
+Each iteration is a fresh, headless Claude Code session in a container whose only mount is a scratch directory
+(Figure 2).
+The session is offered six tools (Bash, Edit, Glob, Grep, Read, and Write), with web search and web fetch disabled
+and no subagents, skills, or external tool servers, and its shell can reach no network host other than the model
+provider, so the agent cannot consult the internet, public best-track archives, or any other outside source.
+Every transcript is retained and audited, and a session that calls any other tool, touches files outside its scratch
+directory, or attempts network access is logged but never scored.
 Following the practitioner loop under study (Karpathy, 2026), the session starts from the best candidate so far and
 edits one file defining `fit` and `predict` functions, while a deterministic renderer over an append-only log supplies
 the three most recent attempts and the current best.
@@ -121,30 +126,32 @@ flowchart LR
 the same path, with a random draw from a fixed model family in place of the agent container.*
 
 ```mermaid
-flowchart LR
-    subgraph AG["Modifiable by the agent"]
+flowchart TB
+    SES["Agent session<br/>tools: Bash, Edit, Glob, Grep, Read, Write<br/>no web search, web fetch, or internet access"]:::fixed
+    DAT["Fitting cases, 1982-2015<br/>predictors known at initialization"]:::fixed
+    subgraph CAND["Written by the agent in candidate.py"]
         direction TB
-        A1["Derived features<br/>ratios, interactions, missingness indicators"]
-        A2["Preprocessing<br/>imputation, scaling, feature selection"]
-        A3["Model family<br/>any scikit-learn model, ensembles, stacking"]
-        A4["Training<br/>hyperparameters, internal cross-validation,<br/>weighting, recalibration, random seeds"]
+        FEA["Derived features<br/>ratios, interactions, missingness indicators"]:::agent
+        PRE["Preprocessing<br/>imputation, scaling, feature selection"]:::agent
+        MOD["Model family<br/>any scikit-learn model, ensembles, stacking"]:::agent
+        TRN["Training choices<br/>hyperparameters, internal cross-validation,<br/>weighting, recalibration, random seeds"]:::agent
+        OUT["Probability output<br/>how predict turns a case into a probability"]:::agent
+        FEA --> PRE --> MOD --> TRN --> OUT
     end
-    C(["candidate.py<br/>fit and predict"])
-    subgraph EV["Fixed by the evaluator"]
-        direction TB
-        F1["Supplied predictors<br/>known at initialization"]
-        F2["Target and fitting period<br/>30 kt in 24 h, fitted on 1982-2015"]
-        F3["Libraries<br/>NumPy, pandas, SciPy, scikit-learn"]
-        F4["Prediction<br/>batches of one case per cyclone"]
-        F5["Feedback<br/>one Ladder-released validation score"]
-        F6["Limits<br/>no file or network access,<br/>20-minute sessions, 15-minute scoring"]
-    end
-    AG --> C
-    EV --> C
+    EXE["Execution by the evaluator<br/>fit once on the fitting period,<br/>predict in batches of one case per cyclone"]:::fixed
+    SCO["Validation Brier score<br/>labels never shown"]:::fixed
+    LAD["Ladder<br/>one released score"]:::fixed
+    SES -- "edits" --> CAND
+    DAT --> FEA
+    OUT --> EXE --> SCO --> LAD
+    LAD -- "history for the next session" --> SES
+    classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#000
+    classDef fixed fill:#e5e7eb,stroke:#4b5563,color:#000
 ```
 
-*Figure 3. Elements of the candidate model that the agent may modify at each iteration, alongside the conditions that
-the evaluator holds fixed; the agent's changes are confined to a single file defining `fit` and `predict`.*
+*Figure 3. Construction of a candidate model within one iteration, with the steps the agent writes in `candidate.py`
+shown in blue and the conditions fixed by the evaluator shown in grey; the agent changes only the contents of that
+file, and every other element, including its tools, data, target, execution, and feedback, is held constant.*
 
 ### Verification and Inference
 
