@@ -315,7 +315,11 @@ class Evaluator:
             "features_dropped_all_missing_in_fit": len(dropped),
             "dropped_feature_examples": sorted(dropped)[:8],
             "partition_rows": frame["partition"].value_counts().to_dict(),
-            "partition_event_rate": frame.groupby("partition")["ri_label"].mean().round(4).to_dict(),
+            # Event rates are outcome statistics, so locked partitions are left out
+            # unless this evaluator was unlocked. Row and cyclone counts carry no label.
+            "partition_event_rate": frame[
+                frame["partition"].isin(config.OPEN_PARTITIONS) | self.allow_locked
+            ].groupby("partition")["ri_label"].mean().round(4).to_dict(),
             "partition_cyclones": frame.groupby("partition")["physical_id"].nunique().to_dict(),
         }
         if self.null_replicate is not None:
@@ -598,8 +602,10 @@ class Evaluator:
 
     def reference_score(self, partition: str = "validation") -> float:
         """Brier score of the frozen base-rate reference on a partition."""
+        if partition in config.LOCKED_PARTITIONS and not self.allow_locked:
+            raise LockedPartitionError(f"partition {partition!r} is locked")
         rates = self.base_rate_reference()
-        subset = self.frame[self.frame["partition"] == partition]
+        subset = self._partition_frame(partition)
         predictions = subset["basin"].map(lambda basin: rates.get(basin, rates["_all"])).to_numpy()
         outcomes = subset["ri_label"].to_numpy(dtype=float)
         return round(brier_score(predictions, outcomes), config.SCORE_DECIMALS)

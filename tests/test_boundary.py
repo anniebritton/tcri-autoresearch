@@ -367,3 +367,15 @@ def test_land_rule_never_reads_intensity_or_stage():
     source = inspect.getsource(landmask.land_flags)
     for forbidden in ("vmax", "status", "ri_label", "delta", "DELV"):
         assert forbidden not in source
+
+
+def test_locked_outcome_statistics_never_leave_an_unlocked_evaluator():
+    """prepare's build report and the reference score must not reveal locked outcomes."""
+    from tcri.evaluator import Evaluator, LockedPartitionError
+
+    evaluator = Evaluator()
+    evaluator.prepare()
+    assert set(evaluator.build_report["partition_event_rate"]) <= {"fit", "validation"}
+    for partition in ("locked_test", "full_season_2026", "prospective"):
+        with pytest.raises(LockedPartitionError):
+            evaluator.reference_score(partition)
