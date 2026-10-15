@@ -44,7 +44,7 @@ ignore them. See the [NHC ATCF README](https://ftp.nhc.noaa.gov/atcf/README) for
 Example: `26071912AL0226_lsdiag.dat` and `26071912AL0226_ships.txt` refer to the 2026-07-19 12 UTC cycle for
 North Atlantic system 02 in the 2026 season.
 
-Join the two directories on the 16-character stem before `_lsdiag.dat` or `_ships.txt`. Do not join on storm
+Join the two directories on the 14-character stem before `_lsdiag.dat` or `_ships.txt`. Do not join on storm
 number alone: invest identifiers are reused, and a file can exist in one directory without a mate in the other.
 This capture has sixteen `lsdiag`-only stems and five `stext`-only stems.
 
