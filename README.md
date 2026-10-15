@@ -70,17 +70,16 @@ consecutive six-hourly cases share most of their outcome window (Roberts et al.,
 track overlap, a mapping that agrees with IBTrACS storm identifiers (Knapp et al., 2010).
 
 ```mermaid
-gantt
-    title Figure 1. Chronological partitions of the case record
-    dateFormat YYYY
-    axisFormat %Y
-    section Historical
-    Fitting                      :1982, 2016
-    Agent-visible validation     :2016, 2021
-    Locked test, scored once     :crit, 2021, 2024
-    section 2026
-    Prospective and full season  :2026, 2027
+flowchart LR
+    FIT["Fitting<br/>1982-2015"]:::open --> VAL["Agent-visible validation<br/>2016-2020"]:::open
+    VAL --> LOCK["Locked historical test<br/>2021-2023, scored once"]:::locked
+    LOCK --> SEA["2026 season<br/>scored after 2 December"]:::locked
+    classDef open fill:#dbeafe,stroke:#1d4ed8,color:#000
+    classDef locked fill:#fde2e2,stroke:#b91c1c,color:#000
 ```
+
+*Figure 1. Chronological partitions of the case record; the partitions in blue are available during the search, and
+those in red stay locked until each final candidate is scored once.*
 
 ### Autoresearch Loop and Evaluator
 
@@ -106,15 +105,15 @@ A run ends after 50 iterations without a released improvement or at 150, and its
 released improvement, which is scored once on the locked test under an audited unlock and a score-once ledger.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph AG["Agent container, fresh each iteration"]
-        S["Claude Code session"] --> C["Candidate file<br/>fit and predict"]
+        direction LR
+        S["Claude Code session"] --> C["candidate.py<br/>fit and predict"]
     end
     subgraph EV["Evaluator, hidden from the agent"]
-        K["Static check"] --> F["Fit on 1982-2015"]
-        F --> P["Predict in batches<br/>one case per cyclone"]
-        P --> B["Validation Brier score"]
-        B --> L["Ladder: release only<br/>significant improvements"]
+        direction LR
+        K["Static check and<br/>fit on 1982-2015"] --> P["Batched prediction and<br/>validation Brier score"]
+        P --> L["Ladder<br/>releases only significant<br/>improvements"]
     end
     C --> K
     L --> H["History renderer<br/>append-only log"]
@@ -127,24 +126,22 @@ the same path, with a random draw from a fixed model family in place of the agen
 
 ```mermaid
 flowchart TB
-    SES["Agent session<br/>tools: Bash, Edit, Glob, Grep, Read, Write<br/>no web search, web fetch, or internet access"]:::fixed
-    DAT["Fitting cases, 1982-2015<br/>predictors known at initialization"]:::fixed
-    subgraph CAND["Written by the agent in candidate.py"]
-        direction TB
-        FEA["Derived features<br/>ratios, interactions, missingness indicators"]:::agent
-        PRE["Preprocessing<br/>imputation, scaling, feature selection"]:::agent
-        MOD["Model family<br/>any scikit-learn model, ensembles, stacking"]:::agent
-        TRN["Training choices<br/>hyperparameters, internal cross-validation,<br/>weighting, recalibration, random seeds"]:::agent
-        OUT["Probability output<br/>how predict turns a case into a probability"]:::agent
-        FEA --> PRE --> MOD --> TRN --> OUT
+    subgraph IN["Fixed inputs"]
+        direction LR
+        SES["Agent session<br/>Bash, Edit, Glob, Grep, Read, Write<br/>no web search or internet access"]:::fixed
+        DAT["Fitting cases, 1982-2015<br/>predictors known at initialization"]:::fixed
     end
-    EXE["Execution by the evaluator<br/>fit once on the fitting period,<br/>predict in batches of one case per cyclone"]:::fixed
-    SCO["Validation Brier score<br/>labels never shown"]:::fixed
-    LAD["Ladder<br/>one released score"]:::fixed
-    SES -- "edits" --> CAND
-    DAT --> FEA
-    OUT --> EXE --> SCO --> LAD
-    LAD -- "history for the next session" --> SES
+    subgraph CAND["Written by the agent in candidate.py"]
+        direction LR
+        FEA["Features and preprocessing<br/>derived features, imputation,<br/>scaling, selection"]:::agent --> MOD["Model and training<br/>any scikit-learn model,<br/>hyperparameters, weighting, seeds"]:::agent
+        MOD --> OUT["Probability output<br/>how predict turns a<br/>case into a probability"]:::agent
+    end
+    subgraph EVAL["Fixed by the evaluator"]
+        direction LR
+        EXE["Execution<br/>fit once, predict in batches<br/>of one case per cyclone"]:::fixed --> SCO["Validation Brier score<br/>labels never shown"]:::fixed
+        SCO --> LAD["Ladder<br/>one released score"]:::fixed
+    end
+    IN --> CAND --> EVAL
     classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#000
     classDef fixed fill:#e5e7eb,stroke:#4b5563,color:#000
 ```
