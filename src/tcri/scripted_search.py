@@ -124,7 +124,7 @@ def sample_params(rng: random.Random) -> dict:
     return params
 
 
-def run(budget: int, workdir: Path, evaluator: Evaluator | None = None) -> list[Query]:
+def run(budget: int, workdir: Path, evaluator: Evaluator | None = None, patience: int | None = None) -> list[Query]:
     """Run the scripted search and append each query to a JSONL log."""
     evaluator = evaluator or Evaluator()
     evaluator.prepare()
@@ -138,6 +138,12 @@ def run(budget: int, workdir: Path, evaluator: Evaluator | None = None) -> list[
     ladder = Ladder()
     with log_path.open("a") as log:
         for index in range(budget):
+            # The same stopping rule as the agent arm, so arms differ only in how they search.
+            if patience and index >= patience and not any(q.ladder_improved for q in results[-patience:]):
+                (workdir / "stopped.json").write_text(json.dumps(
+                    {"stopped_at_index": index, "reason": f"{patience} consecutive queries without a Ladder improvement"},
+                    indent=2) + "\n")
+                break
             params = sample_params(rng)
             candidate = workdir / f"candidate_{index:04d}.py"
             candidate.write_text(TEMPLATE.format(params=params))

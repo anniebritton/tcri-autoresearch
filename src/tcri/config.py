@@ -61,6 +61,33 @@ RI_THRESHOLD_KT = 30
 SENSITIVITY_THRESHOLDS_KT = (25, 35)
 OUTCOME_WINDOW_H = 24
 
+# ------------------------------------------------- frozen analysis choices
+#
+# Decided by Annie Britton, 2026-10-15, before any locked outcome was viewed. See
+# agu-26/RESEARCHPLAN.md, "Decisions Of 2026-10-15".
+
+# Reliability-diagram bin edges: resolution where rare-event forecasts sit.
+RELIABILITY_BIN_EDGES = (0.0, 0.02, 0.05, 0.10, 0.15, 0.20, 0.30, 0.50, 1.0)
+
+# Cyclone-cluster bootstrap for paired Brier differences: 95 percent percentile interval.
+BOOTSTRAP_RESAMPLES = 10_000
+BOOTSTRAP_SEED = 20261015
+INTERVAL_LEVEL = 0.95
+
+# Modern-era subset: fit on fitting seasons from this year, when CIRA's developmental
+# atmospheric predictors switch from CFSR reanalysis to operational GFS analyses.
+MODERN_ERA_START = 2001
+
+# Prospective floors are set so the expected cyclone-cluster interval half-width on the
+# paired Brier difference is at most this; the 10-event floor is a declared convention.
+PROSPECTIVE_TARGET_HALF_WIDTH = 0.01
+PROSPECTIVE_MIN_EVENTS = 10
+
+# Every search run, agent, null, or scripted: at most this many rounds, stopping early
+# after this many consecutive rounds without a Ladder improvement.
+MAX_ROUNDS = 150
+PATIENCE_ROUNDS = 50
+
 # Synoptic initialization hours.
 SYNOPTIC_HOURS = (0, 6, 12, 18)
 

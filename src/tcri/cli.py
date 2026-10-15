@@ -67,7 +67,7 @@ def cmd_score(args: argparse.Namespace) -> None:
 
 
 def cmd_scripted_search(args: argparse.Namespace) -> None:
-    results = scripted_search.run(budget=args.budget, workdir=Path(args.workdir))
+    results = scripted_search.run(budget=args.budget, workdir=Path(args.workdir), patience=args.patience)
     scored = [item for item in results if item.score is not None]
     print(f"queries: {len(results)}  scored: {len(scored)}")
     if scored:
@@ -100,6 +100,7 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
         backend=backend,
         isolation=isolation,
         max_consecutive_failures=args.max_consecutive_failures,
+        patience=args.patience,
     )
     scored = [item for item in attempts if item.score is not None]
     print(f"iterations: {len(attempts)}  scored: {len(scored)}  backend: {backend.name}")
@@ -139,7 +140,9 @@ def build_parser() -> argparse.ArgumentParser:
     score.set_defaults(func=cmd_score)
 
     scripted = subparsers.add_parser("scripted-search", help="run the non-agent comparator arm")
-    scripted.add_argument("--budget", type=int, default=150)
+    scripted.add_argument("--budget", type=int, default=config.MAX_ROUNDS)
+    scripted.add_argument("--patience", type=int, default=config.PATIENCE_ROUNDS,
+                          help="stop after this many queries without a Ladder improvement (0 disables)")
     scripted.add_argument("--workdir", default=str(config.RUNS_DIR / "scripted"))
     scripted.set_defaults(func=cmd_scripted_search)
 
@@ -148,6 +151,8 @@ def build_parser() -> argparse.ArgumentParser:
     agent.add_argument("--backend", default="stub", choices=["stub", "headless"])
     agent.add_argument("--isolation", default=None, choices=["process", "docker"],
                        help="candidate scoring boundary; headless runs always use docker")
+    agent.add_argument("--patience", type=int, default=config.PATIENCE_ROUNDS,
+                       help="stop after this many rounds without a Ladder improvement (0 disables)")
     agent.add_argument("--max-consecutive-failures", type=int, default=3,
                        help="stop the run after this many agent_error sessions in a row")
     agent.add_argument("--model", default=None)

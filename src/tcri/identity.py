@@ -34,6 +34,16 @@ import pandas as pd
 
 EARTH_RADIUS_KM = 6371.0
 MERGE_KM = 150.0
+
+# Merges decided by domain review rather than detected by track overlap. Each entry
+# records who decided and why, because nothing in the data forces it.
+#
+# Cesar (AL031996) crossed Central America and continued as Douglas (EP071996): one
+# continuous circulation renamed at the crossing, with a 6 h gap between the two
+# HURDAT2 tracks, so track overlap cannot detect it. Alma (EP012008) and Arthur
+# (AL012008) stay separate: Arthur is treated as a new genesis from Alma's remnant.
+# Decided by Annie Britton, 2026-10-15.
+MANUAL_MERGES: tuple[tuple[str, str], ...] = (("AL031996", "EP071996"),)
 REVIEW_KM = 500.0
 
 
@@ -135,6 +145,11 @@ def resolve(best_track: pd.DataFrame) -> IdentityResult:
         union.find(atcf_id)
     for row in confident.itertuples():
         union.union(row.atcf_a, row.atcf_b)
+    manual_ids = set()
+    for atcf_a, atcf_b in MANUAL_MERGES:
+        if atcf_a in union.parent and atcf_b in union.parent:
+            union.union(atcf_a, atcf_b)
+            manual_ids |= {atcf_a, atcf_b}
 
     ambiguous_ids = set(ambiguous["atcf_a"]) | set(ambiguous["atcf_b"])
     merged_ids = set(confident["atcf_a"]) | set(confident["atcf_b"])
@@ -145,10 +160,10 @@ def resolve(best_track: pd.DataFrame) -> IdentityResult:
         }
     )
     mapping["physical_id"] = mapping["atcf_id"].map(union.find)
-    mapping["method"] = np.where(
-        mapping["atcf_id"].isin(merged_ids),
-        "merged_by_track_overlap",
-        "atcf_identifier",
+    mapping["method"] = np.select(
+        [mapping["atcf_id"].isin(manual_ids), mapping["atcf_id"].isin(merged_ids)],
+        ["merged_by_domain_review", "merged_by_track_overlap"],
+        default="atcf_identifier",
     )
     mapping["needs_review"] = mapping["atcf_id"].isin(ambiguous_ids)
 
@@ -158,6 +173,7 @@ def resolve(best_track: pd.DataFrame) -> IdentityResult:
         "identifiers": int(len(mapping)),
         "physical_groups": int(mapping["physical_id"].nunique()),
         "identifiers_merged": int(len(merged_ids)),
+        "identifiers_merged_by_review": int(len(manual_ids)),
         "identifiers_flagged_for_review": int(len(ambiguous_ids)),
     }
     return IdentityResult(mapping, confident, ambiguous, notes)
@@ -273,7 +289,15 @@ def check_against_ibtracs(mapping: pd.DataFrame, ibtracs_paths: list, seasons: t
         for sid in sids:
             sid_groups.setdefault(sid, set()).add(atcf)
     ib_groups = {frozenset(g) for g in sid_groups.values()}
+    # Merges made on domain review are expected to differ from IBTrACS, which follows
+    # HURDAT2. Report them separately; they do not count as disagreement.
+    reviewed = {frozenset(pair) for pair in MANUAL_MERGES}
+    expected_mapping_only = {g for g in ours_groups - ib_groups if g in reviewed}
+    expected_ibtracs_only = {g for g in ib_groups - ours_groups if any(g < r for r in reviewed)}
+    mapping_only = (ours_groups - ib_groups) - expected_mapping_only
+    ibtracs_only = (ib_groups - ours_groups) - expected_ibtracs_only
     return {
+        "domain_review_merges": sorted(sorted(g) for g in expected_mapping_only),
         "atcf_ids": len(set(ours["atcf"])),
         "physical_cyclones": len(ours_groups),
         "ibtracs_storms": len(ib_groups),
@@ -281,7 +305,7 @@ def check_against_ibtracs(mapping: pd.DataFrame, ibtracs_paths: list, seasons: t
         "confirmed_by_partner_track": confirmed_by_partner,
         "unexplained_unmatched": unexplained,
         "merged_in_both": sorted(sorted(g) for g in ours_groups & ib_groups if len(g) > 1),
-        "mapping_only": sorted(sorted(g) for g in ours_groups - ib_groups),
-        "ibtracs_only": sorted(sorted(g) for g in ib_groups - ours_groups),
-        "agree": ours_groups == ib_groups and not unexplained,
+        "mapping_only": sorted(sorted(g) for g in mapping_only),
+        "ibtracs_only": sorted(sorted(g) for g in ibtracs_only),
+        "agree": not mapping_only and not ibtracs_only and not unexplained,
     }

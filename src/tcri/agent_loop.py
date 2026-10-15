@@ -191,6 +191,7 @@ def run(
     timeout_seconds: int = 900,
     isolation: str = "process",
     max_consecutive_failures: int | None = None,
+    patience: int | None = None,
 ) -> list[Attempt]:
     """Run the loop, appending every iteration to the run's log."""
     backend = backend or StubBackend()
@@ -210,6 +211,11 @@ def run(
             # A provider limit makes every later session fail in seconds. Stopping
             # keeps the log from filling with attempts that measured nothing, and the
             # stop itself is the measurement a limits run is after.
+            if patience and index >= patience and not any(a.ladder_improved for a in attempts[-patience:]):
+                (workdir / "stopped.json").write_text(json.dumps(
+                    {"stopped_at_index": index, "reason": f"{patience} consecutive rounds without a Ladder improvement"},
+                    indent=2) + "\n")
+                break
             recent = attempts[-max_consecutive_failures:] if max_consecutive_failures else []
             if max_consecutive_failures and len(recent) == max_consecutive_failures and all(
                 a.status == "agent_error" for a in recent

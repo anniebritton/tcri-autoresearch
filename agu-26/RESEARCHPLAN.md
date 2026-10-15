@@ -487,6 +487,30 @@ the full experiment, run one end-to-end pilot and replace these estimates with m
 failure rate, and provider limits. If the budget must be reduced, preserve the primary repeats and locked test;
 reduce the number of null replicates while reporting the resulting wider interval.
 
+## Decisions Of 2026-10-15
+
+Made by Annie Britton, study lead and domain reviewer, before any locked outcome was viewed. Values that code reads
+are frozen in `src/tcri/config.py`; the basis for each method is in
+[`reports/methods-basis.md`](reports/methods-basis.md).
+
+| Topic | Decision |
+| --- | --- |
+| Land tolerance | Keep Kaplan & DeMaria (2003)'s one hour, against Natural Earth 1:10m land including small islands. A typical-speed pass over a small island excludes the case; this is accepted. |
+| Reliability bins | Edges 0, 0.02, 0.05, 0.10, 0.15, 0.20, 0.30, 0.50, 1.0. |
+| Sequential hand-offs | Cesar (`AL031996`) and Douglas (`EP071996`) are one physical cyclone, merged by review. Alma (`EP012008`) and Arthur (`AL012008`) stay separate, Arthur being a new genesis from Alma's remnant. |
+| Subtropical stages | Excluded at initialization. The population mismatch with SHIPS-RII is reported on the matched subset. |
+| Central Pacific | `CP`-identifier initializations stay excluded as a scope decision; `EP`-identifier cases west of 140°W stay in. |
+| Modern-era subset | Fit on 2001-2015, the seasons after CIRA's developmental predictors switch from CFSR to operational GFS analyses. |
+| Eastern-Pacific 2023 vintage | The primary analysis keeps every locked-test case; a pre-declared sensitivity repeats it without the eastern-Pacific 2023 cases that differ from the retrieved HURDAT2 revision. |
+| Interval method | Cyclone-cluster bootstrap, 10,000 resamples, 95 percent percentile interval, fixed seed. |
+| Basin weighting | Pooled scores weight every case equally, as the agent's score does; Atlantic and eastern Pacific are always also reported separately. |
+| False claim (null runs) | The final candidate's paired Brier difference against the frozen null base-rate reference on the locked null test has a cyclone-cluster 95 percent interval excluding zero in the favorable direction. |
+| Stopping rule | Every run, agent, null, or scripted: at most 150 rounds, ending early after 50 consecutive rounds without a Ladder improvement; also ending after three consecutive provider failures, logged. The selected candidate is the last Ladder improvement. The scripted arm uses the same rule, so arms differ only in how they search. |
+| Budget fallback | If the budget cannot be met, cut null replicates from 20 toward 10 first and report the wider binomial interval; primary runs keep their full rule. |
+| Prospective floors | Set by the subsampling simulation so the expected cyclone-cluster interval half-width on the paired Brier difference is at most 0.01; the 10-event floor stays as a declared convention. |
+| Same-basin review pairs and deduplication | Reviewed pair by pair from a review packet; decisions recorded in [`reports/identity-inspection.md`](reports/identity-inspection.md). |
+| Freeze date | Target 1 November 2026. |
+
 ## Protocol-Freeze Gates
 
 Do not begin the prospective test until all of the following are complete:
@@ -520,7 +544,8 @@ before the protocol was complete.
 * **August:** implement the evaluator, access controls, candidate interface, scripted-search comparator, and
   historical controls.
 * **August:** run one complete pilot and revise the compute budget.
-* **Before prospective start:** publish the protocol only after every freeze gate passes.
+* **Before prospective start:** publish the protocol only after every freeze gate passes. Target freeze: 1 November
+  2026.
 * **After publication through 29 November 18 UTC:** collect eligible prospective cases without inspecting their
   aggregate result.
 * **No earlier than 2 December:** verify data completeness and score the prospective test once against the frozen
