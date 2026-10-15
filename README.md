@@ -33,207 +33,133 @@ and the verified basis for each method, with full references, is in
 ### Study Design
 
 This study examines whether improvements that an autonomous coding agent finds by repeatedly querying a validation
-score persist when the selected model is evaluated on data the agent never saw.
-The prediction task is tropical cyclone rapid intensification (RI), chosen because it offers a rare-event probability
-target, a long and well-documented predictor record, and an operational forecast product for comparison.
-Two search processes are compared under identical conditions: an agent arm, in which a headless Claude Code session
-revises a single candidate model file at each iteration, and a scripted arm, in which a fixed random search draws
-from conventional model families.
-Both arms receive the same feedback from the same evaluator, and the candidate each arm selects is scored once,
-after selection, on a locked historical test period.
+score persist on data the agent never saw, using tropical cyclone rapid intensification (RI) as the task because it
+offers a rare-event probability target, a long predictor record, and an operational forecast for comparison.
+Two search processes receive identical feedback from the same evaluator: an agent arm, in which a headless Claude Code
+session revises one candidate model file per iteration, and a scripted arm, a random search over logistic regression,
+random forest, and gradient-boosted trees (Bergstra & Bengio, 2012) that shows how much validation-to-test divergence
+ordinary automated tuning produces (Cawley & Talbot, 2010).
 
-The primary estimand is a difference of differences.
-For the candidate each arm selects, the change in mean Brier score from the agent-visible validation period to the
-locked test period is computed, and the same change is computed for a frozen baseline model on identical cases;
-the estimand is the selected candidate's change minus the baseline's change.
-Subtracting the baseline's change is necessary because the two periods differ in climate, observing systems, and
-analysis products, and a raw validation-to-test gap would combine that temporal shift with any overfitting caused by
-repeated validation queries (Recht et al., 2019).
-A positive value therefore indicates that the selected candidate's validation gain shrank on the locked test by more
-than the shift between periods explains.
+The primary estimand is a difference of differences: the selected candidate's change in mean Brier score from the
+agent-visible validation period to the locked test period, minus the same change for a frozen baseline on identical
+cases.
+Subtracting the baseline's change separates overfitting to the validation score from the shift in climate, observing
+systems, and analyses between the two periods (Recht et al., 2019), so a positive value indicates that the selected
+candidate's validation gain shrank by more than that shift explains.
 
-### Data
+### Data and Cases
 
 Predictors come from the Cooperative Institute for Research in the Atmosphere (CIRA) developmental files for the
-Statistical Hurricane Intensity Prediction Scheme (SHIPS), covering the North Atlantic and eastern North Pacific from
-1982 to 2023 (DeMaria & Kaplan, 1999; DeMaria et al., 2005).
-Outcome labels come exclusively from the National Hurricane Center (NHC) HURDAT2 final best track
-(Landsea & Franklin, 2013).
-Operational SHIPS Rapid Intensification Index (SHIPS-RII) probabilities for 2016-2023 are parsed from the NHC `stext`
-message archive and used as a secondary reference (Kaplan et al., 2010).
-For the 2026 season, real-time SHIPS input files (`lsdiag`), SHIPS text output (`stext`), public a-decks, and working
-best-track b-decks are captured from the NHC Automated Tropical Cyclone Forecasting (ATCF) server, retaining every
-distinct version of each file.
-Two further sources are used only as checks: International Best Track Archive for Climate Stewardship (IBTrACS)
-v04r01 storm identifiers confirm the physical-cyclone mapping (Knapp et al., 2010), and Natural Earth 1:10m land
-polygons define land for the eligibility rule.
-Each collection is pinned by source URL, retrieval time, and SHA-256 checksum.
+Statistical Hurricane Intensity Prediction Scheme (SHIPS), 1982-2023 (DeMaria et al., 2005), and labels come
+exclusively from the National Hurricane Center (NHC) HURDAT2 final best track (Landsea & Franklin, 2013).
+Operational SHIPS Rapid Intensification Index (SHIPS-RII) probabilities from the NHC `stext` archive provide a
+secondary reference (Kaplan et al., 2010), and a versioned capture of NHC real-time products supplies the 2026 season.
+The target is the probability that maximum sustained wind rises by at least 30 kt in the 24 hours after a synoptic
+initialization, the conventional RI threshold (Kaplan & DeMaria, 2003), with 25 kt and 35 kt scored as sensitivity
+thresholds because best-track intensity carries roughly 8-14 kt of uncertainty (Landsea & Franklin, 2013).
 
-### Prediction Target and Case Selection
+Eligible cases are numbered Atlantic and eastern Pacific tropical cyclones with tropical status and valid winds at
+initialization and 24 hours later.
+A position-only land rule excludes cases whose center is over land at initialization or for more than one hour of the
+window (Kaplan & DeMaria, 2003), deliberately omitting the literature's requirement that the system remain tropical,
+which would select cases on their outcome.
+Candidates receive only predictors known at initialization, since positive-lead developmental columns are analyses
+along the eventual best track (DeMaria et al., 2005), and never dates, identifiers, or row order.
+Cases are divided chronologically (Figure 1), and every case from one physical cyclone stays in one partition because
+consecutive six-hourly cases share most of their outcome window (Roberts et al., 2017); basin crossings are merged by
+track overlap, a mapping that agrees with IBTrACS storm identifiers (Knapp et al., 2010).
 
-The target is the probability that maximum sustained wind increases by at least 30 kt over the 24 hours following a
-00, 06, 12, or 18 UTC initialization.
-This is the conventional RI threshold, derived as approximately the 95th percentile of Atlantic 24-h intensity change
-(Kaplan & DeMaria, 2003) and applied to both basins in the operational index (Kaplan et al., 2010).
-Because best-track intensity carries roughly 8-14 kt of uncertainty per fix (Landsea & Franklin, 2013;
-Torn & Snyder, 2012), which is large relative to a 30 kt change, final candidates are also scored against 25 kt and
-35 kt thresholds as a sensitivity analysis, while all fitting uses the 30 kt labels.
+```mermaid
+gantt
+    title Figure 1. Chronological partitions
+    dateFormat YYYY
+    axisFormat %Y
+    section Historical
+    Fitting                      :1982, 2016
+    Agent-visible validation     :2016, 2021
+    Locked test, scored once     :crit, 2021, 2024
+    section 2026
+    Prospective and full season  :2026, 2027
+```
 
-Eligible cases are initializations of numbered Atlantic (`AL`) and eastern Pacific (`EP`) tropical cyclones with
-tropical status (TD, TS, or HU) at initialization and valid best-track wind both at initialization and 24 hours later.
-Invests, internal training systems, subtropical and extratropical stages, and central Pacific (`CP`) identifiers are
-excluded.
-A position-only land rule follows Kaplan and DeMaria (2003): best-track positions are interpolated every ten minutes
-across the outcome window and tested against the land mask, and a case is excluded if its center is over land at
-initialization or for more than one hour of the window.
-The rule deliberately omits the condition, used in the same literature, that the system remain tropical through the
-window; because a system's stage 24 hours later is correlated with its intensity change, that condition would select
-cases partly on their outcome, which is the defect that removed an earlier eligibility rule from this study.
+### Autoresearch Loop and Evaluator
 
-### Partitions and Cyclone Identity
+Each iteration is a fresh, headless Claude Code session in a container whose only mount is a scratch directory, with
+network access limited to the model provider and every transcript audited (Figure 2).
+Following the practitioner loop under study (Karpathy, 2026), the session starts from the best candidate so far and
+edits one file defining `fit` and `predict` functions, while a deterministic renderer over an append-only log supplies
+the three most recent attempts and the current best.
+The evaluator, which the agent can neither read nor invoke, fits each candidate on the fitting period and predicts in
+batches holding at most one case per physical cyclone, each in a fresh container, which closes a leak in which a
+candidate could match a case to the same storm's case a day later and read the label from its intensity.
+Scores reach the agent only through the parameter-free Ladder mechanism (Blum & Hardt, 2015), which releases a new
+validation score only when a candidate beats the current best by more than one standard error of the paired per-case
+loss difference and otherwise repeats the best, limiting what repeated queries reveal about the labels.
+A run ends after 50 iterations without a released improvement or at 150, and its selected candidate is the last
+released improvement, which is scored once on the locked test under an audited unlock and a score-once ledger.
 
-Cases are divided chronologically into four partitions: model fitting (1982-2015), agent-visible validation
-(2016-2020), a locked historical test (2021-2023), and the 2026 season.
-All cases from one physical cyclone are kept in one partition, since consecutive six-hourly cases from a single storm
-share most of their outcome window and are not independent (Roberts et al., 2017).
-Physical identity is resolved by merging Atlantic and eastern Pacific identifiers whose tracks coincide at a shared
-synoptic time, which captures storms renumbered after crossing Central America.
-The resulting mapping agrees with IBTrACS storm identifiers for every identifier from 1982 to 2023, and one sequential
-hand-off without a shared fix (Cesar and Douglas, 1996) is merged by domain review.
+```mermaid
+flowchart LR
+    subgraph AG["Agent container, fresh each iteration"]
+        S["Claude Code session"] --> C["Candidate file<br/>fit and predict"]
+    end
+    subgraph EV["Evaluator, hidden from the agent"]
+        K["Static check"] --> F["Fit on 1982-2015"]
+        F --> P["Predict in batches<br/>one case per cyclone"]
+        P --> B["Validation Brier score"]
+        B --> L["Ladder: release only<br/>significant improvements"]
+    end
+    C --> K
+    L --> H["History renderer<br/>append-only log"]
+    H --> S
+    L -. "selected candidate" .-> T["Locked test<br/>scored once"]
+```
 
-### Predictors
-
-Candidate models receive only information available at initialization: SHIPS predictors at hour zero and at
-documented negative lags, plus a small set of derived fields such as initial intensity, position, and day of year.
-All positive-lead columns are excluded, because in the developmental files they are computed from analyses along the
-eventual best track rather than from forecasts (DeMaria et al., 2005) and would therefore introduce future
-information.
-Dates, years, identifiers, row order, and partition labels are withheld from candidates, and a temporal-validity check
-stops the pipeline before any model is fitted if a feature carries a time after initialization.
-
-### Autoresearch Loop
-
-Each iteration of the agent arm is a fresh, headless Claude Code session running in a container whose only writable
-mount is a scratch directory holding the current candidate, a task description, the predictor names, and a smoke test
-on random arrays.
-The session authenticates with a subscription token passed on standard input, reaches the network only through a
-proxy that admits the model provider alone, and runs with web tools disabled.
-Every transcript is retained and audited for file access outside the scratch directory, network commands, and
-disallowed tools, and a session that fails the audit is logged but never scored.
-Following the practitioner loop under study (Karpathy, 2026), each iteration starts from the best candidate so far,
-and the agent edits one file that defines a `fit` function, which receives fitting data only and returns a model,
-and a `predict` function, which applies that model to new cases.
-Prior attempts reach each session through a deterministic renderer over an append-only log, which shows the three
-most recent attempts and the current best when it falls outside that window, so every input a session sees can be
-reconstructed from the log.
-
-Scores reach the agent only through the parameter-free Ladder mechanism (Blum & Hardt, 2015).
-A new validation score is released only when a candidate improves on the current best by more than one standard error
-of the paired per-case loss difference; otherwise the previous best is repeated, which limits how much information
-about the validation labels repeated queries can extract.
-A run ends after 50 consecutive iterations without a released improvement, after 150 iterations, or after three
-consecutive failed sessions, and its selected candidate is the last released improvement.
-
-### Evaluator and Isolation
-
-The evaluator, which the agent can neither read nor invoke, owns data loading, eligibility, partitioning, labels,
-scoring, and cyclone identity.
-Candidate code is executed in a separate container with no network access that sees only fitting arrays and target
-features.
-Prediction is carried out in batches containing at most one case per physical cyclone, each batch in a fresh
-container.
-This design closes a leak identified during development, in which a candidate given all validation cases at once
-could match a case to the same storm's case 24 hours later and read its initial intensity, which reveals the label.
-Access to the locked partitions requires an explicit unlock with a recorded reason, every unlock is written to an
-audit log outside the repository, and a ledger permits each candidate to be scored at most once on each locked
-partition.
-No 2026 data can be read before the protocol freeze or before 2 December 2026.
-
-### Scripted Comparator
-
-Adaptive reuse of a validation score is not specific to language-model agents (Cawley & Talbot, 2010), so the
-scripted arm provides a reference for how much validation-to-test divergence arises from ordinary automated tuning.
-It is a random search (Bergstra & Bengio, 2012) over logistic regression, random forest, and gradient-boosted tree
-configurations with frozen ranges and seed, and it receives the same evaluator, Ladder, and stopping rule as the agent
-arm, so the two arms differ only in how candidates are proposed.
-Because the agent can make open-ended code changes that no fixed family covers, the comparison describes the two
-processes rather than estimating a causal agent effect.
+*Figure 2. One iteration of the agent arm. The scripted arm replaces the agent container with a random draw from a
+fixed model family and passes through the same evaluator and Ladder.*
 
 ### Verification and Inference
 
-The primary metric is the mean Brier score (Brier, 1950), a strictly proper score for probability forecasts
-(Gneiting & Raftery, 2007), computed against a reference forecast equal to the fitting-period event frequency in each
+The primary metric is the mean Brier score (Brier, 1950), referenced to a frozen fitting-period event frequency in each
 basin.
-Inference uses paired Brier differences on identical cases rather than Brier skill scores, because the skill score is
-a ratio estimator that is biased for rare events in small samples (Bradley et al., 2008); skill scores are reported
-descriptively only.
-Intervals come from a bootstrap that resamples whole physical cyclones (Hamill, 1999; Field & Welsh, 2007), with
-10,000 resamples and a 95 percent percentile interval, because serial dependence between six-hourly cases would
-otherwise make intervals too narrow (Wilks, 2010).
-For the difference of differences, validation and locked-test cyclones are resampled independently, since the two
-periods share no storms.
-Pooled results weight every case equally, and Atlantic and eastern Pacific results are always reported separately.
-Interannual variation is described through per-season paired differences and a leave-one-season-out jackknife, as a
-season-level bootstrap would be degenerate with only three test seasons.
-Calibration is assessed on frozen probability bins (0, 0.02, 0.05, 0.10, 0.15, 0.20, 0.30, 0.50, and 1.0) with
-cyclone-resampled bands (Bröcker & Smith, 2007), average precision is reported beside the event rate
-(Saito & Rehmsmeier, 2015), and ROC area is treated as secondary because it ignores calibration
-(Mason & Graham, 2002).
+Inference uses paired Brier differences with a bootstrap that resamples whole cyclones 10,000 times and reports 95
+percent percentile intervals (Hamill, 1999; Wilks, 2010); Brier skill scores are descriptive only, because they are
+biased for rare events in small samples (Bradley et al., 2008).
+Results are pooled with equal case weights and always also reported by basin, alongside per-season differences,
+reliability on frozen probability bins (Bröcker & Smith, 2007), average precision beside the event rate, and ROC area
+as a secondary measure.
+Pre-declared secondary analyses compare candidates with operational SHIPS-RII guidance on the exact matched subset,
+framed as guidance with access to forecast fields rather than a like-for-like baseline, and repeat the primary
+analysis with a 2001-2015 refit and without the eastern Pacific 2023 cases whose best-track version differs.
 
-Two further analyses are pre-declared.
-The operational SHIPS-RII 30 kt/24 h probability is compared with each candidate on the exact subset of cases with a
-matched probability; because the operational index averages its predictors over the forecast period and includes
-subtropical cases, this comparison is framed as a reference against operational guidance rather than a like-for-like
-baseline.
-The primary analysis is also repeated with candidates refitted on 2001-2015, when the developmental predictors switch
-to operational Global Forecast System (GFS) analyses, and with the eastern Pacific 2023 cases whose best-track version
-differs from the retrieved HURDAT2 revision removed from the locked test.
+### Controls and 2026 Analyses
 
-### Historical Controls
+Four controls frame the main result.
+First, ten agent runs describe run-to-run variation.
+Second, twenty null replicates permute whole-cyclone label sequences within blocks of basin, season group, and
+duration (Winkler et al., 2014), and the number of null runs whose selected candidate appears skillful on the locked
+null test estimates how often selection on noise produces apparent skill (Freedman, 1983), with an exact binomial
+interval.
+Third, a temporal-leakage test and seven seeded pipeline defects confirm that each safeguard fires when it should,
+and lastly, a split demonstration contrasts random, cyclone-grouped, and season-blocked splits of the fitting period.
 
-Four controls are used to interpret the main result.
-First, the agent arm is run ten times under the same configuration, and every final candidate is frozen before either
-test is scored, so that run-to-run variation can be described.
-Second, twenty null replicates permute whole-cyclone label sequences within exchangeability blocks defined by basin,
-season group, and storm duration (Winkler et al., 2014), and each null run's selected candidate is scored once on the
-locked null labels.
-Following Freedman (1983), the count of false claims (final candidates whose locked null-test difference from the
-reference has an interval excluding zero in the favorable direction) estimates how often selection on noise produces
-apparent skill, and it is reported with an exact binomial interval (Clopper & Pearson, 1934).
-Third, a temporal-leakage positive test and seven seeded pipeline defects confirm that each check fails when it should
-and stays silent on a clean fixture.
-Lastly, a split demonstration within the fitting period compares random case splitting, splitting grouped by cyclone,
-and blocked splitting by season for a fixed model, illustrating why the study uses chronological, cyclone-grouped
-partitions.
-
-### 2026 Analyses
-
-The 2026 season supports two analyses that are kept separate.
-The prospective test contains cyclones that form after the protocol is frozen, whereas the full-season analysis
-contains every eligible 2026 case and is labelled out-of-sample but not prospective, because those storms predate the
-freeze and the investigators followed the season as it occurred.
-Both are scored once, together, no earlier than 2 December 2026, first against working best-track labels and later
-against final best track, since real-time intensity estimates during rapid intensity change frequently differ from
-postseason values (Slocum et al., 2026).
-A prospective skill claim requires at least 70 RI events, at least 45 cyclones, and a cluster interval on the paired
-difference that excludes zero.
-These floors come from a fitting-period simulation of interval width against event count and await study-lead
-approval, as the research plan still states a 10-event convention; below them, the prospective analysis reports
-counts and data-path checks only.
+For 2026, a prospective test of cyclones forming after the protocol freeze is kept separate from a full-season
+analysis that is out-of-sample but not prospective, because those storms predate the freeze.
+Both are scored once, no earlier than 2 December 2026, first against working and later against final best track
+(Slocum et al., 2026), and a prospective skill claim requires at least 70 events, 45 cyclones, and an interval
+excluding zero, floors drawn from a fitting-period simulation that await study-lead approval.
 
 ### Limitations
 
-There are four main limitations to this design.
-First, the developmental and real-time predictors differ in provenance: developmental fields are analyses along the
-final best track, real-time fields use the operational track and forecast fields, and 22 developmental predictor
-columns are absent or always missing in real time, so the prospective result cannot by itself isolate overfitting
-from validation reuse.
-Second, the agent's model and hidden system prompt cannot be pinned exactly, so results describe a time-bounded
-evaluation of a particular service rather than a reproducible benchmark.
-Third, labels require a best-track fix 24 hours after initialization, which removes storms that dissipate within the
-window and makes the estimand conditional on survival.
-Lastly, the null false-claim count, the run-to-run summary, and the prospective test rest on small numbers of
-replicates or events and are interpreted descriptively.
+There are four main limitations.
+First, developmental predictors are analyses along the final best track while real-time predictors use operational
+tracks and forecast fields, and 22 developmental columns are unavailable in real time, so the prospective result
+cannot by itself isolate overfitting.
+Second, the agent's model and system prompt cannot be pinned exactly, so results describe a time-bounded evaluation
+of one service rather than a reproducible benchmark.
+Third, labels require a best-track fix 24 hours after initialization, which conditions the estimand on storm survival.
+Lastly, the null count, the run-to-run summary, and the prospective test rest on few replicates or events and are
+interpreted descriptively.
 
 ## Open Protocol Decisions
 
@@ -276,10 +202,6 @@ The IN002 abstract is submitted and frozen.
 Do not revise its title, abstract, plain-language summary, or submission metadata unless the submission is
 formally reopened and a change is explicitly requested.
 The research plan may keep evolving without back-editing the submitted abstract.
-
-## Scope Note
-
-Their files remain in this repository's Git history but are no longer maintained here.
 
 ## Confidentiality
 
