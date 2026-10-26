@@ -11,10 +11,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-DATA_ROOT = REPO_ROOT / "agu-26" / "data"
+DATA_ROOT = REPO_ROOT / "data"
 DEV_SHIPS_DIR = DATA_ROOT / "dev-ships"
 HURDAT2_DIR = DATA_ROOT / "hurdat2"
-DOCS_DIR = DATA_ROOT / "docs"
+FORMAT_DOCS_DIR = DATA_ROOT / "format-docs"
 RT2026_DIR = DATA_ROOT / "rt2026"
 CAPTURE2026_DIR = DATA_ROOT / "capture2026"
 IBTRACS_DIR = DATA_ROOT / "ibtracs"
@@ -23,7 +23,7 @@ LANDMASK_SHAPEFILE = LANDMASK_DIR / "ne_10m_land.shp"
 IBTRACS_FILES = ("ibtracs.NA.list.v04r01.csv", "ibtracs.EP.list.v04r01.csv")
 
 DERIVED_DIR = DATA_ROOT / "derived"
-REPORTS_DIR = REPO_ROOT / "agu-26" / "reports"
+IDENTITY_REVIEW_DIR = REPO_ROOT / "docs" / "identity-review"
 RUNS_DIR = REPO_ROOT / "runs"
 
 DEV_SHIPS_FILES = {
@@ -61,7 +61,7 @@ PROSPECTIVE_FREEZE_UTC: str | None = None
 LAST_ELIGIBLE_INIT_UTC = "2026-11-29T18:00:00Z"
 
 # No 2026 score of any kind before this time, and none before the protocol freeze
-# (RESEARCHPLAN.md, "Prospective Procedure" and "2026 Season Handling").
+# (docs/protocol.md, "Prospective Procedure" and "2026 Season Handling").
 EARLIEST_2026_SCORING_UTC = "2026-12-02T00:00:00Z"
 
 # Partitions the evaluator will materialize without an explicit unlock.
@@ -81,7 +81,7 @@ OUTCOME_WINDOW_H = 24
 # ------------------------------------------------- frozen analysis choices
 #
 # Decided by Annie Britton, 2026-10-15, before any locked outcome was viewed. See
-# agu-26/RESEARCHPLAN.md, "Decisions Of 2026-10-15".
+# docs/protocol.md, "Decisions Of 2026-10-15".
 
 # Reliability-diagram bin edges: resolution where rare-event forecasts sit.
 RELIABILITY_BIN_EDGES = (0.0, 0.02, 0.05, 0.10, 0.15, 0.20, 0.30, 0.50, 1.0)
@@ -101,7 +101,7 @@ PROSPECTIVE_TARGET_HALF_WIDTH = 0.01
 PROSPECTIVE_MIN_EVENTS = 10
 
 # Floors from the fitting-period subsampling simulation (`tcri floor-simulation`;
-# agu-26/reports/floor-simulation.md): the smallest grid points from which the expected
+# docs/protocol.md, "2026 Season Handling"): the smallest grid points from which the expected
 # half-width is below PROSPECTIVE_TARGET_HALF_WIDTH by more than two Monte Carlo
 # standard errors under each of three simulation seeds. A skill claim needs both; the
 # declared 10-event convention is far weaker than the simulated event floor.
@@ -176,7 +176,7 @@ MISSING_SENTINEL = 9999
 # ------------------------------------------------------------------ sandbox
 #
 # The agent arm runs a headless coding agent in a container. These values are part of
-# the protocol record; see agu-26/reports/agent-isolation.md.
+# the protocol record; see docs/safeguards.md.
 
 SANDBOX_DIR = REPO_ROOT / "sandbox"
 

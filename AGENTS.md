@@ -1,0 +1,171 @@
+# AGENTS.md
+
+Guidance for AI coding assistants working in this repository.
+
+## What This Repository Is
+
+The research repository for Quantum Rise's AGU 2026 IN002 contribution on autoresearch applied to tropical cyclone
+rapid intensification (TCRI).
+A coding agent edits one candidate-model file, a fixed non-AI evaluator fits and scores it, and only a single
+aggregate score returns to the agent.
+The study asks how often gains selected against agent-visible validation data survive on data the agent never saw,
+and which safeguards make the result auditable.
+It evaluates the automated model-selection process, not a new operational forecast.
+
+## Where Things Are
+
+* [`README.md`](README.md): overview, figures, and quick start.
+* [`docs/protocol.md`](docs/protocol.md): the protocol and the authoritative source for current state.
+  Read it before reasoning about partitions, eligibility, metrics, or the agent/evaluator boundary.
+* [`docs/agent-inputs.md`](docs/agent-inputs.md): everything a headless session receives, verbatim.
+  `tests/test_agent_inputs.py` fails when it drifts from the code, so update it with any change to the task text,
+  instruction, smoke test, baseline, history renderer, static-check rules, tools, or feature list.
+* [`docs/safeguards.md`](docs/safeguards.md): the isolation evidence and every defect found while building the
+  harness.
+* [`docs/methods-basis.md`](docs/methods-basis.md): the published basis for every non-agent method.
+* [`docs/abstract.md`](docs/abstract.md): the submitted AGU IN002 abstract.
+  Frozen: do not revise its title, abstract, plain-language summary, or submission metadata unless the submission is
+  formally reopened and the user explicitly requests a change.
+* `docs/identity-review/`: the generated identity decision sheet and its figures
+  (`uv run python scripts/identity_review_packet.py`).
+* [`data/README.md`](data/README.md): every collection, its provenance, and its parsing cautions;
+  `data/dictionaries/` holds the `lsdiag` and `stext` field dictionaries.
+* `src/tcri/`: the harness.
+  `evaluator.py` owns the boundary, `cases.py` eligibility and partitions, `allowlist.py` what a candidate may see,
+  `agent_loop.py` and `scripted_search.py` the two arms, `headless.py` and `sandbox.py` the agent session and its
+  containers, `transcript_audit.py` the per-session audit, `realtime.py` the 2026 tables, and `final_scoring.py` the
+  one-time scoring of frozen candidates.
+* `sandbox/`: the Dockerfile, pinned requirements exported from `uv.lock`, and the egress allowlist.
+* `candidates/baseline.py`: the starting candidate and the shape every candidate must take.
+* `tests/`: protocol tests, one file per area, checking the claims the report will make.
+  Tests that start containers or reach the network run only with `TCRI_DOCKER_TESTS=1`.
+* `runs/`: study run logs, empty until the first study run; the development pilots are archived at
+  `~/.tcri/archive/pilot-runs-2026`.
+
+## Running It
+
+```sh
+uv sync                                    # Python 3.12 environment from the lockfile
+uv run pytest                              # protocol tests
+uv run python -m tcri.cli build-dataset    # parse and join the sources
+uv run python -m tcri.cli resolve-identity # physical-cyclone mapping
+uv run python -m tcri.cli prepare          # eligible population, partitions, references
+uv run python -m tcri.cli check-identity   # physical-cyclone mapping against IBTrACS
+uv run python -m tcri.cli rii-coverage     # SHIPS-RII stext matched to eligible cases, 2016-2023
+uv run python -m tcri.cli sandbox-build    # agent, runner, and egress images; needs colima running
+uv run python -m tcri.cli score candidates/baseline.py --isolation docker
+uv run python -m tcri.cli scripted-search --budget 150
+uv run python -m tcri.cli agent-loop --iterations 10 --backend stub
+uv run python -m tcri.cli agent-loop --iterations 10 --backend headless --workdir runs/<name>
+uv run python -m tcri.cli split-demo       # fixed baseline under three splits of the fitting period
+uv run python -m tcri.cli floor-simulation # prospective floors from fitting data only
+uv run python -m tcri.cli capture          # versioned retrieval of the NHC real-time sources
+uv run python -m tcri.cli build-realtime   # the locked 2026 tables, from the capture
+uv run python -m tcri.cli score-final --partition validation --candidate NAME=PATH
+uv run python -m tcri.cli estimand --validation <npz> --locked <npz>
+uv run python -m tcri.cli reconcile-audit --entry-utc <utc> --reason <text>
+```
+
+Scripted search, the agent loop, and final scoring run every candidate in the runner container and refuse to run
+otherwise; `score --isolation process` remains as a development tool and says so.
+A workdir that already holds a run log is refused unless `--resume` is passed.
+`score-final` on a locked partition needs the unlock described in the plan and is a one-time protocol event.
+
+The `headless` backend runs one sandboxed Claude Code session per iteration, signed in with a Claude subscription
+token from `claude setup-token`, read from `CLAUDE_CODE_OAUTH_TOKEN` or `~/.tcri/oauth-token`.
+No API key is used anywhere in this study; do not add an API-key backend or pass `ANTHROPIC_API_KEY` into a container.
+The `stub` backend needs no token and exists to exercise the harness; it still scores in the runner container, so it
+needs colima running and a current runner image.
+Stub results are not autoresearch results and must never be reported as such.
+
+## Load-Bearing Study Facts
+
+These are easy to get wrong by reasoning from general ML habits instead of the plan.
+
+* Four chronological partitions: fitting 1982-2015, agent-visible validation 2016-2020, locked historical test
+  2021-2023, and the 2026 season.
+  All cases from one physical cyclone stay in one partition.
+* The agent sees one Ladder score per candidate, released only on a significant paired improvement (Blum & Hardt
+  2015); otherwise the best so far repeats.
+  No case-level results, labels, identifiers, logs, or filesystem paths, and no locked data is ever mounted where the
+  agent runs.
+* The evaluator owns data loading, partitions, preprocessing, outcomes, scoring, and the physical-cyclone mapping.
+  The agent edits one candidate-model file.
+* Each iteration is a fresh agent session; prior attempts arrive through a deterministic renderer over an
+  append-only log.
+* Target: the probability that maximum sustained wind rises by at least 30 kt over the following 24 hours, at 00,
+  06, 12, or 18 UTC initializations.
+* Primary population: numbered `AL` and `EP` tropical cyclones, tropical status at initialization, valid winds at t=0
+  and t+24, no `80`-`89` identifiers, and the position-only land rule.
+  Invests, subtropical and extratropical stages, and `CP` initializations are excluded.
+  The land rule tests best-track centers against Natural Earth 1:10m land, excluding a case over land at t=0 or for
+  more than one hour of the window (`src/tcri/landmask.py`); it must never condition on stage or intensity inside the
+  window, which is why the earlier `DELV` rule was removed.
+* Primary metric: mean Brier score against a frozen fitting-period event-frequency reference and, on the matched
+  subset only, the operational SHIPS-RII probability.
+  Inference uses paired Brier differences; skill scores are descriptive only.
+* Primary estimand: the selected candidate's validation-to-locked-test change minus the frozen baseline's change on
+  the same cases, so temporal shift is not mistaken for adaptive overfitting.
+* Positive-lead columns are excluded: in developmental files they are post-initialization analyses along the best
+  track, and in real-time `lsdiag` they describe an operational forecast track.
+* Consecutive cases from one cyclone are not independent: uncertainty uses paired resampling by physical cyclone, and
+  no season-level bootstrap is used.
+* Protocol-freeze gates block the prospective test; never backdate the test boundary or use storms that predate
+  protocol completion.
+
+## No Study Statistics In Auto-Loaded Files
+
+A coding agent run with this repository as its working directory auto-loads this file before it takes any action,
+so anything written here reaches it with no code path, tool call, or log entry.
+An earlier version of this file listed partition sizes, per-partition event rates including the locked test, the
+base-rate reference, and the baseline score, which handed an agent locked-partition statistics and a target to beat.
+
+Rule: no scores, partition sizes, event rates, or reference values in this file, in `README.md`, or in anything else
+auto-loaded from the repository root.
+
+A second rule applies while the study is in progress: Markdown documents hold rules, decisions, and methods, not
+measured counts, coverage figures, costs, or scores, because those go stale as the data and code change.
+Name the CLI command that produces a number instead of copying the number.
+Protocol constants (thresholds, budgets, seeds, floors) and values from the literature are not measurements.
+Measured results belong in the final report, written at the end, which must never be on a filesystem an agent can
+reach; the generated identity packet is the one exception, because it is a decision sheet regenerated from the
+data.
+
+## Qualitative Facts Established By The Build
+
+* Lags barely exist in the developmental record: only ocean and track rows carry -6 and -12 h values, and the
+  evaluator drops the resulting all-empty columns using the fitting partition alone.
+* The developmental files contain no invests and no `80`-`89` training systems; that problem is real-time only.
+* Every basin crossing carries two ATCF identifiers detected at exactly 0.0 km, and no cross-basin pair falls between
+  0 and 500 km, so the merge threshold is not load-bearing.
+* The physical-cyclone mapping agrees with IBTrACS for every Atlantic and eastern-Pacific identifier from 1982 to 2023
+  once IBTrACS is restricted to NHC-sourced rows, apart from the Cesar/Douglas merge made on domain review.
+* No 2026 prospective rows exist until the protocol freeze is set; both 2026 partitions are built by
+  `tcri build-realtime` from the `capture2026` capture, and both are locked.
+
+## Working With The Data
+
+* Join real-time `lsdiag` and `stext` on the 14-character stem, never on storm number alone; invest numbers `90`-`99`
+  are reused.
+* `lsdiag` and the developmental files are fixed-width; preserve blank leading columns, because whitespace
+  tokenization shifts fields onto the wrong lead.
+* `9999` is the `lsdiag` missing sentinel; `stext` also uses `LOST`, `DIS`, `xx.x`, `xxx.x`, and `N/A`.
+* Field-level interpretation belongs in the data dictionaries, not in analysis code or filenames.
+* 2026 data come only from `tcri capture`, which versions every retrieval and never overwrites retained bytes.
+  `rt2026/` is the earlier manual snapshot, superseded by the capture on 2026-10-15; no scored path reads it.
+* An audit date is not a data date; do not extend a coverage endpoint because the live directories were checked later.
+
+## Conventions
+
+* Follow the `markdown-style` skill for any Markdown here: one sentence per line, Title Case headings, `*` for
+  first-level bullets.
+* State provenance and limits explicitly; vague claims about data or results are a defect, not a style preference.
+* Keep documentation in the files listed above rather than adding new ones.
+* Name things for what they are; do not reintroduce event- or venue-named folders such as `agu-26/`.
+
+## People
+
+* Annie Britton (Quantum Rise): study lead and abstract author.
+* A tropical-cyclone scientist must approve the predictor allowlist and case-eligibility rules before the protocol
+  is frozen.
+  That reviewer is not yet named; confirm before writing anything that implies sign-off.

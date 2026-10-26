@@ -1,0 +1,134 @@
+"""`docs/agent-inputs.md` quotes exactly what a headless session receives.
+
+The document is the reviewer's record of the agent's inputs, so every verbatim block in
+it must match the code that produces that input. A change to the task text, the
+instruction, the smoke test, the baseline, the history renderer, or the feature list
+fails here until the document is updated with it.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from tcri import config, headless, sandbox
+from tcri.agent_loop import BASELINE_CANDIDATE, Attempt, build_prompt
+
+DOC = (config.REPO_ROOT / "docs" / "agent-inputs.md").read_text()
+
+
+def _fenced(language: str) -> list[str]:
+    """Bodies of every fenced block with this language tag, at any fence length."""
+    pattern = re.compile(rf"^(`{{3,}}){language}\n(.*?)\n\1$", re.MULTILINE | re.DOTALL)
+    return [match.group(2) for match in pattern.finditer(DOC)]
+
+
+def test_task_text_is_verbatim():
+    assert headless.CONTRACT.strip() in _fenced("markdown")
+
+
+def test_instruction_is_verbatim():
+    assert headless.INSTRUCTION in _fenced("text")
+
+
+def test_smoke_test_is_verbatim():
+    assert headless.SMOKE_TEST.strip() in _fenced("python")
+
+
+def test_baseline_is_verbatim():
+    assert BASELINE_CANDIDATE.read_text().strip() in _fenced("python")
+
+
+def test_first_history_is_verbatim():
+    rendered = build_prompt([], {}, contract="").strip()
+    assert rendered in _fenced("text")
+
+
+def test_history_forms_are_verbatim():
+    attempts = [
+        Attempt(index=0, status="ok", score=None, rationale="<one sentence from RATIONALE.txt>",
+                wall_seconds=0.0, released=0.111111, ladder_improved=True),
+        Attempt(index=1, status="ok", score=None, rationale="<one sentence>",
+                wall_seconds=0.0, released=0.111111, ladder_improved=False),
+        Attempt(index=2, status="rejected_static_check", score=None, rationale="<one sentence>", wall_seconds=0.0),
+        Attempt(index=3, status="audit_failed", score=None, rationale="withheld", wall_seconds=0.0),
+    ]
+    codes = {0: "<candidate file>", 1: "<candidate file>", 2: "<candidate file>"}
+    rendered = build_prompt(attempts, codes, contract="").strip()
+    assert rendered in _fenced("text")
+
+
+def test_session_tools_match_the_sandbox():
+    assert ", ".join(f"`{tool}`" for tool in sandbox.AGENT_TOOLS) in DOC
+    assert f"`{config.AGENT_MODEL}`" in DOC
+    version = re.search(r"CLAUDE_CODE_VERSION=(\S+)", (config.SANDBOX_DIR / "Dockerfile").read_text()).group(1)
+    assert f"Claude Code {version}" in DOC
+
+
+def test_feature_list_matches_the_evaluator():
+    if not (config.DERIVED_DIR / "cases.parquet").exists():
+        pytest.skip("derived case table not built; run tcri build-dataset and resolve-identity")
+    from tcri.evaluator import Evaluator
+
+    evaluator = Evaluator()
+    evaluator.prepare()
+    listed = [block for block in _fenced("text") if "init_intensity_kt" in block]
+    assert len(listed) == 1
+    assert listed[0].split() == evaluator.features
+
+
+def _clause(opening: str) -> set[str]:
+    """Backticked words in the task-text paragraph containing `opening`, from there on."""
+    paragraph = next(p for p in headless.CONTRACT.split("\n\n") if opening in p)
+    return set(re.findall(r"`([^`]+)`", paragraph[paragraph.index(opening):]))
+
+
+def test_task_text_lists_each_static_check_rule_in_its_own_clause():
+    """A candidate is never rejected for a rule the agent was not told."""
+    from tcri import evaluator
+
+    assert _clause("It may not import") == set(evaluator.FORBIDDEN_IMPORTS)
+    assert _clause("It may not use any of these as a plain name") - {"open(...)", "input = x"} == set(evaluator.FORBIDDEN_NAMES)
+    listed = _clause("It may not access any of these as an attribute")
+    assert listed - {"model.load(...)", "from numpy import load", "write_"} == set(evaluator.FORBIDDEN_ATTRIBUTES)
+    for word in ("`write_`", "`global`", "`nonlocal`", "f-string", "docstring"):
+        assert word in headless.CONTRACT
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import sys\n",
+        "x = open\n",
+        "input = 1\n",
+        "def f(m):\n    return m.load()\n",
+        "from numpy import load\n",
+        "from x import write_thing\n",
+        "def f(m):\n    m.write_bytes(1)\n",
+        "def f():\n    global g\n",
+        "def f(a, b):\n    return f'{a}/{b}'\n",
+        "def f():\n    pass\n\n'not a docstring /'\n",
+    ],
+)
+def test_task_text_examples_are_rejected(tmp_path, source):
+    from tcri import evaluator
+
+    path = tmp_path / "candidate.py"
+    path.write_text(source)
+    assert evaluator.static_check(path) is not None
+
+
+def test_docstrings_may_contain_separators(tmp_path):
+    from tcri import evaluator
+
+    path = tmp_path / "candidate.py"
+    path.write_text('"""Module a/b."""\n\n\nclass M:\n    """Class a/b."""\n\n\ndef f():\n    """Function a/b."""\n')
+    assert evaluator.static_check(path) is None
+
+
+def test_stub_uses_the_real_task_text():
+    from tcri.agent_loop import StubBackend
+
+    assert StubBackend.contract == headless.CONTRACT

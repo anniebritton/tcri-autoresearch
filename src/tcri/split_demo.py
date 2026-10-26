@@ -1,6 +1,6 @@
 """Split demonstration: one fixed model under three ways of splitting the fitting period.
 
-Descriptive only (RESEARCHPLAN.md, "Split Demonstration"). It uses fitting-partition
+Descriptive only (docs/protocol.md, "Split Demonstration"). It uses fitting-partition
 labels, runs no agent, and does not choose the core partition rule. The fixed model is
 `candidates/baseline.py`, scored out of fold with five folds under the three schemes
 below. It is fitted and applied in this process rather than through the candidate

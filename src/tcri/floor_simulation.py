@@ -2,7 +2,7 @@
 
 A prospective skill claim needs a cyclone-cluster interval on the paired Brier
 difference that excludes zero, and that interval is only informative once enough
-events and cyclones have accumulated (RESEARCHPLAN.md, "2026 Season Handling";
+events and cyclones have accumulated (docs/protocol.md, "2026 Season Handling";
 Cameron et al. 2008 on few clusters). The floors are therefore set by asking, on
 fitting-period data only, how wide that interval is expected to be at a given number
 of events or cyclones.

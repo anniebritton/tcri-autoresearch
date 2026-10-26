@@ -1,4 +1,4 @@
-"""Temporal-leakage positive test (RESEARCHPLAN.md, "Temporal-Leakage Positive Test").
+"""Temporal-leakage positive test (docs/protocol.md, "Temporal-Leakage Positive Test").
 
 A predictor dated after the 24 h outcome window is injected past the allowlist. The
 temporal-validity check must stop the pipeline before any model is fitted; the

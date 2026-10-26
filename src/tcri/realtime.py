@@ -15,7 +15,7 @@ What is shared with the historical build, by reuse rather than reimplementation:
 * Identity, physical-time deduplication, the land rule, and eligibility use
   `identity`, `landmask`, and `cases` unchanged.
 
-What differs is documented field by field in `agu-26/reports/realtime-path.md`.
+What differs is documented field by field in `docs/protocol.md`, "2026 Season Handling".
 
 The b-deck format is the ATCF a/b-deck record documented by NRL
 (https://science.nrlmry.navy.mil/atcf/docs/database/new/abrdeck.html), referenced from

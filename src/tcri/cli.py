@@ -106,7 +106,7 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
         "iterations_requested": args.iterations,
         "resume": args.resume,
         "sandbox": sandbox.describe(),
-        "contract_sha256": hashlib.sha256(getattr(backend, "contract", "").encode()).hexdigest(),
+        "contract_sha256": hashlib.sha256(backend.contract.encode()).hexdigest(),
         "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     manifests = loop_module.read_log(workdir / "manifests.jsonl")
@@ -329,7 +329,7 @@ def build_parser() -> argparse.ArgumentParser:
     capture_parser = subparsers.add_parser("capture", help="versioned capture of the NHC real-time sources")
     capture_parser.add_argument("--verify", action="store_true",
                                 help="re-hash every retained version against the manifest instead of fetching")
-    capture_parser.add_argument("--root", default=None, help="capture root; defaults to agu-26/data/capture2026")
+    capture_parser.add_argument("--root", default=None, help="capture root; defaults to data/capture2026")
     capture_parser.add_argument("--log", default=None,
                                 help="where --verify appends its result; defaults to the primary collection")
     capture_parser.set_defaults(func=cmd_capture)

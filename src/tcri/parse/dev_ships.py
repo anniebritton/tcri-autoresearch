@@ -1,7 +1,7 @@
 """Parser for the CIRA SHIPS developmental predictor files.
 
 Layout, verified against the retrieved 1982-2023 files and consistent with the
-`lsdiag` parsing contract in `agu-26/data/rt2026/lsdiag-data-dictionary.md`:
+`lsdiag` parsing contract in `data/dictionaries/lsdiag.md`:
 
 * ASCII fixed-width records, one case per `HEAD`...`LAST` block.
 * Values occupy five-character slots; the row descriptor sits at a fixed column.

@@ -1,8 +1,8 @@
 """Write the identity domain-review packet and its track figures.
 
 Run with `uv run python scripts/identity_review_packet.py`. Writes
-`agu-26/reports/identity-review-packet.md` and one SVG per flagged pair under
-`agu-26/reports/figures/identity-review/`.
+`docs/identity-review/packet.md` and one SVG per flagged pair under
+`docs/identity-review/figures/`.
 
 The packet is a one-time document for the domain reviewer. It presents facts for each
 same-basin pair flagged by `tcri.identity.resolve` and for every case the physical-time
@@ -28,8 +28,8 @@ import pandas as pd
 
 from tcri import allowlist, cases, config, dataset, identity, landmask
 
-PACKET_PATH = config.REPORTS_DIR / "identity-review-packet.md"
-FIGURE_DIR = config.REPORTS_DIR / "figures" / "identity-review"
+PACKET_PATH = config.IDENTITY_REVIEW_DIR / "packet.md"
+FIGURE_DIR = config.IDENTITY_REVIEW_DIR / "figures"
 PAIRS_CSV = config.DERIVED_DIR / "identity_ambiguous_pairs.csv"
 
 SERIES = ("#2a78d6", "#eb6834")  # categorical slots 1 and 2; markers differ too
@@ -302,8 +302,8 @@ def render(facts: list[dict], dedup: list[dict], handoffs: list[dict], figure_re
         "",
         "Regenerate with `uv run python scripts/identity_review_packet.py` after `tcri resolve-identity`.",
         "Inputs are `identity_ambiguous_pairs.csv`, `best_track.parquet`, `cases.parquet`, and "
-        "`identity_mapping.parquet` in `agu-26/data/derived/`, built from the pinned HURDAT2 and CIRA developmental files.",
-        "Background: [`identity-inspection.md`](identity-inspection.md).",
+        "`identity_mapping.parquet` in `data/derived/`, built from the pinned HURDAT2 and CIRA developmental files.",
+        "Background: [`protocol.md`](../protocol.md#cyclone-identity).",
         "",
         "Eligibility is given as a partition name only; best-track winds, outcomes, and scores are omitted.",
         "HURDAT2 status is shown as stage only (tropical, subtropical, extratropical, other), because the "
