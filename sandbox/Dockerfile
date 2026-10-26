@@ -5,7 +5,7 @@
 #
 # Neither image contains the tcri package, the repository, or any study data. The
 # only study-derived content that ever enters a container is what the harness mounts
-# for that one run. See agu-26/reports/agent-isolation.md.
+# for that one run. See docs/safeguards.md.
 #
 # Build with `uv run python -m tcri.cli sandbox-build`, which records image digests.
 

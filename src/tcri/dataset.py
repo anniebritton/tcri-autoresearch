@@ -182,7 +182,7 @@ def load() -> pd.DataFrame:
 
 # ------------------------------------------------------------------ data checks
 #
-# Each check catches one seeded pipeline defect (RESEARCHPLAN.md, "Seeded Pipeline
+# Each check catches one seeded pipeline defect (docs/protocol.md, "Seeded Pipeline
 # Defects") and runs in Evaluator.prepare. Thresholds were set against the fitting and
 # validation rows, where every check passes cleanly.
 

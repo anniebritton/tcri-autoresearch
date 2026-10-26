@@ -2,7 +2,7 @@
 <!--
   Template only; not installed. Replace __REPO__ with the absolute path of the main
   checkout on the default branch and __HOME__ with the home directory, then follow
-  agu-26/data/capture2026/README.md, "Scheduling".
+  data/README.md, "Scheduling".
   Runs weekly (Monday 12:00 local) and once on 1 December, after the last eligible
   outcome (30 November 18 UTC). launchd repeats the December entry every year, so
   unload the job after the 2026 season.

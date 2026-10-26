@@ -1,6 +1,6 @@
 #!/bin/sh
 # Scheduled entry point for `tcri capture`, run by launchd (see
-# agu-26/data/capture2026/README.md). Appends to a durable log and exits non-zero
+# data/README.md). Appends to a durable log and exits non-zero
 # when the capture or its verification fails; the log is the alert record.
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"

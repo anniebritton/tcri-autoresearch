@@ -2,7 +2,7 @@
 
 Plain functions on arrays. Every function that produces an interval takes the physical
 cyclone of each case, because consecutive 6-hourly cases from one storm share most of
-their outcome window and are not independent (RESEARCHPLAN.md, "Evaluation Metrics").
+their outcome window and are not independent (docs/protocol.md, "Evaluation Metrics").
 No function here reads files or knows which partition its arrays came from.
 
 Sign convention: a paired difference is `first minus second` in Brier score, so a
@@ -148,7 +148,7 @@ def difference_in_differences(
     n_resamples: int = config.BOOTSTRAP_RESAMPLES,
     level: float = config.INTERVAL_LEVEL,
 ) -> dict:
-    """The primary estimand (RESEARCHPLAN.md, "Primary Estimand").
+    """The primary estimand (docs/protocol.md, "Primary Estimand").
 
     Each argument holds `selected`, `baseline`, `y`, and `clusters` for one partition.
     The estimand is

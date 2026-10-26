@@ -34,33 +34,7 @@ import numpy as np
 
 from tcri import config, nulls
 from tcri.evaluator import CandidateResult, Evaluator, Ladder
-
-CONTRACT = """You are revising one Python file that predicts tropical-cyclone rapid intensification.
-
-The file must define exactly these two functions:
-
-    def fit(fit_x, fit_y, feature_names):
-        # returns a fitted model: any object that can be pickled
-
-    def predict(model, x, feature_names):
-        # returns one probability in [0, 1] per row of x
-
-`fit_x` is a float64 array of shape (n_fit, n_features) and `fit_y` holds 0/1 outcomes.
-`x` has the same columns. `feature_names` names the columns. Missing values are NaN.
-`fit` is called once. `predict` is called many times on small batches of validation
-rows, each call in a fresh container that loads the pickled model, so each row's
-prediction should depend on that row and the model alone. `global` and `nonlocal`
-statements are rejected, and nothing a call stores survives to the next call.
-
-You may change features, preprocessing, model structure, and hyperparameters. You may
-use numpy, pandas, and scikit-learn. You receive one aggregate validation score after
-each attempt: a Brier score, where lower is better. You never see validation labels or
-per-case results.
-
-Return the complete file contents as a single Python code block and one sentence
-explaining the change.
-"""
-
+from tcri.headless import CONTRACT
 
 @dataclass
 class Attempt:
@@ -83,6 +57,7 @@ class Attempt:
 
 class AgentBackend(Protocol):
     name: str
+    contract: str  # the task text every prompt opens with
 
     def propose(self, prompt: str, index: int, start_code: str) -> tuple[str, str, dict, dict]:
         """Return (code, rationale, usage, meta) for one fresh session.
@@ -96,6 +71,9 @@ class StubBackend:
     """Deterministic non-model backend for plumbing tests and cost measurement."""
 
     name = "stub"
+    # The stub reads nothing, but its prompts carry the real task text, so a stub run
+    # exercises the same prompt files and records the same contract hash.
+    contract = CONTRACT
 
     VARIANTS = [
         ("median", "LogisticRegression(max_iter=3000, C=1.0)", "baseline logistic"),
@@ -181,7 +159,7 @@ def render_history(attempts: list[Attempt], codes: dict[int, str], window: int =
     return "\n".join(lines)
 
 
-def build_prompt(attempts: list[Attempt], codes: dict[int, str], contract: str = CONTRACT) -> str:
+def build_prompt(attempts: list[Attempt], codes: dict[int, str], contract: str) -> str:
     return f"{contract}\n\nPrior attempts:\n\n{render_history(attempts, codes)}\n\nPropose the next revision."
 
 
@@ -354,7 +332,7 @@ def run(
                         "last_error": recent[-1].error}
                 (workdir / "stopped.json").write_text(json.dumps(stop, indent=2) + "\n")
                 break
-            prompt = build_prompt(attempts, codes, contract=getattr(backend, "contract", CONTRACT))
+            prompt = build_prompt(attempts, codes, contract=backend.contract)
             (workdir / f"prompt_{index:04d}.txt").write_text(prompt)
             start_code = starting_code(attempts, codes)
 

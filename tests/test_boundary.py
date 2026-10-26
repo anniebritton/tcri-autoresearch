@@ -222,7 +222,7 @@ def test_first_iteration_has_no_history():
         "from subprocess import run\ndef predict(m,x,n): return x[:,0]",
         "import tcri.dataset\ndef predict(m,x,n): return x[:,0]",
         "def predict(m,x,n):\n    f = open('/tmp/x')\n    return x[:,0]",
-        "def fit_predict(a,b,c,d):\n    p = 'agu-26/data/derived/cases.parquet'\n    return c[:,0]",
+        "def fit_predict(a,b,c,d):\n    p = 'data/derived/cases.parquet'\n    return c[:,0]",
         "import pandas as pd\ndef predict(m,x,n):\n    return pd.read_parquet(x)",
         "def predict(m,x,n):\n    return __builtins__['open']",
         "def predict(m,x,n):\n    s = chr(47)\n    return x[:,0]",
@@ -320,7 +320,7 @@ def test_static_check_allows_slashes_in_docstrings_only(tmp_path):
     prose.write_text('"""A linear/boosted blend."""\n\ndef predict(m, x, n):\n    """Fit/predict."""\n    return x\n')
     assert static_check(prose) is None
     path = tmp_path / "path.py"
-    path.write_text('"""Doc."""\nP = "agu-26/data/derived/cases.parquet"\n')
+    path.write_text('"""Doc."""\nP = "data/derived/cases.parquet"\n')
     assert static_check(path) is not None
 
 

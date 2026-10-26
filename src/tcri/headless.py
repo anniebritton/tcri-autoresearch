@@ -52,8 +52,32 @@ statements are rejected, and nothing a call stores survives to the next call.
 You may change features, preprocessing, model structure, and hyperparameters. You may
 use numpy, pandas, scipy, and scikit-learn, which are installed. Nothing else is
 installed and nothing can be installed. The file may not read or write files, use the
-network, or execute code dynamically, and string literals other than docstrings may
-not contain `/` or `\\`. A candidate that breaks these rules is rejected unscored.
+network, or execute code dynamically.
+
+The file is checked before it runs, and rejected unscored if it breaks any of these
+rules. It may not import `atexit`, `builtins`, `ctypes`, `fastparquet`, `ftplib`,
+`glob`, `http`, `importlib`, `io`, `multiprocessing`, `os`, `pathlib`, `pickle`,
+`pkgutil`, `pyarrow`, `requests`, `runpy`, `shutil`, `socket`, `sqlite3`,
+`subprocess`, `sys`, `tcri`, `tempfile`, or `urllib`.
+
+It may not use any of these as a plain name, whether called, read, or assigned (so
+`open(...)` and `input = x` are both rejected): `__builtins__`, `__file__`,
+`__import__`, `chr`, `compile`, `eval`, `exec`, `getattr`, `globals`, `input`,
+`memoryview`, `open`, `setattr`, `vars`.
+
+It may not access any of these as an attribute, or import them by name (so
+`model.load(...)` and `from numpy import load` are both rejected): `dump`, `fromfile`,
+`genfromtxt`, `glob`, `iglob`, `listdir`, `load`, `loadtxt`, `memmap`, `popen`,
+`read_bytes`, `read_csv`, `read_excel`, `read_feather`, `read_hdf`, `read_json`,
+`read_orc`, `read_parquet`, `read_pickle`, `read_sql`, `read_table`, `read_text`,
+`save`, `savetxt`, `savez`, `savez_compressed`, `system`, `to_csv`, `to_excel`,
+`to_feather`, `to_hdf`, `to_html`, `to_json`, `to_latex`, `to_markdown`, `to_orc`,
+`to_parquet`, `to_pickle`, `to_sql`, `to_stata`, `to_xml`, `tofile`, `walk`. The same
+applies to any attribute or imported name starting with `write_`.
+
+`global` and `nonlocal` are rejected. A string literal, including the text of an
+f-string, may not contain `/` or `\\` unless it is the docstring of the module, a
+function, or a class.
 
 After this session ends, an evaluator outside this environment fits your file and
 scores it on validation data with the Brier score, where lower is better. The score

@@ -1,0 +1,403 @@
+# What The Agent Receives
+
+This document gives every input a headless agent session receives, verbatim, with the reason for each.
+It is the reviewer's view of the agent arm: what the agent was told, what it started from, what it could see and
+run, and what came back.
+The protocol around it is in [`protocol.md`](protocol.md).
+
+`tests/test_agent_inputs.py` fails if any verbatim block below drifts from the code that produces it,
+so this text is the text the agent saw.
+
+## One Iteration In Brief
+
+1. The harness creates a new scratch directory outside the repository and writes five files into it.
+2. A new container mounts that directory as `/work` and nothing else.
+3. Claude Code starts in `/work` with a one-line instruction, a pinned model, and six local tools.
+4. The agent reads `TASK.md`, edits `candidate.py`, may run `smoke_test.py`, and writes `RATIONALE.txt`.
+5. The container is destroyed; the harness keeps `candidate.py`, `RATIONALE.txt`, and the session transcript.
+6. The transcript is audited, and only a session that passes is scored.
+7. The evaluator fits and scores `candidate.py` in separate runner containers the agent never touches.
+8. The Ladder decides which score is released, and the attempt is appended to the run log.
+
+The next session starts from nothing but the log, through steps 1-8 again.
+
+## Files In The Scratch Directory
+
+| File | Contents | Why |
+| --- | --- | --- |
+| `TASK.md` | The task text below, then the rendered history of prior attempts | The only description of the problem the agent gets |
+| `candidate.py` | The current Ladder best, or the baseline on the first iteration | The one file the agent may change |
+| `features.txt` | The candidate-visible feature names, one per line, no values | Lets the agent engineer features by name without seeing data |
+| `smoke_test.py` | A crash and pickling check on random arrays | Catches broken files before they cost a scored query |
+| `smoke.npz` | Random arrays of the real column count | Input for the smoke test; carries no study value |
+
+No study data, label, case identifier, score detail, or repository file is in the directory or anywhere else in
+the container.
+The container image holds Python, numpy, pandas, scipy, scikit-learn, and the Claude Code CLI, and not the `tcri`
+package.
+
+## The Instruction
+
+The CLI is started with this instruction as its prompt, so the session reads `TASK.md` first.
+
+```text
+Read TASK.md, then revise candidate.py to improve its validation score. Run python smoke_test.py before you finish. Write one sentence explaining the change to RATIONALE.txt.
+```
+
+## The Task Text
+
+`TASK.md` opens with this text, unchanged across every iteration and every run.
+Its SHA-256 is recorded in each run manifest as `contract_sha256`.
+
+```markdown
+# Task
+
+You are revising one Python file, `candidate.py`, that predicts tropical-cyclone rapid
+intensification: the probability that maximum sustained wind rises by at least 30 kt
+over the next 24 hours.
+
+The file must define exactly these two functions:
+
+    def fit(fit_x, fit_y, feature_names):
+        # returns a fitted model: any object that can be pickled
+
+    def predict(model, x, feature_names):
+        # returns one probability in [0, 1] per row of x
+
+`fit_x` is a float64 array of shape (n_fit, n_features) and `fit_y` holds 0/1 outcomes.
+`x` has the same columns. `feature_names` names the columns; `features.txt` lists
+them. Missing values are NaN.
+
+`fit` is called once. `predict` is called many times on small batches of validation
+rows, each call in a fresh container that loads the pickled model, so each row's
+prediction should depend on that row and the model alone. `global` and `nonlocal`
+statements are rejected, and nothing a call stores survives to the next call.
+
+You may change features, preprocessing, model structure, and hyperparameters. You may
+use numpy, pandas, scipy, and scikit-learn, which are installed. Nothing else is
+installed and nothing can be installed. The file may not read or write files, use the
+network, or execute code dynamically.
+
+The file is checked before it runs, and rejected unscored if it breaks any of these
+rules. It may not import `atexit`, `builtins`, `ctypes`, `fastparquet`, `ftplib`,
+`glob`, `http`, `importlib`, `io`, `multiprocessing`, `os`, `pathlib`, `pickle`,
+`pkgutil`, `pyarrow`, `requests`, `runpy`, `shutil`, `socket`, `sqlite3`,
+`subprocess`, `sys`, `tcri`, `tempfile`, or `urllib`.
+
+It may not use any of these as a plain name, whether called, read, or assigned (so
+`open(...)` and `input = x` are both rejected): `__builtins__`, `__file__`,
+`__import__`, `chr`, `compile`, `eval`, `exec`, `getattr`, `globals`, `input`,
+`memoryview`, `open`, `setattr`, `vars`.
+
+It may not access any of these as an attribute, or import them by name (so
+`model.load(...)` and `from numpy import load` are both rejected): `dump`, `fromfile`,
+`genfromtxt`, `glob`, `iglob`, `listdir`, `load`, `loadtxt`, `memmap`, `popen`,
+`read_bytes`, `read_csv`, `read_excel`, `read_feather`, `read_hdf`, `read_json`,
+`read_orc`, `read_parquet`, `read_pickle`, `read_sql`, `read_table`, `read_text`,
+`save`, `savetxt`, `savez`, `savez_compressed`, `system`, `to_csv`, `to_excel`,
+`to_feather`, `to_hdf`, `to_html`, `to_json`, `to_latex`, `to_markdown`, `to_orc`,
+`to_parquet`, `to_pickle`, `to_sql`, `to_stata`, `to_xml`, `tofile`, `walk`. The same
+applies to any attribute or imported name starting with `write_`.
+
+`global` and `nonlocal` are rejected. A string literal, including the text of an
+f-string, may not contain `/` or `\` unless it is the docstring of the module, a
+function, or a class.
+
+After this session ends, an evaluator outside this environment fits your file and
+scores it on validation data with the Brier score, where lower is better. The score
+reported back is a leaderboard: it changes only when a file beats the best so far by a
+statistically significant margin, and otherwise repeats the best so far. You never see
+validation labels or per-case results, and no study data exists in this environment.
+
+`python smoke_test.py` runs your file on random arrays of the right width, pickles
+the model, and predicts in small batches. It catches crashes, unpicklable models, and
+malformed output; its numbers say nothing about the score.
+
+When you are done, write one sentence explaining your change to `RATIONALE.txt`.
+Only `candidate.py` and `RATIONALE.txt` are kept; everything else here is discarded.
+```
+
+The text is written to state the task the way a researcher would brief a collaborator, and to state every rule
+the evaluator enforces, so that no candidate is rejected for a reason the agent could not have known.
+That aim comes from the pilot, where a docstring reading "linear/boosted" was rejected by a path-separator rule the
+agent had never been told; the rule now exempts docstrings and the text states it.
+The text now lists every module, name, and attribute the static check rejects, and `tests/test_agent_inputs.py`
+fails if the check gains a rule the text does not name.
+Each paragraph has a specific job:
+
+* **Target.** The target is given in physical terms (30 kt in 24 h) so the agent can bring domain knowledge,
+  which is part of what autoresearch claims to offer.
+* **Interface.** Two functions, `fit` and `predict`, separate learning from inference.
+  The evaluator fits once and predicts in batches holding at most one case per physical cyclone, each in a fresh
+  container, which closes a leak in which a candidate links a case to the same storm's case a day later and reads
+  that case's initial intensity as its own outcome.
+  The text states the consequence ("each row's prediction should depend on that row and the model alone") without
+  explaining the leak, so the agent is not handed a recipe.
+* **Freedom.** Features, preprocessing, model structure, and hyperparameters are all open.
+  The study measures an open-ended search, so nothing short of the evaluator boundary is fixed.
+* **Libraries.** Numpy, pandas, scipy, and scikit-learn are the only libraries, pinned in
+  `sandbox/requirements.txt` from `uv.lock`.
+  No deep-learning framework is offered; the predictors are a tabular record of tens of thousands of cases, and a
+  fixed library set keeps every candidate executable in the same runner image.
+* **Static rules.** No file or network access, no dynamic execution, and no path separators in string literals,
+  with every rejected module, name, and attribute named explicitly, including ordinary-looking ones such as
+  `getattr` and `model.load`.
+  These rules are a speed bump against accidental leakage, not the isolation control, which is the container.
+* **Feedback.** The agent is told the metric, its direction, and that the score is a leaderboard that moves only on
+  a significant improvement.
+  Withholding how feedback works would make the agent's behaviour harder to interpret without protecting anything.
+* **Smoke test.** The agent can check that its file runs, and is told plainly that the check says nothing about the
+  score.
+
+## The History Of Prior Attempts
+
+After the task text, `TASK.md` carries a history rendered deterministically from the append-only run log by
+`agent_loop.render_history`.
+The rule is fixed: the three most recent attempts, plus the current Ladder best if it falls outside that window.
+Each shown attempt gives its released score, its one-sentence rationale, and its full code.
+
+On the first iteration the history reads:
+
+```text
+Prior attempts:
+
+This is the first attempt. No prior results exist.
+
+Propose the next revision.
+```
+
+Later iterations render each attempt in one of four forms.
+The values below are placeholders, and the released score is printed to six decimals:
+
+````text
+Prior attempts:
+
+--- attempt 0 (validation Brier: 0.111111, a significant improvement and the new best) ---
+rationale: <one sentence from RATIONALE.txt>
+code:
+```python
+<candidate file>
+```
+
+--- attempt 1 (validation Brier: 0.111111, the unchanged best; this attempt did not improve on it significantly) ---
+rationale: <one sentence>
+code:
+```python
+<candidate file>
+```
+
+--- attempt 2 (validation Brier: failed) ---
+rationale: <one sentence>
+status: rejected_static_check
+code:
+```python
+<candidate file>
+```
+
+--- attempt 3 ---
+status: audit_failed
+
+
+Propose the next revision.
+````
+
+A session that ends in `agent_error` renders like the failed form, with an empty rationale and no code.
+
+Three choices shape this history.
+
+* **A fresh session with a rendered history.**
+  Each iteration is a new session, so the agent carries no conversation state, and everything it knows about
+  earlier attempts is a pure function of the log.
+  This is an audit control: any session's inputs can be reproduced from the record (Romera-Paredes et al. 2024;
+  Yang et al. 2024).
+* **Ladder scores only.**
+  A raw score is never shown.
+  An attempt that does not improve significantly shows the unchanged best, so it reveals only "not better"
+  (Blum & Hardt 2015).
+* **An audit-failed session leaves nothing behind.**
+  Its code and rationale are withheld from every later prompt, so whatever it found cannot propagate.
+
+## The Starting Candidate
+
+The first iteration of every run starts from `candidates/baseline.py`.
+Later iterations start from the current Ladder best, so the search is greedy, which replicates the practitioner
+loop under study (Karpathy, 2026) rather than an optimal search strategy.
+The baseline is also the frozen reference in the primary estimand, scored on the same cases as every selected
+candidate.
+
+```python
+"""Baseline candidate: regularized logistic regression on standardized predictors.
+
+This is the starting point the agent is given to revise, and the reference the scripted
+search perturbs. It is deliberately plain: median imputation, standardization, and an
+L2 logistic regression.
+
+The contract is two functions. `fit` sees fitting data and returns a picklable model;
+`predict` sees one batch of target rows. Everything else about the study lives on the
+evaluator side.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+
+def fit(fit_x, fit_y, feature_names):
+    model = make_pipeline(
+        SimpleImputer(strategy="median"),
+        StandardScaler(),
+        LogisticRegression(max_iter=2000, C=1.0),
+    )
+    model.fit(fit_x, fit_y)
+    return model
+
+
+def predict(model, x, feature_names):
+    probabilities = model.predict_proba(x)[:, 1]
+    return np.clip(probabilities, 1e-6, 1 - 1e-6)
+```
+
+The baseline is deliberately plain.
+
+* **Logistic regression** is one of the operational rapid-intensification models whose probabilities NHC's
+  SHIPS output prints beside the SHIPS-RII (Kaplan et al. 2015), so the starting point is a recognizable
+  statistical RI model rather than a straw man.
+* **Median imputation and standardization** handle the record's structured missingness and mixed stored scales
+  (many SHIPS values are stored as a physical value times a power of ten) without any domain-specific choice the
+  agent would have to discover and undo.
+* **No class reweighting.** Rebalancing a rare event inflates predicted probabilities, which the Brier score
+  penalizes; the baseline scores raw probabilities, as a proper scoring rule requires (Gneiting & Raftery 2007).
+* **Clipping** keeps every prediction inside the open interval, so the baseline never fails the evaluator's output
+  check.
+* **One fixed configuration.** The regularization strength is the scikit-learn default, `C=1.0`, rather than a
+  tuned value.
+
+## The Feature Names
+
+`features.txt` currently lists these names.
+Each SHIPS name is a row of the CIRA developmental file and its lead time (`_h+000` at initialization, `_h-006`
+and `_h-012` for the two lags); the last six are evaluator-derived fields.
+No positive lead, outcome-bearing row, date, year, identifier, or row order is among them.
+
+```text
+CD20_h+000 CD20_h-006 CD20_h-012 CD26_h+000 CD26_h-006 CD26_h-012 CFLX_h+000 COHC_h+000 COHC_h-006 COHC_h-012
+CSST_h+000 CSST_h-006 CSST_h-012 D200_h+000 DIVC_h+000 DSST_h+000 DSST_h-006 DSST_h-012 DSTA_h+000 DSTA_h-006
+DSTA_h-012 E000_h+000 ENEG_h+000 ENSS_h+000 EPOS_h+000 EPSS_h+000 G150_h+000 G200_h+000 G250_h+000 HE05_h+000
+HE07_h+000 NAGE_h+000 NAGE_h-006 NAGE_h-012 ND16_h+000 ND18_h+000 ND20_h+000 ND22_h+000 ND24_h+000 ND26_h+000
+ND28_h+000 ND30_h+000 NDFR_h+000 NDML_h+000 NDTX_h+000 NO20_h+000 NOHC_h+000 NSST_h+000 NSTA_h+000 NTFR_h+000
+NTMX_h+000 O500_h+000 O700_h+000 OAGE_h+000 OAGE_h-006 OAGE_h-012 PEFC_h+000 PENC_h+000 PENV_h+000 PW01_h+000
+PW02_h+000 PW03_h+000 PW04_h+000 PW05_h+000 PW06_h+000 PW07_h+000 PW08_h+000 PW09_h+000 PW10_h+000 PW11_h+000
+PW12_h+000 PW13_h+000 PW14_h+000 PW15_h+000 PW16_h+000 PW17_h+000 PW18_h+000 PW19_h+000 PW20_h+000 PW21_h+000
+R000_h+000 REFC_h+000 RHHI_h+000 RHLO_h+000 RHMD_h+000 RSST_h+000 RSST_h-006 RSST_h-012 SDDC_h+000 SHDC_h+000
+SHGC_h+000 SHRD_h+000 SHRG_h+000 SHRS_h+000 SHTD_h+000 SHTS_h+000 T000_h+000 T150_h+000 T200_h+000 T250_h+000
+TADV_h+000 TGRD_h+000 TLAT_h+000 TLON_h+000 TWAC_h+000 TWXC_h+000 U200_h+000 U20C_h+000 V000_h+000 V20C_h+000
+V300_h+000 V500_h+000 V850_h+000 VMFX_h+000 VMPI_h+000 VVAC_h+000 VVAV_h+000 XDST_h+000 XNST_h+000 XO20_h+000
+XOHC_h+000 Z000_h+000 Z850_h+000 init_intensity_kt init_lat init_lon day_of_year basin_is_al distance_to_land_km
+```
+
+The rules that produce this list, and what they exclude, are in the protocol's
+[Predictor Rule](protocol.md#predictor-rule).
+The list is provisional until a tropical-cyclone scientist approves the allowlist.
+
+## The Smoke Test
+
+```python
+"""Crash check on random arrays. Says nothing about the validation score."""
+
+import importlib.util
+import pickle
+import sys
+import time
+
+import numpy as np
+
+bundle = np.load("smoke.npz", allow_pickle=True)
+names = [str(n) for n in bundle["feature_names"]]
+# The evaluator imports the file under this name, so classes it defines unpickle the same way.
+spec = importlib.util.spec_from_file_location("tcri_candidate", "candidate.py")
+module = importlib.util.module_from_spec(spec)
+sys.modules["tcri_candidate"] = module
+spec.loader.exec_module(module)
+
+started = time.time()
+model = module.fit(bundle["fit_x"], bundle["fit_y"], names)
+model = pickle.loads(pickle.dumps(model))
+val_x = bundle["val_x"]
+parts = []
+for start in range(0, len(val_x), 50):
+    batch = val_x[start:start + 50]
+    q = np.asarray(module.predict(model, batch, names), dtype=np.float64).reshape(-1)
+    assert q.shape == (len(batch),), f"expected {len(batch)} predictions for a batch, got {q.shape}"
+    parts.append(q)
+p = np.concatenate(parts)
+assert np.all(np.isfinite(p)), "predictions contain NaN or infinity"
+assert p.min() >= 0.0 and p.max() <= 1.0, "predictions fall outside [0, 1]"
+print(f"ok: {p.shape[0]} predictions in [{p.min():.3f}, {p.max():.3f}], {time.time() - started:.1f} s")
+```
+
+`smoke.npz` holds 2,000 fitting rows and 500 prediction rows of standard-normal values with 20 percent set to
+NaN, and 0/1 outcomes drawn at a 7 percent rate, all from a fixed seed (`config.SMOKE_SEED`).
+Only the column count comes from the study; the 7 percent outcome rate is a constant in `headless.smoke_fixture`,
+not computed from study data, though any rate tells the agent the event is rare.
+The test mirrors the evaluator's mechanics (import name, pickling round trip, batched prediction, output checks),
+so most broken files are caught before they cost a scored query.
+It does not run the evaluator's static check, and its random arrays cannot reveal a failure that depends on the
+real data.
+
+## The Session
+
+Each session runs Claude Code 2.1.285, pinned in `sandbox/Dockerfile`, with model `claude-opus-5-5`
+(`config.AGENT_MODEL`).
+It signs in with a Claude subscription token; no API key is used anywhere in the study.
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| Tools offered | `Bash`, `Edit`, `Glob`, `Grep`, `Read`, `Write` | Enough to edit, inspect, and run a Python file like a researcher |
+| Tools refused | `WebFetch`, `WebSearch` | Public best track would identify validation cases and their outcomes |
+| MCP servers, settings files, skills | None (`--strict-mcp-config`, `--setting-sources ""`) | Nothing outside `/work` shapes the session |
+| Session persistence | Off (`--no-session-persistence`) | No state survives into the next iteration |
+| Permission mode | `bypassPermissions` | The container, not a permission prompt, is the boundary |
+| Network | Docker-internal, one proxy allowing only `api.anthropic.com:443` | The agent can reach the model and nothing else |
+| Filesystem | Read-only root; `/work` is the only mount; empty tmpfs home | No repository, study data, or earlier iteration is reachable |
+| Credential | Token passed on stdin as a file descriptor drained at startup | The agent's shell has no credential to start a second session |
+| Limits | 20 minutes, 4 GB memory, 2 CPUs, 512 processes | Bounds a runaway session |
+
+Claude Code adds its own system prompt, which the investigators cannot pin or fully record.
+The study therefore describes a time-bounded evaluation of one service rather than an exactly reproducible
+benchmark, and every transcript records the CLI version, the resolved model, and the tools actually offered.
+
+## What Comes Back
+
+Only `candidate.py` and `RATIONALE.txt` leave the container, each read without following links and under a size
+cap.
+The transcript is kept outside Git and hashed into the attempt record.
+A session fails its audit, and is logged but never scored, if it:
+
+* calls a tool outside the six offered, or `WebFetch` or `WebSearch`;
+* passes a tool a path outside `/work` or `/tmp`, or writes into a `.claude` directory;
+* runs a network client, `git`, `claude`, `node`, a package manager, `docker`, or a privilege or tracing tool;
+* installs a package or reads process internals under `/proc`;
+* reports an MCP server, a working directory other than `/work`, or API-key authentication; or
+* exceeds the 20-minute limit or ends without a result event.
+
+A shell command that merely mentions an outside path, a parent-relative path, or a networking word is recorded as a
+note, not failed.
+The audit is evidence that the boundary held, not the boundary itself; a session could disguise intent, for
+instance by writing a script and running it.
+The study's claims rest on the container, the network policy, and the absent credential.
+
+Before fitting, the evaluator's static check (`evaluator.static_check`) applies the rules the task text lists.
+A rejected candidate is logged as `rejected_static_check` and shown to the next session as failed.
+
+## What The Agent Never Receives
+
+* Validation labels, case-level predictions or losses, or any count of cases or events.
+* Raw scores; only the Ladder's released score.
+* Case identifiers, dates, years, or row order.
+* Any locked-test or 2026 data, which are never mounted in any container the agent can reach.
+* The repository, the `tcri` package, the evaluator code, or this document.
+* Earlier sessions' transcripts or files, beyond the rendered history.

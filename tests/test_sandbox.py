@@ -412,6 +412,7 @@ def test_run_stops_after_consecutive_session_failures(tmp_path):
 
     class Failing:
         name = "failing"
+        contract = "test task"
 
         def propose(self, prompt, index, start_code):
             raise RuntimeError("rate limited")
@@ -433,6 +434,7 @@ def test_run_stops_after_patience_rounds_without_ladder_improvement(tmp_path):
 
     class Stub:
         name = "stub"
+        contract = "test task"
 
         def propose(self, prompt, index, start_code):
             return start_code, "same file again", {}, {}
