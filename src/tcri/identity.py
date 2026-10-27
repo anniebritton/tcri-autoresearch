@@ -197,8 +197,7 @@ def deduplicate_physical_time(cases: pd.DataFrame, predictor_columns: list[str])
     silently discarded a labelled record in favour of an unlabelled one for Gert 1993
     and Joan/Miriam 1988. Where the blocks differ (Bonnie 2022, Julia 2022, Otto 2016),
     they usually differ in the ocean-heat (`CFLX`, `ND16`-`ND28`) rows at equal
-    completeness, so the tie-break decides which values the model sees; that choice is
-    in the domain-review packet.
+    completeness, so the tie-break decides which values the model sees.
 
     The rule is provisional and is listed for domain review.
     """

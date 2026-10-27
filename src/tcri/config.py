@@ -23,7 +23,6 @@ LANDMASK_SHAPEFILE = LANDMASK_DIR / "ne_10m_land.shp"
 IBTRACS_FILES = ("ibtracs.NA.list.v04r01.csv", "ibtracs.EP.list.v04r01.csv")
 
 DERIVED_DIR = DATA_ROOT / "derived"
-IDENTITY_REVIEW_DIR = REPO_ROOT / "docs" / "identity-review"
 RUNS_DIR = REPO_ROOT / "runs"
 
 DEV_SHIPS_FILES = {

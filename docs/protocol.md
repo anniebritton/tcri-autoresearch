@@ -10,7 +10,6 @@ Companion documents:
 * [`safeguards.md`](safeguards.md): the isolation the agent arm depends on, its evidence, and the defects found
   while building the harness.
 * [`methods-basis.md`](methods-basis.md): the published basis for every non-agent method, with full references.
-* [`identity-review/packet.md`](identity-review/packet.md): the generated decision sheet for cyclone identity.
 * [`decision-log.md`](decision-log.md): design choices the study lead questioned or reversed, with what a reader
   should check.
 * [`../data/README.md`](../data/README.md): the data collections, their provenance, and their parsing cautions.
@@ -270,9 +269,12 @@ The mapping agrees with IBTrACS `SID` for every Atlantic and eastern-Pacific ide
 (Knapp et al. 2010), apart from the Cesar/Douglas merge made on review, which IBTrACS keeps as two storms.
 A missed sequential hand-off would pass the partition assertions silently, because unmerged identifiers carry
 distinct physical identifiers.
-`tcri resolve-identity` builds the mapping and the review lists, `tcri check-identity` compares it with IBTrACS
-using NHC-sourced rows only (JTWC rows reuse NHC numbers for unrelated tracks), and the open decisions are in
-[`identity-review/packet.md`](identity-review/packet.md).
+`tcri resolve-identity` builds the mapping and the review lists, and `tcri check-identity` compares it with IBTrACS
+using NHC-sourced rows only (JTWC rows reuse NHC numbers for unrelated tracks).
+
+On 2026-10-26 the study lead visually checked the tracks of every same-basin pair flagged for review.
+Each pair is two distinct storms with separate geneses, and none is one storm duplicated under two identifiers, so
+no same-basin pair is merged.
 
 ## Evaluation Metrics
 
@@ -556,7 +558,8 @@ Each of the following needs a decision from the study lead before the protocol i
 1. Confirm the null-label strata without event and intensity classes.
 2. Approve the 70-event and 45-cyclone prospective floors.
 3. Choose the basin stratum for the Bonnie (2022) cases matched to eastern-Pacific SHIPS-RII guidance.
-4. Decide the pairs and cases in [`identity-review/packet.md`](identity-review/packet.md).
+4. Confirm the deduplication rule for basin-crossing cases; the same-basin pairs were checked on 2026-10-26 and
+   none is merged.
 5. Reconcile the two `test` entries in the unlock audit before the first locked scoring.
 6. Choose where the capture schedule runs and the second storage location.
 7. Confirm the contract-only starting file for agent runs; see
