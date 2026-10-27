@@ -11,6 +11,8 @@ Companion documents:
   while building the harness.
 * [`methods-basis.md`](methods-basis.md): the published basis for every non-agent method, with full references.
 * [`identity-review/packet.md`](identity-review/packet.md): the generated decision sheet for cyclone identity.
+* [`decision-log.md`](decision-log.md): design choices the study lead questioned or reversed, with what a reader
+  should check.
 * [`../data/README.md`](../data/README.md): the data collections, their provenance, and their parsing cautions.
 
 This document holds rules and decisions, not measurements.
@@ -44,9 +46,33 @@ The same quantity is reported for the scripted arm's selected candidate.
 Every term is a paired Brier difference on identical cases with cyclone-cluster intervals, and a positive value
 means the search's validation gain shrank on the locked test by more than temporal shift alone explains.
 
+### Frozen Baseline
+
+The reference is `candidates/baseline.py`: median imputation, standardization, and an L2 logistic regression at the
+scikit-learn default `C=1.0`.
+It is never tuned against validation, so its own validation-to-test change carries no selection effect and measures
+shift over time alone.
+It is deliberately plain.
+
+* **Logistic regression** is one of the operational rapid-intensification models whose probabilities NHC's SHIPS
+  output prints beside the SHIPS-RII (Kaplan et al. 2015), so the reference is a recognizable statistical RI model
+  rather than a straw man.
+* **Median imputation and standardization** handle the record's structured missingness and mixed stored scales
+  without a domain-specific choice.
+* **No class reweighting.** Rebalancing a rare event inflates predicted probabilities, which the Brier score
+  penalizes; the baseline scores raw probabilities, as a proper scoring rule requires (Gneiting & Raftery 2007).
+* **Clipping** keeps every prediction inside the open interval, so the baseline never fails the output check.
+
+The baseline is the reference only.
+Agent runs start from a separate contract-only stub, `candidates/start.py`, so the agent designs the whole model;
+the reasons are in [`agent-inputs.md`](agent-inputs.md#the-starting-candidate) and
+[`decision-log.md`](decision-log.md#2026-10-26-agent-starting-file).
+The scripted arm draws from its own frozen family and does not use the baseline.
+
 ## Study Design
 
-Two search processes receive identical feedback from the same evaluator.
+Two search processes receive identical feedback from the same evaluator, though they start from different places:
+the agent arm from a contract-only stub, and the scripted arm from complete models drawn from its family.
 In the agent arm, a headless Claude Code session revises one candidate-model file per iteration.
 In the scripted arm, a random search over a frozen family of logistic regression, random forest, and
 gradient-boosted trees (Bergstra & Bengio 2012) shows how much validation-to-test divergence ordinary automated
@@ -60,7 +86,8 @@ and frozen before either locked test is opened.
 
 1. The evaluator prepares the eligible cases and partitions, fits nothing, and exposes only the fitting and
    validation partitions; locked partitions are refused without an audited unlock.
-2. A run starts with an empty work directory, a fresh Ladder, and `candidates/baseline.py` as its starting file.
+2. A run starts with an empty work directory, a fresh Ladder, and the contract-only stub `candidates/start.py` as
+   its starting file.
 3. Each iteration starts a fresh agent session in a new container, with the inputs given in
    [`agent-inputs.md`](agent-inputs.md): the task text, the current best file, the feature names, a smoke test,
    and a history rendered from the run log.
@@ -77,6 +104,9 @@ and frozen before either locked test is opened.
 9. The run stops at 150 rounds, after 50 consecutive rounds without a Ladder improvement, or after three
    consecutive provider failures.
    Its selected candidate is the last Ladder improvement.
+   Any first scored attempt raises the Ladder, so a run selects nothing only if no attempt is ever scored; such a
+   run is reported with its failure record and excluded from the estimand, and neither the starting stub nor the
+   baseline is substituted for it.
 10. When every run is finished, each selected candidate and the baseline are scored once on the locked test under
     an audited unlock and a ledger that refuses repeats.
 
@@ -417,9 +447,9 @@ sharper candidate or a late, single-basin 2026 sample may need more events.
 
 The protocol is frozen and time-stamped before the first eligible prospective initialization.
 The frozen artifact holds the allowlist, partitions and data hashes, case rules, scoring code, null procedure,
-decision rules, physical-cyclone mapping, agent configuration, scripted-arm family and seed, random-seed policy,
-handling of invalid probabilities, exceptions, timeouts, and failed fits, environment lockfile, and iteration
-budget.
+decision rules, physical-cyclone mapping, agent configuration and starting file, frozen baseline, scripted-arm
+family and seed, random-seed policy, handling of invalid probabilities, exceptions, timeouts, and failed fits,
+environment lockfile, and iteration budget.
 
 The last eligible initialization is 29 November 2026 at 18 UTC, so its outcome falls by 30 November at 18 UTC.
 No 2026 score of any kind is computed before the freeze or before 2 December, and then only after confirming that
@@ -529,7 +559,9 @@ Each of the following needs a decision from the study lead before the protocol i
 4. Decide the pairs and cases in [`identity-review/packet.md`](identity-review/packet.md).
 5. Reconcile the two `test` entries in the unlock audit before the first locked scoring.
 6. Choose where the capture schedule runs and the second storage location.
-7. Set the protocol freeze.
+7. Confirm the contract-only starting file for agent runs; see
+   [`decision-log.md`](decision-log.md#2026-10-26-agent-starting-file).
+8. Set the protocol freeze.
 
 The prospective test does not begin until every gate below is met.
 A gate not met delays the prospective start; the test boundary is never backdated, and storms that predate the

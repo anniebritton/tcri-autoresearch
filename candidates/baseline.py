@@ -1,8 +1,9 @@
 """Baseline candidate: regularized logistic regression on standardized predictors.
 
-This is the starting point the agent is given to revise, and the reference the scripted
-search perturbs. It is deliberately plain: median imputation, standardization, and an
-L2 logistic regression.
+This is the frozen reference in the primary estimand. It is never tuned against
+validation, so its validation-to-locked-test change measures shift over time alone. It
+is deliberately plain: median imputation, standardization, and an L2 logistic
+regression. The agent never sees it; agent runs start from `candidates/start.py`.
 
 The contract is two functions. `fit` sees fitting data and returns a picklable model;
 `predict` sees one batch of target rows. Everything else about the study lives on the

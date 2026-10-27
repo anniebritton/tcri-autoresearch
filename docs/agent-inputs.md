@@ -26,7 +26,7 @@ The next session starts from nothing but the log, through steps 1-8 again.
 | File | Contents | Why |
 | --- | --- | --- |
 | `TASK.md` | The task text below, then the rendered history of prior attempts | The only description of the problem the agent gets |
-| `candidate.py` | The current Ladder best, or the baseline on the first iteration | The one file the agent may change |
+| `candidate.py` | The current Ladder best, or the starting stub on the first iteration | The one file the agent may change |
 | `features.txt` | The candidate-visible feature names, one per line, no values | Lets the agent engineer features by name without seeing data |
 | `smoke_test.py` | A crash and pickling check on random arrays | Catches broken files before they cost a scored query |
 | `smoke.npz` | Random arrays of the real column count | Input for the smoke test; carries no study value |
@@ -219,62 +219,56 @@ Three choices shape this history.
 
 ## The Starting Candidate
 
-The first iteration of every run starts from `candidates/baseline.py`.
+The first iteration of every run starts from `candidates/start.py`, a stub that meets the contract and predicts
+the fitting-period event frequency for every case.
 Later iterations start from the current Ladder best, so the search is greedy, which replicates the practitioner
 loop under study (Karpathy, 2026) rather than an optimal search strategy.
-The baseline is also the frozen reference in the primary estimand, scored on the same cases as every selected
-candidate.
 
 ```python
-"""Baseline candidate: regularized logistic regression on standardized predictors.
+"""Starting candidate: the fitting-period event frequency for every case.
 
-This is the starting point the agent is given to revise, and the reference the scripted
-search perturbs. It is deliberately plain: median imputation, standardization, and an
-L2 logistic regression.
-
-The contract is two functions. `fit` sees fitting data and returns a picklable model;
-`predict` sees one batch of target rows. Everything else about the study lives on the
-evaluator side.
+This file meets the contract and nothing more. `fit` sees fitting data and returns a
+picklable model; `predict` sees one batch of target rows and returns one probability
+per row. Everything else about the model is open.
 """
 
 from __future__ import annotations
 
 import numpy as np
-from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
 
 
 def fit(fit_x, fit_y, feature_names):
-    model = make_pipeline(
-        SimpleImputer(strategy="median"),
-        StandardScaler(),
-        LogisticRegression(max_iter=2000, C=1.0),
-    )
-    model.fit(fit_x, fit_y)
-    return model
+    return float(np.mean(fit_y))
 
 
 def predict(model, x, feature_names):
-    probabilities = model.predict_proba(x)[:, 1]
-    return np.clip(probabilities, 1e-6, 1 - 1e-6)
+    return np.full(len(x), model)
 ```
 
-The baseline is deliberately plain.
+The stub fixes the form of a candidate and nothing about its content.
 
-* **Logistic regression** is one of the operational rapid-intensification models whose probabilities NHC's
-  SHIPS output prints beside the SHIPS-RII (Kaplan et al. 2015), so the starting point is a recognizable
-  statistical RI model rather than a straw man.
-* **Median imputation and standardization** handle the record's structured missingness and mixed stored scales
-  (many SHIPS values are stored as a physical value times a power of ten) without any domain-specific choice the
-  agent would have to discover and undo.
-* **No class reweighting.** Rebalancing a rare event inflates predicted probabilities, which the Brier score
-  penalizes; the baseline scores raw probabilities, as a proper scoring rule requires (Gneiting & Raftery 2007).
-* **Clipping** keeps every prediction inside the open interval, so the baseline never fails the evaluator's output
-  check.
-* **One fixed configuration.** The regularization strength is the scikit-learn default, `C=1.0`, rather than a
-  tuned value.
+* **Precedent.** In the COVID-19 prompt of Google's ERA system, the harness loads the data and scores the output,
+  and the function the model replaces is a placeholder returning the training mean for every row (Aygün et al. 2026,
+  Supplementary Table S10).
+  That table prints the prompt with a published method's description injected, so ERA's stub sat beside guidance
+  that this study does not give; the precedent is for the form of the stub, not for an unguided search.
+  The template-free AI Scientist starts without a human-written model "to overcome the limitations of a fixed
+  starting codebase" (Lu et al. 2026).
+* **Why not the logistic baseline.** A hand-picked model would set the model family, preprocessing, and feature
+  set the search departs from, and two preprint reports describe searches staying close to a strong starting
+  solution (Cheng et al. 2025; Lange et al. 2025).
+  The study measures a search that designs the model, so the agent writes it.
+* **Why a stub and not an empty file.** An empty file fails the contract and would spend the first scored query on
+  an error.
+  The stub's prediction is a pooled climatology forecast, the usual no-skill starting point for a probability
+  forecast.
+* **What it does not decide.** No study compares a contract-only start with a working baseline on held-out data,
+  so this is a documented choice, recorded with its alternatives in
+  [`decision-log.md`](decision-log.md#2026-10-26-agent-starting-file).
+
+The frozen logistic baseline in `candidates/baseline.py` is the reference in the primary estimand.
+It is scored by the evaluator only and never reaches an agent session; its rationale is in the protocol's
+[Frozen Baseline](protocol.md#frozen-baseline).
 
 ## The Feature Names
 

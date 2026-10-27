@@ -220,7 +220,7 @@ def test_static_check_rejects_readers_and_writers_however_they_are_named(tmp_pat
 def test_static_check_still_passes_every_candidate_the_study_writes(tmp_path):
     from tcri import agent_loop, scripted_search
 
-    sources = [agent_loop.BASELINE_CANDIDATE.read_text()]
+    sources = [agent_loop.START_CANDIDATE.read_text(), (config.REPO_ROOT / "candidates" / "baseline.py").read_text()]
     sources += [agent_loop.StubBackend().propose("", index, "")[0] for index in range(len(agent_loop.StubBackend.VARIANTS))]
     sources += [scripted_search.TEMPLATE.format(params={"kind": kind}) for kind in scripted_search.FAMILY]
     for number, source in enumerate(sources):

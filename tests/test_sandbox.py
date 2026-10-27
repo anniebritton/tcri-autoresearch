@@ -6,8 +6,10 @@ The audit tests run anywhere. The container tests need Docker and the built imag
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
+import pickle
 import subprocess
 import tempfile
 from pathlib import Path
@@ -16,7 +18,8 @@ import numpy as np
 import pytest
 
 from tcri import config, sandbox, transcript_audit
-from tcri.agent_loop import Attempt, render_history, starting_code
+from tcri.agent_loop import START_CANDIDATE, Attempt, render_history, starting_code
+from tcri.evaluator import static_check
 from tcri.headless import SMOKE_TEST, smoke_fixture
 
 # ------------------------------------------------------------------ transcript audit
@@ -138,8 +141,10 @@ def test_metadata_records_resolved_model_and_cost():
 # ------------------------------------------------------------------ starting file
 
 
-def test_starting_code_is_ladder_best_else_baseline():
-    assert "def fit(" in starting_code([], {}) and "def predict(" in starting_code([], {})
+def test_starting_code_is_ladder_best_else_the_starting_stub():
+    assert starting_code([], {}) == START_CANDIDATE.read_text()
+    assert START_CANDIDATE.read_text() != (config.REPO_ROOT / "candidates" / "baseline.py").read_text(), \
+        "the frozen baseline is the estimand's reference and must not be the agent's starting file"
     attempts = [
         Attempt(index=0, status="ok", score=0.07, rationale="", wall_seconds=0, released=0.07, ladder_improved=True),
         Attempt(index=1, status="ok", score=0.05, rationale="", wall_seconds=0, released=0.05, ladder_improved=True),
@@ -148,6 +153,31 @@ def test_starting_code_is_ladder_best_else_baseline():
     ]
     codes = {0: "zero", 1: "one", 3: "three"}
     assert starting_code(attempts, codes) == "one", "a raw improvement the Ladder did not release is not the best"
+
+
+def test_estimand_side_tools_use_the_frozen_baseline_not_the_starting_stub():
+    from tcri import split_demo
+    from tcri.cli import build_parser
+
+    baseline = config.REPO_ROOT / "candidates" / "baseline.py"
+    parser = build_parser()
+    assert Path(parser.parse_args(["score-final", "--partition", "validation"]).baseline) == baseline
+    assert Path(parser.parse_args(["floor-simulation"]).candidate) == baseline
+    assert split_demo.BASELINE == baseline
+
+
+def test_starting_stub_predicts_the_fitting_event_frequency(tmp_path):
+    """The stub meets the contract, survives pickling, and fits nothing beyond the base rate."""
+    spec = importlib.util.spec_from_file_location("tcri_start_stub", START_CANDIDATE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    rng = np.random.default_rng(0)
+    fit_x, fit_y = rng.normal(size=(200, 5)), (rng.random(200) < 0.1).astype(float)
+    model = pickle.loads(pickle.dumps(module.fit(fit_x, fit_y, [f"f{i}" for i in range(5)])))
+    predictions = np.asarray(module.predict(model, rng.normal(size=(7, 5)), [f"f{i}" for i in range(5)]))
+    assert predictions.shape == (7,)
+    assert np.allclose(predictions, fit_y.mean())
+    assert static_check(START_CANDIDATE) is None
 
 
 def test_audit_failed_attempts_show_nothing_to_later_sessions():
@@ -313,7 +343,7 @@ def test_runner_has_no_network():
 
 
 @docker
-def test_smoke_test_runs_the_baseline_in_the_agent_image():
+def test_smoke_test_runs_the_starting_stub_in_the_agent_image():
     scratch = sandbox.new_scratch("smoke")
     try:
         (scratch / "candidate.py").write_text(starting_code([], {}))

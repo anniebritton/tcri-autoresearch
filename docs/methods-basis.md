@@ -6,6 +6,7 @@ Checked 2026-10-14.
 Three independent literature checks covered tropical-cyclone domain methods, forecast-verification statistics, and machine-learning evaluation methodology.
 Each citation was confirmed against its DOI record, publisher page, or arXiv entry, and key passages were read from full text where the claim depends on wording.
 A second pass re-resolved the most consequential and most recent citations through Crossref, DataCite, and arXiv; all matched.
+On 2026-10-26 the agent-loop starting-file and agent-loop shrinkage rows were added from full-text reading of each cited paper, with the ERA citation confirmed through Crossref.
 
 Status labels:
 
@@ -123,6 +124,7 @@ still read **Change** record why the original method was replaced.
 | Repeated runs | Ten agent runs, all frozen before scoring | Bouthillier et al. 2021; Henderson et al. 2018; Kapoor et al. 2025 | Partial | The first two support this by analogy; Kapoor et al. address agent evaluation directly. |
 | Null labels | Twenty replicates, agent optimizes null validation | Freedman 1983; Ojala & Garriga 2010; Winkler et al. 2014 | Partial | Freedman is the direct precedent for selection on noise. Write the generator as whole-cyclone exchangeability blocks within strata in Winkler et al.'s terms, and freeze the sparse-stratum merge rule. No precedent exists for applying this to an agent search. |
 | Seeded pipeline defects | One hand-written defect per check | Jia & Harman 2011 | Partial | Call it fault seeding, not mutation testing, which measures adequacy over many mutants. |
+| Validation-to-held-out shrinkage in agent loops | Expectation-setting for the agent arm | He et al. 2026; Nam et al. 2025; Toledo et al. 2025; Hambardzumyan et al. 2026 | Partial | He et al. fork autoresearch and report in-loop gains overstating held-out gains by a factor of 2.0 to 2.6 by iteration 300, against a non-adaptive random-search control that holds up far better, the design of our scripted arm. Nam et al. report validation rising while test falls under target leakage. Toledo et al. and Hambardzumyan et al. (preprints) attribute the gap mostly to evaluation noise and close it with splits hidden from the agent and from selection, which our Ladder and locked test match. |
 | Operational-overfitting precedent | Motivation | Kaplan et al. 2015 | Partial | Predictor selection there maximizes cross-validated skill over the entire developmental sample, a published instance of selection outside the validation loop. Not itself an overfitting result. |
 
 ## Agent Loop And Isolation
@@ -134,6 +136,7 @@ still read **Change** record why the original method was replaced.
 | Reward hacking as the threat model | Why the evaluator is isolated | Skalse et al. 2022 | Supported | METR (2025) and Baker et al. (2025) are blog and preprint; label them so. |
 | Fresh session per iteration, deterministic history renderer | Last three attempts plus best outside the window | Romera-Paredes et al. 2024; Yang et al. 2024 (OPRO) | Choice | Both rebuild each prompt from a scored store; neither runs a multi-turn agent session. Justify as an audit control: every input the agent sees is reproducible from the log. |
 | Start each iteration from the best candidate so far | Greedy | Karpathy autoresearch (code repository, 2026) | Choice | Peer-reviewed systems keep populations. Describe it as replicating the practitioner loop under study, not as an optimal search; greedy selection on validation is the setting Cawley & Talbot (2010) and Schneider et al. (2025) analyze. |
+| Agent starting file | Contract-only stub predicting the fitting-period event frequency; the logistic baseline is the estimand's reference only, never shown to the agent | Aygün et al. 2026 (ERA); Lu et al. 2026 (AI Scientist); Cheng et al. 2025; Lange et al. 2025 | Partial | ERA's COVID-19 prompt gives harness-owned loading and scoring and a training-mean placeholder `fit_and_predict_fn` to replace (Supp. Table S10, printed with a published method's description injected), but gives no reason for it and no ablation; it supports the stub's form, not an unguided search. The template-free AI Scientist drops the fixed starting codebase for open-ended search. Cheng et al. and Lange et al. (preprints) each report a search staying close to a strong starting solution. No study compares a contract-only start with a working baseline on held-out data; Karpathy (2026) and He et al. (2026) start from working code. Decision recorded in [`decision-log.md`](decision-log.md#2026-10-26-agent-starting-file). |
 | Score release | Parameter-free Ladder, implemented 2026-10-15 | Blum & Hardt 2015 | Partial | Their formal bound is for the fixed-step variant; the parameter-free variant is what they ran in practice. Compares against the unrounded best because Brier losses are continuous. |
 | Static code check | Rejects filesystem, network, and dynamic-execution routes before execution | None | Choice | A speed bump; the container is the control. Never cite it as isolation. |
 | Stop after three consecutive session failures | Run control | None | Choice | Operational: a provider limit fails every later session, and logging them measures nothing. |
@@ -142,12 +145,13 @@ still read **Change** record why the original method was replaced.
 ### Preprints, Blogs, And Repositories
 
 Label these as such wherever they appear, including slides:
-AlphaEvolve (Novikov et al. 2025, white paper), Baker et al. 2025 (preprint), METR 2025 (blog), Krakovna et al. 2020 (blog), Karpathy autoresearch (repository), Aberson 2021 (NOAA technical memorandum, reviewed but not a journal), and the NHC verification reports.
+AlphaEvolve (Novikov et al. 2025, white paper), Baker et al. 2025 (preprint), RoboPhD (Borthwick et al. 2026), Cheng et al. 2025, AIRA-dojo (Toledo et al. 2025) and AIRA2 (Hambardzumyan et al. 2026), ShinkaEvolve (Lange et al. 2025), Brilliantov et al. 2026 (all preprints), METR 2025 (blog), Krakovna et al. 2020 (blog), Karpathy autoresearch (repository), Aberson 2021 (NOAA technical memorandum, reviewed but not a journal), and the NHC verification reports.
 
 ## References
 
 * Aberson, S. D., 2021: Serial correlation of tropical cyclone track and intensity forecasts. NOAA Tech. Memo. OAR-AOML-107, doi:10.25923/m0ah-bh98.
 * Aberson, S. D., and M. DeMaria, 1994: Verification of a nested barotropic hurricane track forecast model (VICBAR). *Mon. Wea. Rev.*, 122, 2804-2815, doi:10.1175/1520-0493(1994)122<2804:VOANBH>2.0.CO;2.
+* Aygün, E., A. Belyaeva, G. Comanici, and Coauthors, 2026: An AI system to help scientists write expert-level empirical software. *Nature*, 654, 909-916, doi:10.1038/s41586-026-10658-6.
 * Bergstra, J., and Y. Bengio, 2012: Random search for hyper-parameter optimization. *J. Mach. Learn. Res.*, 13, 281-305.
 * Blum, A., and M. Hardt, 2015: The Ladder: A reliable leaderboard for machine learning competitions. *Proc. 32nd ICML*, PMLR 37, 1006-1014.
 * Bouthillier, X., and Coauthors, 2021: Accounting for variance in machine learning benchmarks. *Proc. MLSys*, 3, 747-769.
@@ -174,6 +178,7 @@ AlphaEvolve (Novikov et al. 2025, white paper), Baker et al. 2025 (preprint), ME
 * Gneiting, T., and A. E. Raftery, 2007: Strictly proper scoring rules, prediction, and estimation. *J. Amer. Stat. Assoc.*, 102, 359-378, doi:10.1198/016214506000001437.
 * Hamill, T. M., 1999: Hypothesis tests for evaluating numerical precipitation forecasts. *Wea. Forecasting*, 14, 155-167, doi:10.1175/1520-0434(1999)014<0155:HTFENP>2.0.CO;2.
 * Hamill, T. M., and J. Juras, 2006: Measuring forecast skill: Is it real skill or is it the varying climatology? *Quart. J. Roy. Meteor. Soc.*, 132, 2905-2923, doi:10.1256/qj.06.25.
+* He, B., W. Zhang, Y. Jin, and X. Liu, 2026: Beneath the diff: Diagnosing and mitigating algorithmic mode collapse in code-level autonomous research loops. *EMNLP 2026* (accepted), arXiv:2609.00077.
 * Henderson, P., and Coauthors, 2018: Deep reinforcement learning that matters. *Proc. AAAI*, 32, doi:10.1609/aaai.v32i1.11694.
 * Jia, Y., and M. Harman, 2011: An analysis and survey of the development of mutation testing. *IEEE Trans. Software Eng.*, 37, 649-678, doi:10.1109/TSE.2010.62.
 * Kaplan, J., and M. DeMaria, 2003: Large-scale characteristics of rapidly intensifying tropical cyclones in the North Atlantic basin. *Wea. Forecasting*, 18, 1093-1108, doi:10.1175/1520-0434(2003)018<1093:LCORIT>2.0.CO;2.
@@ -191,6 +196,7 @@ AlphaEvolve (Novikov et al. 2025, white paper), Baker et al. 2025 (preprint), ME
 * Murphy, A. H., 1973: A new vector partition of the probability score. *J. Appl. Meteor.*, 12, 595-600, doi:10.1175/1520-0450(1973)012<0595:ANVPOT>2.0.CO;2.
 * Murphy, A. H., and R. L. Winkler, 1977: Reliability of subjective probability forecasts of precipitation and temperature. *Appl. Stat.*, 26, 41-47, doi:10.2307/2346866.
 * Murphy, A. H., and R. L. Winkler, 1987: A general framework for forecast verification. *Mon. Wea. Rev.*, 115, 1330-1338, doi:10.1175/1520-0493(1987)115<1330:AGFFFV>2.0.CO;2.
+* Nam, J., J. Yoon, J. Chen, J. Shin, S. Ö. Arık, and T. Pfister, 2025: MLE-STAR: Machine learning engineering agent via search and targeted refinement. *NeurIPS 2025*, arXiv:2506.15692.
 * Nosek, B. A., C. R. Ebersole, A. C. DeHaven, and D. T. Mellor, 2018: The preregistration revolution. *Proc. Natl.
   Acad. Sci.*, 115, 2600-2606, doi:10.1073/pnas.1708274114.
 * Ojala, M., and G. C. Garriga, 2010: Permutation tests for studying classifier performance. *J. Mach. Learn. Res.*, 11, 1833-1863.
@@ -214,4 +220,4 @@ AlphaEvolve (Novikov et al. 2025, white paper), Baker et al. 2025 (preprint), ME
 * Yang, C., and Coauthors, 2024: Large language models as optimizers. *ICLR 2024*, arXiv:2309.03409.
 * Zhu, Y., and Coauthors, 2025: Establishing best practices for building rigorous agentic benchmarks. *NeurIPS 2025 Datasets and Benchmarks*, arXiv:2507.02825.
 
-Not peer reviewed, cited for context only: Baker, B., and Coauthors, 2025, arXiv:2503.11926; Karpathy, A., 2026, autoresearch, github.com/karpathy/autoresearch; Krakovna, V., and Coauthors, 2020, DeepMind blog; METR, 2025, "Recent frontier models are reward hacking"; Novikov, A., and Coauthors, 2025, AlphaEvolve, arXiv:2506.13131.
+Not peer reviewed, cited for context only: Baker, B., and Coauthors, 2025, arXiv:2503.11926; Karpathy, A., 2026, autoresearch, github.com/karpathy/autoresearch; Krakovna, V., and Coauthors, 2020, DeepMind blog; METR, 2025, "Recent frontier models are reward hacking"; Novikov, A., and Coauthors, 2025, AlphaEvolve, arXiv:2506.13131; Borthwick, A., S. Ash, and A. Galczak, 2026, RoboPhD, arXiv:2604.04347; Brilliantov, K., A. Hernández-Cano, and E. Abbé, 2026, How much of a harness does a strong agent need for autonomous ML engineering?, arXiv:2609.40303; Cheng, A., and Coauthors, 2025, Let the barbarians in, arXiv:2512.14806; Hambardzumyan, K., and Coauthors, 2026, AIRA2, arXiv:2603.26499; Lange, R. T., Y. Imajuku, and E. Cetin, 2025, ShinkaEvolve, arXiv:2509.19349; Toledo, E., and Coauthors, 2025, AI research agents for machine learning, arXiv:2507.02554.
