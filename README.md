@@ -20,8 +20,6 @@ The aim is to evaluate the automated model-selection process, not to produce a n
   found while building the harness.
 * [`docs/methods-basis.md`](docs/methods-basis.md): the published basis for every non-agent method, with full
   references.
-* [`docs/identity-review/packet.md`](docs/identity-review/packet.md): the generated decision sheet for cyclone
-  identity.
 * [`docs/decision-log.md`](docs/decision-log.md): design choices the study lead questioned or reversed, with what a
   reviewer may want to check.
 * [`data/README.md`](data/README.md): every data collection, its provenance, and its parsing cautions.
@@ -114,14 +112,14 @@ file, and every other element, including its tools, data, target, execution, and
 
 ## Repository Layout
 
-* `docs/`: the protocol, the agent inputs, the safeguards record, the methods basis, the identity review, and the
+* `docs/`: the protocol, the agent inputs, the safeguards record, the methods basis, the decision log, and the
   abstract.
 * `data/`: the data collections, their provenance and checksums, and the field dictionaries.
 * `src/tcri/`: the evaluator, the agent loop and sandbox, the scripted comparator, final scoring, and controls.
 * `sandbox/`: container images for the agent, the candidate runner, and the egress proxy.
 * `candidates/start.py`: the contract-only stub every agent run starts from.
 * `candidates/baseline.py`: the frozen baseline, the reference in the primary estimand.
-* `scripts/`: the identity review packet generator and the capture schedule.
+* `scripts/`: the capture schedule.
 * `tests/`: protocol tests; the default run starts no containers and makes no network calls.
 * `runs/`: study run logs, created by the first study run.
 * [`AGENTS.md`](AGENTS.md): instructions for AI coding assistants working in this repository.

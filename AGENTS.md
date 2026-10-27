@@ -30,8 +30,6 @@ It evaluates the automated model-selection process, not a new operational foreca
 * [`docs/abstract.md`](docs/abstract.md): the submitted AGU IN002 abstract.
   Frozen: do not revise its title, abstract, plain-language summary, or submission metadata unless the submission is
   formally reopened and the user explicitly requests a change.
-* `docs/identity-review/`: the generated identity decision sheet and its figures
-  (`uv run python scripts/identity_review_packet.py`).
 * [`data/README.md`](data/README.md): every collection, its provenance, and its parsing cautions;
   `data/dictionaries/` holds the `lsdiag` and `stext` field dictionaries.
 * `src/tcri/`: the harness.
@@ -133,8 +131,7 @@ measured counts, coverage figures, costs, or scores, because those go stale as t
 Name the CLI command that produces a number instead of copying the number.
 Protocol constants (thresholds, budgets, seeds, floors) and values from the literature are not measurements.
 Measured results belong in the final report, written at the end, which must never be on a filesystem an agent can
-reach; the generated identity packet is the one exception, because it is a decision sheet regenerated from the
-data.
+reach.
 
 ## Qualitative Facts Established By The Build
 
@@ -159,6 +156,18 @@ data.
 * 2026 data come only from `tcri capture`, which versions every retrieval and never overwrites retained bytes.
   `rt2026/` is the earlier manual snapshot, superseded by the capture on 2026-10-15; no scored path reads it.
 * An audit date is not a data date; do not extend a coverage endpoint because the live directories were checked later.
+
+## Research, Not Software Development
+
+This is a research project, not a software product.
+Every result and method must be defensible, but get there with ordinary research practice rather than engineering:
+try things in a scratch location, look at the output, throw away what was only a check, and rework when needed.
+
+* Build only what the study's claims depend on; a one-off check (a plot, a quick script, a visual inspection) stays
+  in scratch and is recorded as a sentence stating what was checked and what was found.
+* Do not add generators, configuration layers, or tests for artifacts that do not need to persist.
+* Tests guard the protocol's claims and the agent/evaluator boundary, not every helper.
+* When in doubt, choose the simpler option and say what it does not cover.
 
 ## Conventions
 
