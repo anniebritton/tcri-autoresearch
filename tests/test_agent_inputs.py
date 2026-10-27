@@ -2,7 +2,7 @@
 
 The document is the reviewer's record of the agent's inputs, so every verbatim block in
 it must match the code that produces that input. A change to the task text, the
-instruction, the smoke test, the baseline, the history renderer, or the feature list
+instruction, the smoke test, the starting file, the history renderer, or the feature list
 fails here until the document is updated with it.
 """
 
@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tcri import config, headless, sandbox
-from tcri.agent_loop import BASELINE_CANDIDATE, Attempt, build_prompt
+from tcri.agent_loop import START_CANDIDATE, Attempt, build_prompt
 
 DOC = (config.REPO_ROOT / "docs" / "agent-inputs.md").read_text()
 
@@ -37,8 +37,14 @@ def test_smoke_test_is_verbatim():
     assert headless.SMOKE_TEST.strip() in _fenced("python")
 
 
-def test_baseline_is_verbatim():
-    assert BASELINE_CANDIDATE.read_text().strip() in _fenced("python")
+def test_starting_file_is_verbatim():
+    assert START_CANDIDATE.read_text().strip() in _fenced("python")
+
+
+def test_frozen_baseline_is_not_shown_as_an_agent_input():
+    """The baseline is the estimand's reference and never reaches a session."""
+    baseline = (config.REPO_ROOT / "candidates" / "baseline.py").read_text().strip()
+    assert baseline not in _fenced("python")
 
 
 def test_first_history_is_verbatim():

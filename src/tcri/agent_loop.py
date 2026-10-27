@@ -163,19 +163,22 @@ def build_prompt(attempts: list[Attempt], codes: dict[int, str], contract: str) 
     return f"{contract}\n\nPrior attempts:\n\n{render_history(attempts, codes)}\n\nPropose the next revision."
 
 
-BASELINE_CANDIDATE = Path(__file__).resolve().parents[2] / "candidates" / "baseline.py"
+# A contract-only stub, not the frozen baseline, so the agent designs the whole model;
+# the baseline stays the estimand's reference and never reaches the agent.
+START_CANDIDATE = Path(__file__).resolve().parents[2] / "candidates" / "start.py"
 
 
 def starting_code(attempts: list[Attempt], codes: dict[int, str]) -> str:
-    """The file an iteration starts from: the current Ladder best, else the baseline.
+    """The file an iteration starts from: the current Ladder best, else the starting stub.
 
     Like the history renderer, this is a pure function of the append-only log, so a
-    run's inputs are reproducible from its record. It is also the run's selected
-    final candidate when the run ends.
+    run's inputs are reproducible from its record. When the run ends it is also the
+    run's selected candidate, provided the Ladder rose at least once; a run with no
+    scored attempt selects nothing, and the stub is never a selected candidate.
     """
     best = ladder_best(attempts)
     if best is None or best.index not in codes:
-        return BASELINE_CANDIDATE.read_text()
+        return START_CANDIDATE.read_text()
     return codes[best.index]
 
 

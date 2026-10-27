@@ -22,6 +22,8 @@ The aim is to evaluate the automated model-selection process, not to produce a n
   references.
 * [`docs/identity-review/packet.md`](docs/identity-review/packet.md): the generated decision sheet for cyclone
   identity.
+* [`docs/decision-log.md`](docs/decision-log.md): design choices the study lead questioned or reversed, with what a
+  reviewer may want to check.
 * [`data/README.md`](data/README.md): every data collection, its provenance, and its parsing cautions.
 * [`docs/abstract.md`](docs/abstract.md): the submitted, frozen AGU IN002 abstract.
 
@@ -117,7 +119,8 @@ file, and every other element, including its tools, data, target, execution, and
 * `data/`: the data collections, their provenance and checksums, and the field dictionaries.
 * `src/tcri/`: the evaluator, the agent loop and sandbox, the scripted comparator, final scoring, and controls.
 * `sandbox/`: container images for the agent, the candidate runner, and the egress proxy.
-* `candidates/baseline.py`: the frozen baseline and the contract every candidate follows.
+* `candidates/start.py`: the contract-only stub every agent run starts from.
+* `candidates/baseline.py`: the frozen baseline, the reference in the primary estimand.
 * `scripts/`: the identity review packet generator and the capture schedule.
 * `tests/`: protocol tests; the default run starts no containers and makes no network calls.
 * `runs/`: study run logs, created by the first study run.

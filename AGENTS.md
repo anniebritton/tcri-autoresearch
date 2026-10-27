@@ -19,10 +19,14 @@ It evaluates the automated model-selection process, not a new operational foreca
   Read it before reasoning about partitions, eligibility, metrics, or the agent/evaluator boundary.
 * [`docs/agent-inputs.md`](docs/agent-inputs.md): everything a headless session receives, verbatim.
   `tests/test_agent_inputs.py` fails when it drifts from the code, so update it with any change to the task text,
-  instruction, smoke test, baseline, history renderer, static-check rules, tools, or feature list.
+  instruction, smoke test, starting file, history renderer, static-check rules, tools, or feature list.
 * [`docs/safeguards.md`](docs/safeguards.md): the isolation evidence and every defect found while building the
   harness.
 * [`docs/methods-basis.md`](docs/methods-basis.md): the published basis for every non-agent method.
+* [`docs/decision-log.md`](docs/decision-log.md): design choices the study lead questioned, pushed back on, or
+  reversed, each with a heads-up for reviewers.
+  When the study lead challenges a design choice and the answer changes or justifies the protocol, append an entry
+  in the format the log describes.
 * [`docs/abstract.md`](docs/abstract.md): the submitted AGU IN002 abstract.
   Frozen: do not revise its title, abstract, plain-language summary, or submission metadata unless the submission is
   formally reopened and the user explicitly requests a change.
@@ -36,7 +40,8 @@ It evaluates the automated model-selection process, not a new operational foreca
   containers, `transcript_audit.py` the per-session audit, `realtime.py` the 2026 tables, and `final_scoring.py` the
   one-time scoring of frozen candidates.
 * `sandbox/`: the Dockerfile, pinned requirements exported from `uv.lock`, and the egress allowlist.
-* `candidates/baseline.py`: the starting candidate and the shape every candidate must take.
+* `candidates/start.py`: the contract-only stub every agent run starts from.
+* `candidates/baseline.py`: the frozen logistic reference in the primary estimand; never shown to the agent.
 * `tests/`: protocol tests, one file per area, checking the claims the report will make.
   Tests that start containers or reach the network run only with `TCRI_DOCKER_TESTS=1`.
 * `runs/`: study run logs, empty until the first study run; the development pilots are archived at
