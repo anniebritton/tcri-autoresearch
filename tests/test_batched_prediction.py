@@ -175,7 +175,7 @@ def test_a_model_that_cannot_be_pickled_fails_at_fit(tmp_path):
 
 
 def test_a_rewritten_model_pickle_reaches_no_later_batch(tmp_path, monkeypatch):
-    """Review finding: every predict process loaded one shared model.pkl, which a candidate could rewrite."""
+    """Each predict process loads its own copy of the model, so a candidate cannot rewrite a shared model.pkl."""
     import tempfile
 
     from tcri import evaluator as evaluator_module

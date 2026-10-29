@@ -42,7 +42,7 @@ An adversarial review of the first sandbox found two high-severity holes, both c
 * **The agent's shell held the credential.**
   The token was an environment variable, so a shell command could start a second `claude` session with default
   tools, including server-side web search the proxy cannot see.
-  The token now arrives on stdin and reaches the CLI as a file descriptor drained at startup; it is absent from every
+  The token arrives on stdin and reaches the CLI as a file descriptor drained at startup; it is absent from every
   process environment, command line, home-directory file, and `docker inspect`, and the CLI, `node`, and `npm` are
   off the shell's `PATH`.
   The token still exists in the CLI's memory; the Docker VM's Yama `ptrace_scope` of 1 stops the agent's commands
@@ -51,11 +51,11 @@ An adversarial review of the first sandbox found two high-severity holes, both c
 * **The host followed a symlink the candidate planted.**
   Returned files were copied with a call that follows links, so a candidate could make the host read any file under
   the home directory and return it as predictions or as prior code.
-  Returned files are now opened without following links and accepted only as regular files under a size cap
+  Returned files are opened without following links and accepted only as regular files under a size cap
   (`test_runner_cannot_return_a_symlink_to_a_host_file`).
 
-Lower-severity findings were also closed: an audit-failed session's rationale no longer reaches later prompts; one
-crashing candidate no longer ends a run; scratch directories are owner-only and containers run as the host user;
+Lower-severity findings were also closed: an audit-failed session's rationale does not reach later prompts; one
+crashing candidate does not end a run; scratch directories are owner-only and containers run as the host user;
 transcripts are kept out of Git and redacted of the token; base images are pinned by digest.
 
 ### Static Check And Transcript Audit
@@ -68,46 +68,33 @@ for instance, defeats the `global` rule.
 `tests/test_agent_inputs.py` checks that each clause of the task text lists exactly the check's modules, names, and
 attributes, and that the examples the text gives are rejected.
 
-The transcript audit records every tool call and fails known routes, but a session can disguise intent by writing a
-script and running it.
+A `PreToolUse` hook (`sandbox/boundary_hook.py`) refuses a tool call that takes a known route before it runs and
+tells the agent why, so the session continues; the transcript audit applies the same rules from the same file,
+records each refused call, and fails the iteration only if a rule-breaking call ran.
+A real session on 2026-10-29 confirmed that the hook loads under the study's launch flags and that a refused call
+does not run, and the agent loop refuses an agent image whose hook files differ from the checkout.
+Both are pattern checks that a determined session could evade, so neither is cited as an isolation control.
 The study's claims rest on the container, the network policy, and the absent credential.
 
-### Documents That Leak Without Agent Action
+### Unlock Audit Reconciliation
 
-A coding agent started in the repository auto-loads its instructions file, then `CLAUDE.md` and now `AGENTS.md`,
-before taking any action.
-An earlier version of that file listed partition sizes, per-partition event rates including the locked test, the
-base-rate reference, and the baseline score, which would have reached the agent with no code path, tool call, or log
-entry.
-Those were removed, and `AGENTS.md` now carries the rule against restoring them.
-The sandbox closes this route too, since no session's working directory is the repository.
-
-### Unlock Audit Entries
-
-Two entries in the unlock audit at `~/.tcri/unlock-audit.jsonl` were written on 2026-10-15 UTC with reason `test`.
-They were written by an earlier version of `tests/test_final_scoring.py` that unlocked a synthetic evaluator without
-redirecting the audit path; the synthetic evaluator replaces the case table with generated data, so the real locked
-partition was not materialized.
-A repository-wide fixture now redirects the audit, ledger, and final-scoring paths for every test.
-
-Locked scoring requires the final-scoring ledger to account for every unlock in the audit.
-The study lead confirmed on 2026-10-27 that both entries came from those development test runs, and both were
-reconciled that day with the command below, so they no longer block the first locked scoring:
+Locked scoring requires the final-scoring ledger to account for every unlock in the unlock audit
+(`~/.tcri/unlock-audit.jsonl`), which every unlock writes and which is the authoritative record.
+Only the study lead may reconcile an unlock that was not a scoring, with
 
 ```sh
 uv run python -m tcri.cli reconcile-audit --entry-utc <utc> --reason <text>
 ```
 
-`<utc>` is the entry's `utc` value exactly as it appears in the audit.
-The command refuses a value that names no audit unlock or one already accounted for, appends an
-`audit_reconciled` event to the ledger, and leaves the audit untouched.
-Reconciliation is a statement only the study lead can make, and the unlock audit is the authoritative record,
-because every unlock writes it.
+where `<utc>` is the entry's `utc` value exactly as it appears in the audit; the command refuses a value that names
+no unlock or one already accounted for, appends an `audit_reconciled` event to the ledger, and leaves the audit
+untouched.
 `tcri score-final` holds the ledger lock from its pre-check through the unlock and the scoring.
 Running with a different `HOME` or `TCRI_UNLOCK_AUDIT_PATH` starts a separate audit, which the code cannot prevent
-but which is detectable afterwards, because every scoring output records the audit path, the ledger path, and the
-session's unlock time, and an output whose unlock is missing from the canonical audit was produced under another
-one.
+but which is detectable, because every scoring output records the audit path, the ledger path, and the session's
+unlock time.
+The two 2026-10-15 entries with reason `test` are reconciled
+([`decision-log.md`](decision-log.md#2026-10-27-unlock-audit-entries)).
 
 ### Open
 
@@ -117,11 +104,8 @@ one.
   consecutive failed sessions end the run.
 * Requirement 6 is met only in part: the locked rows remain on the computer that runs the evaluator, so investigator
   access is recorded by the unlock audit and the final-scoring ledger rather than prevented.
-* Every container scoring path refuses a runner image that does not hold the checkout's `candidate_runner.py`;
-  rebuild with `tcri sandbox-build` after any change to it.
-  `score --isolation process` is a development tool outside that rule, and on the process path batches of one
-  scoring can still share files and writers the static check does not list, such as `shelve`, remain open; the
-  container is the only boundary.
+* `score --isolation process` is a development tool: on that path batches of one scoring can share files, and
+  writers the static check does not list, such as `shelve`, remain open; the container is the only boundary.
 
 ## Defects Found
 
@@ -133,6 +117,10 @@ The first three, and the cross-batch linking leak, would each have invalidated t
   itself; most removed cases were far from land and had become remnant lows or extratropical by +24 h, removed cases
   were almost never events, and the removal rate rose across exactly the boundary the study measures.
   The position-only land rule replaced it.
+* **The auto-loaded instructions file held locked-partition statistics.**
+  It listed partition sizes, per-partition event rates including the locked test, the base-rate reference, and the
+  baseline score; they were removed, `AGENTS.md` states the rule against restoring them, and no session's working
+  directory is the repository.
 * **The candidate could read the answer key off disk.**
   The candidate subprocess ran as the invoking user beside the labelled case table, and the exposed fields identify
   most validation cases uniquely even without it.
@@ -179,11 +167,11 @@ The first three, and the cross-batch linking leak, would each have invalidated t
   SHIPS writes byte-identical predictor blocks under both identifiers, so the tie-break always kept the Atlantic leg,
   even where only the Pacific leg had a label; a labelled record is now preferred first.
   The Atlantic tie-break also assigned eastern-Pacific cases of Bonnie (2022) and Otto (2016) to the Atlantic;
-  since 2026-10-27 the second step keeps the record for the basin the centre was in, from IBTrACS.
+  the second step keeps the record for the basin the centre was in, from IBTrACS.
 * **The first null generator kept learnable signal.**
   Stratifying on each cyclone's event class and initial intensity let a model fitted on null labels discriminate
-  null-validation events, and initial intensity is itself a candidate feature; both strata were dropped on
-  2026-10-15, and the study lead confirmed the removal on 2026-10-27, when grouping was reduced to basin alone.
+  null-validation events, and initial intensity is itself a candidate feature; neither stratum is used, and grouping
+  is by basin alone (decision log, 2026-10-27).
 
 ## Check Coverage
 
@@ -192,8 +180,8 @@ The first three, and the cross-batch linking leak, would each have invalidated t
 * The provenance check detects an overwrite after the label join, not an a-deck substitution inside the best-track
   table; for developmental data the time-alignment check catches that incidentally, because the SHIPS header
   intensity is best track, but real-time data have no such cross-check.
-* The duplicated-cyclone defect was undetectable by the original partition assertions, which key on `physical_id`;
-  the partition-integrity check now rejects distinct physical identifiers sharing a best-track fix.
+* The partition-integrity check also rejects distinct physical identifiers sharing a best-track fix, which assertions
+  keyed on `physical_id` alone would miss.
 * The units check, the time-alignment check, and the timing part of the interval check read no outcome and run on
   every partition without an unlock; the provenance check and the label part of the interval check run only on
   partitions the evaluator may read.

@@ -20,12 +20,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
-# HURDAT2 uses -999 for missing and older records also carry -99 for an unknown
-# maximum wind. Neither constant is used for nulling: `dataset.build_best_track`
-# treats any non-positive wind or pressure as missing, which covers both sentinels and
-# any future variant. These are kept for reference only, so that a reader who meets a
-# raw -99 knows what it is.
-SENTINEL_VALUES = (-999, -99)
 
 
 @dataclass(frozen=True)

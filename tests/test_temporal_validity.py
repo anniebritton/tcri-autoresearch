@@ -25,6 +25,7 @@ def _evaluator(features: list[str]) -> Evaluator:
     frame["physical_id"] = frame["atcf_id"] = [f"AL{i % 5:02d}2010" for i in range(40)]
     frame["init_iso"], frame["season"], frame["basin"] = "2010-08-01T00:00:00Z", 2010, "AL"
     evaluator = Evaluator.__new__(Evaluator)
+    evaluator.null_replicate, evaluator.locked_reads = None, 0
     evaluator.allow_locked, evaluator.null_replicate = False, None
     evaluator._frame, evaluator._features = frame, list(features)
     return evaluator

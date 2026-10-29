@@ -1,9 +1,7 @@
-"""Provisional field-level predictor allowlist.
+"""Field-level predictor allowlist.
 
-**Status: provisional.** The protocol requires the allowlist and the case rules to be
-reviewed before the protocol is frozen. Nothing here is
-approved. This file exists so the pilot has a concrete, auditable predictor set; it is
-not a scientific endorsement of any field.
+Decided items are dated below; the allowlist as a whole is reviewed before the protocol
+freeze.
 
 Governing rule: candidate code may receive only information available at forecast
 issuance. That yields three hard exclusions.

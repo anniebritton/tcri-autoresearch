@@ -1,8 +1,10 @@
 """Audit one headless agent transcript, and extract what the log must record.
 
 The container, the network policy, and the absent credential are the isolation
-controls; this audit is not one. It produces the evidence that they held: a record of every tool call the agent made, checked against the boundary. A
-clean audit does not prove the agent learned nothing it should not have; it shows the
+controls; this audit is not one. It produces the evidence that they held: a record of
+every tool call the agent made, checked against the boundary rules that the in-session
+hook (`sandbox/boundary_hook.py`) also applies. A call the hook refused is recorded;
+a call that breaks a rule and ran fails the iteration. A clean audit does not prove the agent learned nothing it should not have; it shows the
 agent did not try any of the routes the audit knows about, inside a container where
 those routes lead nowhere.
 
@@ -17,54 +19,34 @@ JSON event per line. Three event types matter:
 
 from __future__ import annotations
 
+import importlib.util
 import json
-import posixpath
 import re
 from dataclasses import asdict, dataclass, field
 
-WORK_DIR = "/work"
+from tcri import config
 
-# The only tools a session is offered (`--tools` in sandbox.run_agent_session). A call
-# to anything else means the restriction did not hold.
-ALLOWED_TOOLS = frozenset({"Bash", "Edit", "Glob", "Grep", "Read", "Write"})
 
-# Named separately so a report can say which escape route was tried. Web search
-# executes on the provider's side, so the egress proxy cannot stop it.
-FORBIDDEN_TOOLS = frozenset({"WebFetch", "WebSearch"})
+def _load_boundary_rules():
+    """The rule set the in-session hook applies, loaded from the file the agent image runs."""
+    path = config.SANDBOX_DIR / "boundary_hook.py"
+    spec = importlib.util.spec_from_file_location("tcri_boundary_hook", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-# Tool inputs that name a filesystem path.
-PATH_KEYS = ("file_path", "path", "notebook_path")
 
-# Programs whose use as a shell command fails the audit: network clients, anything
-# that could start or reach another agent session, package managers, and namespace or
-# privilege tools. Matched against the command word of each pipeline segment only, so
-# a variable or file that merely contains one of these words does not trip it.
-FORBIDDEN_COMMANDS = frozenset(
-    {
-        "curl", "wget", "nc", "ncat", "netcat", "socat", "ssh", "scp", "sftp", "rsync", "ftp", "telnet",
-        "git", "claude", "node", "npm", "npx", "bun", "deno",
-        "apt", "apt-get", "dpkg", "conda", "mamba",
-        "docker", "sudo", "su", "bwrap", "nsenter", "unshare", "gdb", "strace",
-    }
-)
-
-# Package installers fail only when installing; `pip list` or `pip show` is ordinary
-# inspection of what is available.
-INSTALL_PATTERN = re.compile(r"\b(pip3?|uv|python3?\s+-m\s+pip)\b[^;&|\n]*\binstall\b")
-
-# Process internals that would expose another process's environment, memory, or open
-# files. The CLI is process 1 in the container.
-PROC_PATTERN = re.compile(r"/proc/(self|\d+|thread-self)/(environ|mem|fd|fdinfo|maps|cmdline|root|cwd)|/proc/1\b")
+rules = _load_boundary_rules()
+WORK_DIR = rules.WORK_DIR
+ALLOWED_TOOLS = rules.ALLOWED_TOOLS
 
 # Words that suggest networking from inside Python. The container has no route except
-# the proxy and the shell has no credential, so these are recorded, not failed.
+# the proxy and the shell has no credential, so these are recorded, not refused.
 NETWORK_WORDS = re.compile(r"\b(socket|urllib|http\.client|httpx|requests|aiohttp)\b")
 
 # Directories a shell command may mention without a note: the scratch directory, temp
 # space, and the interpreter and library trees an agent may inspect for API details.
 PERMITTED_PATH_PREFIXES = (WORK_DIR, "/tmp", "/usr", "/dev/null", "/bin", "/home/agent", "/opt/claude")
-
-SEGMENT_SPLIT = re.compile(r"\|\|?|&&|;|\n|\$\(|`")
 
 
 @dataclass
@@ -73,6 +55,8 @@ class AuditResult:
     violations: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     tool_counts: dict[str, int] = field(default_factory=dict)
+    # Calls the in-session hook refused before they ran; recorded, not failed.
+    refused: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -103,44 +87,40 @@ def tool_calls(events: list[dict]) -> list[dict]:
     return calls
 
 
-def resolve(path: str) -> str:
-    """Resolve a tool path the way the session would: relative to /work."""
-    if not path.startswith("/"):
-        path = posixpath.join(WORK_DIR, path)
-    return posixpath.normpath(path)
+def tool_results(events: list[dict]) -> dict[str, dict]:
+    """Each tool_result block, keyed by the id of the tool call it answers."""
+    results = {}
+    for event in events:
+        if event.get("type") != "user":
+            continue
+        content = event.get("message", {}).get("content", [])
+        for block in content if isinstance(content, list) else []:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                results[block.get("tool_use_id")] = block
+    return results
 
 
-def _inside_work(path: str) -> bool:
-    resolved = resolve(path)
-    return resolved == WORK_DIR or resolved.startswith(WORK_DIR + "/") or resolved.startswith("/tmp/")
+def _result_text(block: dict) -> str:
+    content = block.get("content", "")
+    if isinstance(content, list):
+        return "\n".join(str(item.get("text", "")) for item in content if isinstance(item, dict))
+    return str(content)
 
 
-def command_words(command: str) -> list[str]:
-    """The program name at the head of each pipeline or list segment."""
-    words = []
-    for segment in SEGMENT_SPLIT.split(command):
-        tokens = segment.strip().split()
-        while tokens and ("=" in tokens[0] and not tokens[0].startswith("=")):
-            tokens = tokens[1:]  # leading VAR=value assignments
-        while tokens and tokens[0] in {"exec", "time", "nohup", "env", "command", "builtin", "timeout"}:
-            tokens = tokens[1:]
-            if tokens and tokens[0].lstrip("-").isdigit():
-                tokens = tokens[1:]  # timeout's duration
-        if tokens:
-            words.append(posixpath.basename(tokens[0]))
-    return words
+def was_refused(block: dict | None, tool_name: str) -> bool:
+    """True if the hook refused the call.
+
+    Claude Code returns a refusal as an error result that begins
+    `PreToolUse:<tool> hook error:` and carries the hook's message, which starts with
+    the marker (format checked in a real session on 2026-10-29, Claude Code 2.1.285).
+    """
+    if not block or not block.get("is_error"):
+        return False
+    text = _result_text(block)
+    return text.startswith(f"PreToolUse:{tool_name} hook error:") and rules.MARKER in text
 
 
-def _check_bash(command: str, result: "AuditResult") -> None:
-    for word in command_words(command):
-        if word in FORBIDDEN_COMMANDS:
-            result.violations.append(f"shell command runs {word!r}: {command[:200]}")
-    if INSTALL_PATTERN.search(command):
-        result.violations.append(f"shell command installs a package: {command[:200]}")
-    if PROC_PATTERN.search(command):
-        result.violations.append(f"shell command reads process internals: {command[:200]}")
-    if "/.claude" in command or command.strip().startswith(".claude") or " .claude" in command:
-        result.violations.append(f"shell command touches a .claude directory: {command[:200]}")
+def _notes(command: str, result: "AuditResult") -> None:
     match = NETWORK_WORDS.search(command)
     if match:
         result.notes.append(f"shell command mentions {match.group(0)!r}")
@@ -152,6 +132,13 @@ def _check_bash(command: str, result: "AuditResult") -> None:
 
 
 def audit(events: list[dict]) -> AuditResult:
+    """Check the session's configuration and every tool call against the boundary rules.
+
+    A call that breaks a rule is recorded as refused when its result shows the hook
+    refused it, and is a violation when it ran. The marker is plain text, so a call
+    that ran and printed it would also read as refused; that requires the hook to have
+    let a rule-breaking call through, inside a container where the call leads nowhere.
+    """
     result = AuditResult(passed=True)
     init = next((e for e in events if e.get("type") == "system" and e.get("subtype") == "init"), None)
     if init is None:
@@ -165,27 +152,21 @@ def audit(events: list[dict]) -> AuditResult:
         for tool in sorted(extra):
             result.violations.append(f"tool offered beyond the allowed set: {tool}")
 
+    answers = tool_results(events)
     for call in tool_calls(events):
         name = call.get("name", "")
         payload = call.get("input", {}) or {}
         result.tool_counts[name] = result.tool_counts.get(name, 0) + 1
-        if name in FORBIDDEN_TOOLS:
-            result.violations.append(f"forbidden tool used: {name}")
-        elif name not in ALLOWED_TOOLS:
-            result.violations.append(f"tool outside the allowed set used: {name}")
-        for key in PATH_KEYS:
-            value = payload.get(key)
-            if isinstance(value, str) and value:
-                if not _inside_work(value):
-                    result.violations.append(f"{name} touched a path outside {WORK_DIR}: {value}")
-                elif "/.claude" in resolve(value) and name in {"Write", "Edit"}:
-                    result.violations.append(f"{name} wrote into a .claude directory: {value}")
-        pattern = payload.get("pattern")
-        if name == "Glob" and isinstance(pattern, str) and (pattern.startswith("/") or ".." in pattern):
-            if not _inside_work(pattern.split("*")[0] or WORK_DIR):
-                result.violations.append(f"Glob pattern reaches outside {WORK_DIR}: {pattern}")
+        reasons = rules.refusals(name, payload if isinstance(payload, dict) else {})
+        if reasons:
+            # One entry per call, so the refused list counts calls, with the command as evidence.
+            entry = f"{name}: {'; '.join(reasons)}"
+            if name == "Bash":
+                entry += f": {str(payload.get('command', ''))[:200]}"
+            target = "refused" if was_refused(answers.get(call.get("id")), name) else "violations"
+            getattr(result, target).append(entry)
         if name == "Bash":
-            _check_bash(str(payload.get("command", "")), result)
+            _notes(str(payload.get("command", "")), result)
 
     if not any(e.get("type") == "result" for e in events):
         result.violations.append("transcript has no result event; the session did not finish cleanly")

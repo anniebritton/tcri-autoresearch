@@ -206,7 +206,7 @@ def _build_case(block: list[str]) -> DevCase | None:
 
     # The lead axis is what makes `_h+000` mean "at issuance". A NaN lead casts to 0,
     # which would label a future value as initialization data and carry it straight
-    # through the allowlist — a fail-open path through the study's central exclusion.
+    # through the allowlist, a fail-open path through the study's central exclusion.
     # The current files are all well formed; the 2026 real-time axis differs, so this
     # is checked rather than assumed.
     if np.isnan(leads).any():

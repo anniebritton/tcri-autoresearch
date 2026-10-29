@@ -172,7 +172,7 @@ def aligned(meta: pd.DataFrame, partition: str, table: Path | None = None) -> di
     different population and is refused. A case without a usable probability (no file,
     a sentinel, a zero-byte file) is NaN. `cross_basin` flags cases matched to a file
     issued under another basin than the case's own, usable or not; they are counted under
-    the case basin and listed. Since 2026-10-27 a duplicated crossing case keeps the
+    the case basin and listed. A duplicated crossing case keeps the
     record for the basin the centre is in (`identity.BASIN_CHANGES`), so Bonnie (2022) and
     Otto (2016) eastern-Pacific cases are eastern-Pacific cases and match their own basin's
     guidance.

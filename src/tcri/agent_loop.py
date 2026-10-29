@@ -35,6 +35,7 @@ import numpy as np
 from tcri import config, nulls
 from tcri.evaluator import CandidateResult, Evaluator, Ladder
 from tcri.headless import CONTRACT
+from tcri.provenance import read_jsonl
 
 @dataclass
 class Attempt:
@@ -186,10 +187,7 @@ def code_sha256(code: str) -> str:
     return hashlib.sha256(code.encode()).hexdigest()
 
 
-def read_log(log_path: Path) -> list[dict]:
-    if not log_path.exists():
-        return []
-    return [json.loads(line) for line in log_path.read_text().splitlines() if line.strip()]
+read_log = read_jsonl
 
 
 def refuse_unless_resuming(log_path: Path, resume: bool) -> None:
@@ -290,6 +288,8 @@ def run(
         from tcri import sandbox
 
         sandbox.require_current_runner()
+        if getattr(backend, "name", "") == "headless":
+            sandbox.require_current_agent()
     if hasattr(backend, "bind_features"):
         backend.bind_features(evaluator.features)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -310,23 +310,26 @@ def run(
         restore_ladder(ladder, workdir, best.index, best.ladder_losses_sha256, best.score, best.released)
 
     with log_path.open("a") as log:
-        orphan = workdir / f"candidate_{len(attempts):04d}.py"
-        if orphan.exists():
-            # Written by a session that ended before its record: logged, kept, and never scored.
-            attempt = Attempt(index=len(attempts), status="interrupted", score=None, rationale="", wall_seconds=0.0,
-                              null_replicate=null_replicate, code_sha256=code_sha256(orphan.read_text()))
+
+        def record(attempt: Attempt) -> None:
             attempts.append(attempt)
             log.write(json.dumps(asdict(attempt)) + "\n")
             log.flush()
+
+        orphan = workdir / f"candidate_{len(attempts):04d}.py"
+        if orphan.exists():
+            # Written by a session that ended before its record: logged, kept, and never scored.
+            record(Attempt(index=len(attempts), status="interrupted", score=None, rationale="", wall_seconds=0.0,
+                           null_replicate=null_replicate, code_sha256=code_sha256(orphan.read_text())))
         for index in range(len(attempts), iterations):
-            # A provider limit makes every later session fail in seconds. Stopping
-            # keeps the log from filling with attempts that measured nothing, and the
-            # stop itself is the measurement a limits run is after.
             if patience and index >= patience and not any(a.ladder_improved for a in attempts[-patience:]):
                 (workdir / "stopped.json").write_text(json.dumps(
                     {"stopped_at_index": index, "reason": f"{patience} consecutive rounds without a Ladder improvement"},
                     indent=2) + "\n")
                 break
+            # A provider limit makes every later session fail in seconds. Stopping
+            # keeps the log from filling with attempts that measured nothing, and the
+            # stop itself is the measurement a limits run is after.
             recent = attempts[-max_consecutive_failures:] if max_consecutive_failures else []
             if max_consecutive_failures and len(recent) == max_consecutive_failures and all(
                 a.status == "agent_error" for a in recent
@@ -343,7 +346,7 @@ def run(
             try:
                 code, rationale, usage, meta = backend.propose(prompt, index, start_code)
             except Exception as exc:  # a provider or parsing failure is a logged outcome
-                attempt = Attempt(
+                record(Attempt(
                     index=index,
                     status="agent_error",
                     score=None,
@@ -351,11 +354,8 @@ def run(
                     wall_seconds=0.0,
                     agent_seconds=round(time.time() - agent_started, 2),
                     error=f"{type(exc).__name__}: {exc}"[:400],
-                )
-                attempt.null_replicate = null_replicate
-                attempts.append(attempt)
-                log.write(json.dumps(asdict(attempt)) + "\n")
-                log.flush()
+                    null_replicate=null_replicate,
+                ))
                 continue
             agent_seconds = time.time() - agent_started
 
@@ -365,7 +365,7 @@ def run(
             sha = code_sha256(code)
 
             if meta.get("session_failed"):
-                attempt = Attempt(
+                record(Attempt(
                     index=index,
                     status="agent_error",
                     score=None,
@@ -375,18 +375,16 @@ def run(
                     usage=usage,
                     error=str(meta.get("final_text", ""))[:400],
                     agent_meta=meta,
-                )
-                attempt.null_replicate, attempt.code_sha256 = null_replicate, sha
-                attempts.append(attempt)
-                log.write(json.dumps(asdict(attempt)) + "\n")
-                log.flush()
+                    null_replicate=null_replicate,
+                    code_sha256=sha,
+                ))
                 continue
 
             audit = meta.get("audit")
             if audit is not None and not audit.get("passed", False):
                 # Logged in full for the investigator, never scored, and its code is
                 # withheld from later prompts so nothing it found can propagate.
-                attempt = Attempt(
+                record(Attempt(
                     index=index,
                     status="audit_failed",
                     score=None,
@@ -396,11 +394,9 @@ def run(
                     usage=usage,
                     error="; ".join(audit.get("violations", []))[:400],
                     agent_meta=meta,
-                )
-                attempt.null_replicate, attempt.code_sha256 = null_replicate, sha
-                attempts.append(attempt)
-                log.write(json.dumps(asdict(attempt)) + "\n")
-                log.flush()
+                    null_replicate=null_replicate,
+                    code_sha256=sha,
+                ))
                 continue
 
             codes[index] = code
@@ -424,13 +420,12 @@ def run(
                 usage=usage,
                 error=outcome.stderr_tail[-400:] if outcome.status == "error" else "",
                 agent_meta=meta,
+                null_replicate=null_replicate,
+                code_sha256=sha,
             )
-            attempt.null_replicate, attempt.code_sha256 = null_replicate, sha
             if attempt.ladder_improved:
                 attempt.ladder_losses_sha256 = save_ladder_best(workdir, index, ladder.best_losses)
-            attempts.append(attempt)
-            log.write(json.dumps(asdict(attempt)) + "\n")
-            log.flush()
+            record(attempt)
 
     return attempts
 

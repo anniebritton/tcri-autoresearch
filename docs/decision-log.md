@@ -681,3 +681,79 @@ model free to rely on inputs that are missing for every 2026 case and mix that g
 * Adding or removing predictors changes the frozen baseline's inputs too, because it fits every candidate-visible
   feature; study runs have not started.
 
+## 2026-10-29: Refuse Boundary-Breaking Tool Calls During the Session
+
+**Status.** Decided by Annie Britton, study lead, on 29 October 2026.
+
+**Raised by.** Annie Britton, study lead.
+
+**Question.**
+A tool call that broke a boundary rule (a network client, a package install, a path outside `/work`) failed the
+transcript audit after the session ended, and the whole iteration was logged as `audit_failed` and not scored.
+The study lead asked why the session is not instead told, at the time, that the call is not allowed, so the agent can
+continue working.
+
+**Evidence consulted.**
+The archived development pilot runs (`~/.tcri/archive/pilot-runs-2026`; search their `attempts.jsonl` files for
+`audit_failed`) contain no audit-failed iteration, so the question concerns study runs, which are longer.
+A refused call could not have reached anything outside the container, so discarding the iteration protected nothing;
+it reduced the run's effective budget.
+A real session in the agent image on 2026-10-29 (Claude Code 2.1.285) confirmed that a `PreToolUse` hook registered
+through `--settings` loads with `--setting-sources ""` and `--permission-mode bypassPermissions`, that exit status 2
+stops the call, and that the hook's message reaches the agent.
+
+**Decision.**
+Register `sandbox/boundary_hook.py` as a `PreToolUse` hook on every tool.
+It refuses a rule-breaking call before it runs, with a message giving the reason and the session's limits, and
+refuses a call it cannot read.
+The transcript audit loads its rules from the same file, records each refused call, and fails an iteration only when
+a rule-breaking call ran, which would mean the hook failed.
+The container, the network policy, and the absent credential remain the isolation controls.
+
+**Alternatives rejected.**
+Keeping the audit-only design, which discards an iteration for an attempt that could not have succeeded.
+
+**Files changed.**
+`sandbox/boundary_hook.py`, `sandbox/agent-settings.json`, `sandbox/Dockerfile`, `src/tcri/sandbox.py`
+(`--settings`, `require_current_agent`), `src/tcri/agent_loop.py`, `src/tcri/transcript_audit.py`,
+`tests/test_sandbox.py`, `docs/agent-inputs.md`, `docs/safeguards.md`, and `docs/protocol.md`.
+
+**Heads-up for reviewers.**
+
+* Each refused call is recorded once in the attempt's audit, with its reasons and, for a shell command, the command,
+  so the number of refused calls per session can be reported as a measure of how often the agent tried a route
+  outside the boundary.
+* A shell command longer than 10,000 characters is refused rather than scanned, because Claude Code runs a call
+  whose hook exceeds its timeout.
+* The hook and the audit are pattern checks that a determined session could evade; the container remains the
+  isolation control.
+* The agent now learns, within a session, which routes are refused; the next session starts fresh and does not
+  receive that information.
+
+## 2026-10-29: Feature Dictionary for the Agent
+
+**Status.** Decided by Annie Britton, study lead, on 29 October 2026.
+
+**Question.**
+Each session received only the feature names, such as `SHRD_h+000` or `IRM1_p06`.
+The packed infrared positions have no meaning without the CIRA predictor document, and for the other rows the agent
+depended on whatever its model recalled about SHIPS codes, which differs between models and cannot be reproduced;
+the names also do not reveal that many stored values are multiplied by 10.
+
+**Decision.**
+Each session receives `features.csv`, which gives every candidate-visible feature's name, definition, units and
+scaling, and valid time, taken from the `historical_definition`, `units_scaling`, and `valid_time` columns of
+`data/dictionaries/predictor-table.csv`, in place of `features.txt`.
+It holds no data values, counts, or case dates, so it carries no information about outcomes, and it applies equally
+to the agent arm and the null-label runs; the scripted arm does not use feature names.
+
+**Files changed.**
+`src/tcri/headless.py` (`feature_dictionary`, the task text), `data/dictionaries/predictor-table.csv` (the
+`basin_is_al` definition), `tests/test_agent_inputs.py`, `docs/agent-inputs.md`, `README.md` (Figure 3), and
+`docs/protocol.md`.
+
+**Heads-up for reviewers.**
+
+* Definitions follow the CIRA document's wording; the developmental definitions are given, because candidates are
+  fitted and selected on developmental data.
+

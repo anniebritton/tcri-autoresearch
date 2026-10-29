@@ -8,7 +8,7 @@ an over-water system.
 The rule uses positions only. Kaplan & DeMaria also required the system to remain
 tropical through the window; that condition is deliberately not adopted, because a
 system's stage at t+24 h is correlated with its intensity change, and conditioning the
-population on it is the defect that removed the earlier `DELV` rule (see `cases.py`).
+population on it conditions on the outcome (docs/safeguards.md, Defects Found).
 
 Positions between best-track fixes are interpolated linearly in latitude and
 longitude every `STEP_MINUTES`. Every fix is used, including HURDAT2's non-synoptic

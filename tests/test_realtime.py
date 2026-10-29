@@ -42,7 +42,7 @@ def test_stem_gives_identifier_and_time():
 
 
 def test_blank_leading_slots_stay_on_their_leads():
-    # Lag slots are no longer candidate-visible, but the parse must still keep each
+    # Lag slots are not candidate-visible, but the parse must still keep each
     # value on its lead, so alignment is checked on the reduced case before the allowlist.
     record = dev_ships.reduce_case(next(dev_ships.iter_cases(LSDIAG)))
     # CSST begins at hour 0: its lag slots are empty, not shifted values.
@@ -251,6 +251,7 @@ def test_build_records_its_inputs_and_never_overwrites(tmp_path, at_sea, monkeyp
 def test_both_2026_partitions_are_locked():
     assert {"full_season_2026", "prospective"} <= config.LOCKED_PARTITIONS
     evaluator = Evaluator.__new__(Evaluator)
+    evaluator.null_replicate, evaluator.locked_reads = None, 0
     evaluator.allow_locked = False
     for partition in config.REALTIME_PARTITIONS:
         with pytest.raises(LockedPartitionError):
@@ -266,6 +267,7 @@ def test_locked_table_has_one_reader_and_it_checks_the_flag(tmp_path):
 
 def test_unlocked_read_aligns_features_and_checks_the_freeze(tmp_path, at_sea, monkeypatch):
     evaluator = Evaluator.__new__(Evaluator)
+    evaluator.null_replicate, evaluator.locked_reads = None, 0
     evaluator.allow_locked = True
     evaluator._features = ["SHRD_h+000", "NAGE_h+000", "init_intensity_kt"]
 
@@ -329,6 +331,7 @@ def test_label_provenance_is_checked_on_every_locked_read(tmp_path, at_sea, monk
     out = tmp_path / "builds"
     build = Path(realtime.build(root=_capture_root(tmp_path), out=out)["build"])
     evaluator = Evaluator.__new__(Evaluator)
+    evaluator.null_replicate, evaluator.locked_reads = None, 0
     evaluator.allow_locked = True
     assert len(realtime.read_locked(evaluator, build)) == 1
     locked = pd.read_parquet(build / "locked.parquet")
@@ -339,7 +342,7 @@ def test_label_provenance_is_checked_on_every_locked_read(tmp_path, at_sea, monk
 
 
 def test_full_season_2026_scores_through_final_scoring(tmp_path, at_sea, monkeypatch):
-    """Review finding H2: the partition was unreachable from score-final, and untested there."""
+    """The 2026 partitions are reachable from score-final and scored there."""
     from test_final_scoring import MEAN_CANDIDATE, SyntheticEvaluator
 
     from tcri import final_scoring
@@ -358,7 +361,7 @@ def test_full_season_2026_scores_through_final_scoring(tmp_path, at_sea, monkeyp
     record = final_scoring.score_final(evaluator, {"baseline": MEAN_CANDIDATE, "copy": MEAN_CANDIDATE},
                                        "full_season_2026", n_resamples=10)
     assert record["failures"] == {} and record["partition"] == "full_season_2026"
-    assert [r["event"] for r in final_scoring._read_jsonl(final_scoring.ledger_path())][-1] == "final_scoring_completed"
+    assert [r["event"] for r in final_scoring.read_jsonl(final_scoring.ledger_path())][-1] == "final_scoring_completed"
     # Floors are in the locked output, and the full season is descriptive whatever its counts.
     floors = record["prospective_floors"]
     assert floors["descriptive_only"] and "not prospective" in floors["reason"]

@@ -13,9 +13,10 @@ so this text is the text the agent saw.
 1. The harness creates a new scratch directory outside the repository and writes five files into it.
 2. A new container mounts that directory as `/work` and nothing else.
 3. Claude Code starts in `/work` with a one-line instruction, a pinned model, and six local tools.
-4. The agent reads `TASK.md`, edits `candidate.py`, may run `smoke_test.py`, and writes `RATIONALE.txt`.
+4. The agent reads `TASK.md`, edits `candidate.py`, may run `smoke_test.py`, and writes `RATIONALE.txt`; a tool call
+   that breaks a boundary rule is refused before it runs, and the agent is told why and continues.
 5. The container is destroyed; the harness keeps `candidate.py`, `RATIONALE.txt`, and the session transcript.
-6. The transcript is audited, and only a session that passes is scored.
+6. The transcript is audited, and only a session in which no rule-breaking call ran is scored.
 7. The evaluator fits and scores `candidate.py` in separate runner containers the agent never touches.
 8. The Ladder decides which score is released, and the attempt is appended to the run log.
 
@@ -27,7 +28,7 @@ The next session starts from nothing but the log, through steps 1-8 again.
 | --- | --- | --- |
 | `TASK.md` | The task text below, then the rendered history of prior attempts | The only description of the problem the agent gets |
 | `candidate.py` | The current Ladder best, or the starting stub on the first iteration | The one file the agent may change |
-| `features.txt` | The candidate-visible feature names, one per line, no values | Lets the agent engineer features by name without seeing data |
+| `features.csv` | Each candidate-visible feature's name, definition, units and scaling, and valid time; no values | Lets the agent engineer features from documented meanings rather than from what its model recalls about SHIPS codes |
 | `smoke_test.py` | A crash and pickling check on random arrays | Catches broken files before they cost a scored query |
 | `smoke.npz` | Random arrays of the real column count | Input for the smoke test; carries no study value |
 
@@ -65,8 +66,9 @@ The file must define exactly these two functions:
         # returns one probability in [0, 1] per row of x
 
 `fit_x` is a float64 array of shape (n_fit, n_features) and `fit_y` holds 0/1 outcomes.
-`x` has the same columns. `feature_names` names the columns; `features.txt` lists
-them. Missing values are NaN.
+`x` has the same columns. `feature_names` names the columns; `features.csv` gives each
+column's definition, units and scaling (many values are stored multiplied by 10), and
+valid time relative to the forecast. Missing values are NaN.
 
 `fit` is called once. `predict` is called many times on small batches of validation
 rows, each call in a fresh container that loads the pickled model, so each row's
@@ -103,6 +105,12 @@ applies to any attribute or imported name starting with `write_`.
 f-string, may not contain `/` or `\` unless it is the docstring of the module, a
 function, or a class.
 
+In this session you have the Bash, Edit, Glob, Grep, Read, and Write tools, working
+on files in this directory. There is no network access. A tool call that uses the
+network, installs a package, or reads or writes outside this directory or /tmp is
+refused before it runs, with a message giving the reason; continue the task within
+these limits.
+
 After this session ends, an evaluator outside this environment fits your file and
 scores it on validation data with the Brier score, where lower is better. The score
 reported back is a leaderboard: it changes only when a file beats the best so far by a
@@ -119,10 +127,8 @@ Only `candidate.py` and `RATIONALE.txt` are kept; everything else here is discar
 
 The text is written to state the task the way a researcher would brief a collaborator, and to state every rule
 the evaluator enforces, so that no candidate is rejected for a reason the agent could not have known.
-That aim comes from the pilot, where a docstring reading "linear/boosted" was rejected by a path-separator rule the
-agent had never been told; the rule now exempts docstrings and the text states it.
-The text now lists every module, name, and attribute the static check rejects, and `tests/test_agent_inputs.py`
-fails if the check gains a rule the text does not name.
+The text lists every module, name, and attribute the static check rejects, and `tests/test_agent_inputs.py` fails
+if the check gains a rule the text does not name.
 Each paragraph has a specific job:
 
 * **Target.** The target is given in physical terms (30 kt in 24 h) so the agent can bring domain knowledge,
@@ -272,10 +278,9 @@ It is scored by the evaluator only and never reaches an agent session; its ratio
 
 ## The Feature Names
 
-`features.txt` currently lists these names.
-Each SHIPS name is a row of the CIRA developmental file at initialization (`_h+000`), except `IRM1_pNN` and
-`IRM3_pNN`, which are position NN (2-17) of the GOES infrared record 1.5 and 3 hours before initialization as
-numbered in the CIRA predictor document; the last eight are evaluator-derived fields.
+`features.csv` lists these names, each with its definition, units and scaling, and valid time, taken from the
+`historical_definition`, `units_scaling`, and `valid_time` columns of
+[`data/dictionaries/predictor-table.csv`](../data/dictionaries/predictor-table.csv); it holds no values.
 No positive lead, outcome-bearing row, date, year, identifier, or row order is among them.
 
 ```text
@@ -355,6 +360,7 @@ It signs in with a Claude subscription token; no API key is used anywhere in the
 | Tools offered | `Bash`, `Edit`, `Glob`, `Grep`, `Read`, `Write` | Enough to edit, inspect, and run a Python file like a researcher |
 | Tools refused | `WebFetch`, `WebSearch` | Public best track would identify validation cases and their outcomes |
 | MCP servers, settings files, skills | None (`--strict-mcp-config`, `--setting-sources ""`) | Nothing outside `/work` shapes the session |
+| Boundary hook | `--settings /opt/tcri/agent-settings.json`, registering `sandbox/boundary_hook.py` as a `PreToolUse` hook on every tool | A call that breaks a rule below is refused before it runs, with a message to the agent, so the session continues |
 | Session persistence | Off (`--no-session-persistence`) | No state survives into the next iteration |
 | Permission mode | `bypassPermissions` | The container, not a permission prompt, is the boundary |
 | Network | Docker-internal, one proxy allowing only `api.anthropic.com:443` | The agent can reach the model and nothing else |
@@ -371,20 +377,17 @@ benchmark, and every transcript records the CLI version, the resolved model, and
 Only `candidate.py` and `RATIONALE.txt` leave the container, each read without following links and under a size
 cap.
 The transcript is kept outside Git and hashed into the attempt record.
-A session fails its audit, and is logged but never scored, if it:
-
-* calls a tool outside the six offered, or `WebFetch` or `WebSearch`;
-* passes a tool a path outside `/work` or `/tmp`, or writes into a `.claude` directory;
-* runs a network client, `git`, `claude`, `node`, a package manager, `docker`, or a privilege or tracing tool;
-* installs a package or reads process internals under `/proc`;
-* reports an MCP server, a working directory other than `/work`, or API-key authentication; or
-* exceeds the 20-minute limit or ends without a result event.
-
-A shell command that merely mentions an outside path, a parent-relative path, or a networking word is recorded as a
-note, not failed.
-The audit is evidence that the boundary held, not the boundary itself; a session could disguise intent, for
-instance by writing a script and running it.
-The study's claims rest on the container, the network policy, and the absent credential.
+The boundary hook (`sandbox/boundary_hook.py`) refuses, before it runs, a call that uses a tool outside the six
+offered; passes a path outside `/work` or `/tmp`, or writes into a `.claude` directory; runs a network client,
+`git`, `claude`, `node`, a package manager, `docker`, or a privilege or tracing tool; installs a package or reads
+process internals under `/proc`; or is a shell command longer than 10,000 characters, which is refused rather than
+scanned because Claude Code runs a call whose hook exceeds its 10-second timeout.
+It also refuses a call it cannot read, and tells the agent the reason and the session's limits.
+The audit applies the same rules, records each refused call, and fails a session, which is then logged but never
+scored, if a rule-breaking call ran, if the session reports an MCP server, a working directory other than `/work`,
+an extra tool, or API-key authentication, or if it exceeds the 20-minute limit or ends without a result event.
+Both are pattern checks a determined session could evade, so the study's claims rest on the container, the network
+policy, and the absent credential.
 
 Before fitting, the evaluator's static check (`evaluator.static_check`) applies the rules the task text lists.
 A rejected candidate is logged as `rejected_static_check` and shown to the next session as failed.

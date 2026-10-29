@@ -1,8 +1,7 @@
 """Protocol tests for run logs: one run per workdir, every candidate kept, resumable.
 
-Review finding: a second run in the same workdir appended a second index-0 sequence to
-the log and overwrote the first run's candidate files, so the selected candidate (the
-last Ladder improvement) could become ambiguous or lost. The claims: a workdir holding
+A second run appended to one workdir would mix index sequences and overwrite candidate
+files, making the selected candidate (the last Ladder improvement) ambiguous. The claims: a workdir holding
 a log is refused unless the run is resumed; a resumed run is the same run, record for
 record, as one that was never interrupted; and every kept candidate matches the hash in
 its record.
@@ -121,7 +120,7 @@ class NoisyEvaluator(ContentEvaluator):
 
 
 def test_resume_restores_the_ladder_from_stored_losses_without_rescoring(tmp_path, monkeypatch):
-    """Review finding: resume rescored the best, so a nondeterministic best made a run unresumable."""
+    """Resume restores the best from its stored losses rather than rescoring, so a nondeterministic best stays resumable."""
     agent_loop.run(3, tmp_path, evaluator=NoisyEvaluator(), isolation="process")
     records = _records(tmp_path / "attempts.jsonl")
     for record in records:
@@ -155,7 +154,7 @@ def test_resume_refuses_stored_losses_that_changed(tmp_path):
 
 
 def test_resume_refuses_a_kept_candidate_with_no_logged_hash(tmp_path):
-    """Review finding: an empty hash was taken as kept, so a swapped candidate was replayed."""
+    """An empty hash is not taken as kept, so a swapped candidate is not replayed."""
     agent_loop.run(3, tmp_path, evaluator=ContentEvaluator(), isolation="process")
     log = tmp_path / "attempts.jsonl"
     records = _records(log)
@@ -181,7 +180,7 @@ def test_resume_refuses_a_different_arm_or_sandbox(change):
 
 
 def test_a_repeated_index_never_overwrites_its_transcript(tmp_path, monkeypatch):
-    """Review finding: an interrupted session's transcript was overwritten when its index reran."""
+    """An interrupted session's transcript is kept when its index reruns."""
     from types import SimpleNamespace
 
     from tcri import headless, sandbox
@@ -198,7 +197,7 @@ def test_a_repeated_index_never_overwrites_its_transcript(tmp_path, monkeypatch)
                               container="c", wall_seconds=0.0)
     monkeypatch.setattr(sandbox, "new_scratch", new_scratch)
     monkeypatch.setattr(sandbox, "run_agent_session", lambda *args: session)
-    backend = headless.HeadlessBackend(run_dir=tmp_path / "run", feature_names=["a"])
+    backend = headless.HeadlessBackend(run_dir=tmp_path / "run", feature_names=["SHRD_h+000"])
     transcripts = tmp_path / "run" / "transcripts"
     transcripts.mkdir(parents=True)
     (transcripts / "transcript_0002.jsonl").write_text("first session\n")

@@ -162,6 +162,7 @@ def test_partition_integrity_rejects_duplicate_physical_time():
 
 def test_locked_partitions_refuse_to_materialize():
     evaluator = Evaluator.__new__(Evaluator)
+    evaluator.null_replicate, evaluator.locked_reads = None, 0
     evaluator.allow_locked = False
     for partition in sorted(config.LOCKED_PARTITIONS):
         with pytest.raises(LockedPartitionError):
@@ -190,6 +191,7 @@ def test_brier_score_matches_definition():
 )
 def test_malformed_predictions_are_failures_not_scores(predictions, expected_status):
     evaluator = Evaluator.__new__(Evaluator)
+    evaluator.null_replicate, evaluator.locked_reads = None, 0
     outcomes = np.array([0.0, 1.0, 0.0])
     result = Evaluator._score_predictions(evaluator, predictions, outcomes, wall=0.0)
     assert result.status == expected_status
@@ -268,10 +270,6 @@ def test_ladder_does_not_move_for_a_single_label_probe():
     assert not ladder.submit(base.copy()).improved, "an identical resubmission is never an improvement"
 
 
-def test_first_iteration_has_no_history():
-    assert "first attempt" in render_history([], {})
-
-
 # ------------------------------------------------------------ static check
 
 
@@ -296,10 +294,6 @@ def test_static_check_rejects_escape_routes(tmp_path, source):
     candidate = tmp_path / "candidate.py"
     candidate.write_text(source)
     assert static_check(candidate) is not None
-
-
-def test_static_check_accepts_an_ordinary_candidate():
-    assert static_check(Path("candidates/baseline.py")) is None
 
 
 # ----------------------------------------------------- undocumented fields
@@ -381,11 +375,10 @@ def test_outcome_lead_delv_is_not_used_for_eligibility():
 
 
 def test_static_check_allows_slashes_in_docstrings_only(tmp_path):
-    """A docstring saying "linear/boosted" cost the headless pilot an iteration."""
-    from tcri.evaluator import static_check
-
+    """Slashes are allowed in module, class, and function docstrings and rejected elsewhere."""
     prose = tmp_path / "prose.py"
-    prose.write_text('"""A linear/boosted blend."""\n\ndef predict(m, x, n):\n    """Fit/predict."""\n    return x\n')
+    prose.write_text('"""A linear/boosted blend."""\n\n\nclass M:\n    """Class a/b."""\n\n\n'
+                     'def predict(m, x, n):\n    """Fit/predict."""\n    return x\n')
     assert static_check(prose) is None
     path = tmp_path / "path.py"
     path.write_text('"""Doc."""\nP = "data/derived/cases.parquet"\n')
@@ -476,8 +469,8 @@ def _crossing_pair(init_iso, label=0.0):
 
 def test_crossing_duplicate_keeps_the_record_for_the_basin_the_centre_is_in():
     from tcri.identity import deduplicate_physical_time
-    before, _ = deduplicate_physical_time(_crossing_pair("2022-07-02T06:00:00Z"), ["SHRD_h+000"])
-    after, _ = deduplicate_physical_time(_crossing_pair("2022-07-02T12:00:00Z"), ["SHRD_h+000"])
+    before, _ = deduplicate_physical_time(_crossing_pair("2022-07-02T06:00:00Z"))
+    after, _ = deduplicate_physical_time(_crossing_pair("2022-07-02T12:00:00Z"))
     assert before["atcf_id"].tolist() == ["AL022022"]
     # The eastern-Pacific record is kept from the IBTrACS basin change on, even though it
     # has fewer predictors present.
@@ -488,7 +481,7 @@ def test_a_labelled_record_is_still_preferred_first():
     from tcri.identity import deduplicate_physical_time
     pair = _crossing_pair("2022-07-05T00:00:00Z")
     pair.loc[pair["atcf_id"] == "EP042022", "ri_label"] = None
-    kept, _ = deduplicate_physical_time(pair, ["SHRD_h+000"])
+    kept, _ = deduplicate_physical_time(pair)
     assert kept["atcf_id"].tolist() == ["AL022022"]
 
 
@@ -497,4 +490,4 @@ def test_an_unlisted_crossing_duplicate_is_refused():
     pair = _crossing_pair("2010-07-02T12:00:00Z")
     pair["atcf_id"] = ["AL012010", "EP052010"]
     with pytest.raises(ValueError, match="BASIN_CHANGES"):
-        deduplicate_physical_time(pair, ["SHRD_h+000"])
+        deduplicate_physical_time(pair)
