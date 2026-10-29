@@ -31,27 +31,35 @@ The documents hold rules and decisions; measured results come from the CLI and b
 
 ## Study Design
 
-The study runs three search processes, each selecting a model against the same validation partition (2016-2020)
-through the same evaluator and the same released scores, and each followed by a single scoring of its selected model
-on the locked test partition (2021-2023), which was not used for fitting, selection, or feedback.
+Each model gives the probability that a tropical cyclone's maximum sustained wind increases by at least 30 kt in
+the 24 hours after a forecast's initialization time, the conventional definition of rapid intensification (RI).
+Predictors come from the CIRA SHIPS developmental files (1982-2023), restricted to values known at initialization,
+and outcomes from the National Hurricane Center's final best track (HURDAT2).
 
-1. **Agent arm (ten runs).** A headless Claude Code session revises one candidate-model file per iteration.
-2. **Scripted arm (one run).** A random search over logistic regression, random forest, and gradient-boosted trees
-   shows how much validation-to-test change a conventional automated search produces, as a reference for the
-   agent arm rather than a test of it.
-3. **Null-label control (twenty runs).** The agent arm repeated after each cyclone's sequence of outcomes (whether
-   each of its forecast cases intensified by at least 30 kt in 24 hours) is exchanged with that of another cyclone
-   in the same basin, so the predictors no longer relate to the outcomes; it counts how often selection still
-   produces an apparent gain on the locked test.
+The study compares three search processes, each repeated as independent runs.
+A run is one search of at most 150 iterations; each iteration produces one candidate model, which is fitted on the
+fitting partition (1982-2015) and scored by mean Brier score on the validation partition (2016-2020), and a run ends
+early after 50 consecutive iterations without a released improvement.
+A score is released only when a candidate improves on the best so far by more than one standard error of the
+paired per-case difference, and otherwise the best score is repeated (the Ladder; Blum & Hardt 2015; see the
+[protocol](docs/protocol.md#score-release-the-ladder)).
+Each run's selected model, the last one released, is then scored once on the locked test partition (2021-2023),
+which was not used for fitting, selection, or feedback.
 
-Predictors come from the CIRA SHIPS developmental files, 1982-2023, and labels from the NHC HURDAT2 final best track;
-the target is the probability that maximum sustained wind rises by at least 30 kt in the next 24 hours.
-The primary estimand is the selected model's change in mean Brier score from the validation to the locked test
-partition, minus the same change for a frozen baseline on identical cases, which separates overfitting to the
-validation score from change between the two periods; its uncertainty comes from resampling whole cyclones.
-The released score is set by the Ladder (Blum & Hardt 2015), which reports a new score only when a candidate beats
-the best so far by more than one standard error and otherwise repeats the best score; the protocol's
-[Score Release](docs/protocol.md#score-release-the-ladder) section describes it.
+1. **Agent arm (ten runs): does a coding agent's validation improvement persist on the locked test partition?**
+   A Claude Code session revises the candidate model in each iteration.
+   The study measures the selected model's change in Brier score from the validation to the locked test
+   partition minus the same change for a fixed logistic-regression baseline on the same cases, which removes the
+   shift common to both models; if this difference is above zero, with an interval from resampling whole cyclones,
+   selection against the validation score likely inflated the agent's improvement.
+2. **Scripted arm (one run): is the agent's validation-to-test change larger than that of conventional automated
+   tuning?**
+   A random search over logistic regression, random forest, and gradient-boosted trees gives the same
+   baseline-adjusted change in Brier score, as a reference rather than a formal test.
+3. **Null-label control (twenty runs): how often does the procedure report an improvement that does not exist?**
+   The agent arm is repeated after each cyclone's sequence of RI outcomes is exchanged with that of another cyclone
+   in the same basin, so the predictors are unrelated to the outcomes; the number of runs whose locked-test
+   improvement over the base-rate reference has a 95 percent interval excluding zero is the count of false claims.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"taskBkgColor": "#dbeafe", "taskBorderColor": "#1d4ed8", "taskTextColor": "#000000", "taskTextOutsideColor": "#000000", "taskTextDarkColor": "#000000", "critBkgColor": "#fde2e2", "critBorderColor": "#b91c1c", "sectionBkgColor": "#ffffff", "altSectionBkgColor": "#f5f5f5", "sectionBkgColor2": "#ffffff", "gridColor": "#d1d5db", "fontSize": "16px"}, "gantt": {"barHeight": 34, "barGap": 10, "fontSize": 16, "sectionFontSize": 16, "leftPadding": 120, "topPadding": 30, "gridLineStartPadding": 20}}}%%
@@ -77,22 +85,22 @@ flowchart TB
     subgraph AG["Agent arm: 10 runs"]
         direction LR
         A1["Agent session<br/>edits candidate.py"]:::agent --> A2["Evaluator scores;<br/>Ladder releases<br/>a score"]:::fixed
-        A2 -- "until the<br/>stopping rule" --> A1
+        A2 -- "next iteration, until<br/>the stopping rule" --> A1
     end
     subgraph SC["Scripted arm: 1 run"]
         direction LR
         S1["Random draw from<br/>a fixed model family"]:::fixed --> S2["Evaluator scores;<br/>Ladder releases<br/>a score"]:::fixed
-        S2 -- "until the<br/>stopping rule" --> S1
+        S2 -- "next iteration, until<br/>the stopping rule" --> S1
     end
     subgraph NU["Null-label control: 20 runs"]
         direction LR
         N1["Agent session<br/>edits candidate.py"]:::agent --> N2["Evaluator scores against<br/>reassigned labels;<br/>Ladder releases a score"]:::fixed
-        N2 -- "until the<br/>stopping rule" --> N1
+        N2 -- "next iteration, until<br/>the stopping rule" --> N1
     end
     AG -- "selected models" --> L["Selected models and the<br/>frozen baseline scored once<br/>on the locked test, 2021-2023"]:::locked
     SC -- "selected model" --> L
     NU -- "selected models" --> LN["Selected models scored<br/>once on reassigned<br/>locked-test labels"]:::locked
-    L --> R1["Primary estimand<br/>for each arm"]:::locked
+    L --> R1["Change in Brier score,<br/>validation to locked test,<br/>minus the baseline's"]:::locked
     LN --> R2["Count of apparent<br/>gains without signal"]:::locked
     classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#000
     classDef fixed fill:#e5e7eb,stroke:#4b5563,color:#000
@@ -100,8 +108,8 @@ flowchart TB
 ```
 
 *Figure 2. The three search processes, which run independently against the same evaluator and the same released
-scores; each run stops after 150 rounds or 50 rounds without a released improvement, keeps the last model the Ladder
-released, and that model is scored once on the locked test.
+scores; within each run, the loop of iterations stops after 150 iterations or 50 iterations without a released
+improvement, the run keeps the last model the Ladder released, and that model is scored once on the locked test.
 Agent steps are shown in blue, fixed steps in grey, and locked scoring in red.*
 
 ```mermaid
@@ -133,7 +141,8 @@ the session.*
 * `src/tcri/`: the evaluator, the agent loop and sandbox, the scripted comparator, final scoring, and controls.
 * `sandbox/`: container images for the agent, the candidate runner, and the egress proxy.
 * `candidates/start.py`: the contract-only stub every agent run starts from.
-* `candidates/baseline.py`: the frozen baseline, the reference in the primary estimand.
+* `candidates/baseline.py`: the frozen logistic-regression baseline, whose validation-to-test change is subtracted
+  from each selected model's.
 * `tests/`: protocol tests; the default run starts no containers and makes no network calls.
 * `runs/`: study run logs, created by the first study run.
 * [`AGENTS.md`](AGENTS.md): instructions for AI coding assistants working in this repository.
