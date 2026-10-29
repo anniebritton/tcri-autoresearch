@@ -44,8 +44,9 @@ PARTITIONS: dict[str, tuple[int, int]] = {
 }
 
 # The two 2026 analyses, built from the real-time path rather than the developmental
-# record. `full_season_2026` is every eligible 2026 case; `prospective` is the subset
-# initialized after the protocol freeze. They are reported separately and never merged.
+# record. `full_season_2026` is every eligible 2026 case; `prospective` is the subset of
+# cases from cyclones whose genesis follows PROSPECTIVE_BOUNDARY_UTC. They are reported
+# separately and never merged.
 REALTIME_PARTITIONS = ("full_season_2026", "prospective")
 
 # Partitions that candidate code and the agent may never observe, directly or through
@@ -53,8 +54,15 @@ REALTIME_PARTITIONS = ("full_season_2026", "prospective")
 LOCKED_PARTITIONS = frozenset({"locked_test", "prospective", "full_season_2026"})
 
 # Protocol-freeze timestamp, ISO UTC. Unset until the protocol is frozen and
-# time-stamped; while unset, no 2026 case is prospective. Never backdate it.
+# time-stamped; no 2026 case can be scored while it is unset. Never backdate it.
 PROSPECTIVE_FREEZE_UTC: str | None = None
+
+# Prospective boundary, ISO UTC: the end of the training-data cutoff month of AGENT_MODEL
+# (June 2026 for claude-opus-5-5, per the "Training data cutoff" in Anthropic's Claude Opus 5.5
+# model overview). A cyclone is prospective only if its genesis follows
+# this time, so the agent's model cannot have seen it or its outcomes in training.
+# Decided 2026-10-27 (docs/decision-log.md); it changes only if AGENT_MODEL changes.
+PROSPECTIVE_BOUNDARY_UTC: str | None = "2026-07-01T00:00:00Z"
 
 # Last eligible 2026 initialization, so its 24 h outcome occurs by 30 November 18 UTC.
 LAST_ELIGIBLE_INIT_UTC = "2026-11-29T18:00:00Z"

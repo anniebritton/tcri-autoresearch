@@ -1,7 +1,7 @@
 """Provisional field-level predictor allowlist.
 
-**Status: provisional.** The protocol requires a tropical-cyclone scientist to approve
-the allowlist and the case rules before the protocol is frozen. Nothing here is
+**Status: provisional.** The protocol requires the allowlist and the case rules to be
+reviewed before the protocol is frozen. Nothing here is
 approved. This file exists so the pilot has a concrete, auditable predictor set; it is
 not a scientific endorsement of any field.
 
@@ -22,6 +22,11 @@ issuance. That yields three hard exclusions.
 standard SHIPS predictor, so excluding it is conservative. It is exposed here through
 the separate, explicitly named `init_intensity` field rather than through the `VMAX`
 row, so that no positive-lead `VMAX` slot can reach candidate code by accident.
+The best-track intensities 6 and 12 h before initialization are exposed the same way
+(`intensity_6h_before_kt`, `intensity_12h_before_kt`); a candidate can form the prior
+12 h intensity change used by SHIPS-RII from them. The real-time `lsdiag` files carry no
+`VMAX` or `INCV` row and leave the earlier `DELV` slots blank, so the best track is the
+one source available for both the historical and the 2026 cases.
 
 Basin and day of year are allowed: both are known at issuance and carry a physical
 climatological interpretation. That choice is frozen here and recorded for review.
@@ -33,8 +38,15 @@ from dataclasses import dataclass
 
 from tcri.parse import dev_ships
 
-# Lead times a candidate may observe. Negative and zero only.
-ALLOWED_LEADS = (0, -6, -12)
+# Lead times a candidate may observe. The developmental files also carry -6 and -12 h
+# values for a few rows, but the 2026 real-time files leave those slots blank or
+# missing, so a model using them could not be applied to 2026 cases. Decided
+# 2026-10-27 (docs/decision-log.md).
+ALLOWED_LEADS = (0,)
+
+# Rows the 2026 real-time files never supply, excluded for the same reason: `NAGE` and
+# `OAGE` are absent, and `RSST` is present with every value missing. Decided 2026-10-27.
+ROWS_MISSING_IN_REALTIME = frozenset({"NAGE", "OAGE", "RSST"})
 
 # Rows excluded at every lead because they carry or reconstruct the outcome.
 OUTCOME_ROWS = frozenset({"VMAX", "DELV", "INCV", "MSLP"})
@@ -51,19 +63,22 @@ NON_PREDICTOR_ROWS = frozenset(
     }
 )
 
-# Rows with no source definition in either the retained data dictionary or the CIRA
-# predictor document. Excluded until a source is confirmed, because a field whose
-# meaning is inferred from row order cannot be audited.
+# Excluded source rows, in two groups.
 #
-# Two groups, and the distinction matters. The `X*` group is the one that actually
-# occurs in the developmental record: thirteen rows, structurally parallel to the
-# documented NCODA depth and temperature family, that were reaching candidate code
-# unexamined. The `Y*`/`S*` group appears only in the 2026 real-time capture and is
-# listed here for the prospective path; it excludes nothing from the historical build.
-UNDOCUMENTED_DEVELOPMENTAL_ROWS = frozenset(
+# The `X*` NCODA climatology rows: the CIRA predictor document defines them as a range
+# ("XNST-XO20: Climatological values of the NCODA variables"), so they are documented,
+# but they are climatological values rather than observations of the storm environment,
+# and they do not appear in the real-time files, so a model using them could not be run
+# on 2026 cases. `XDST`, `XNST`, and `XOHC` are also climatological but do appear in the
+# real-time files, so they stay. Decided 2026-10-27 (docs/decision-log.md).
+#
+# The `Y*`/`S*` group appears only in the 2026 real-time capture, is defined in neither
+# source document, and is listed here for the prospective path; it excludes nothing from
+# the historical build.
+CLIMATOLOGY_ROWS_ABSENT_IN_REALTIME = frozenset(
     {
         "XD16", "XD18", "XD20", "XD22", "XD24", "XD26", "XD28", "XD30",
-        "XDFR", "XDML", "XDTX", "XTFR", "XTMX",
+        "XDFR", "XDML", "XDTX", "XTFR", "XTMX", "XO20",
     }
 )
 
@@ -76,20 +91,41 @@ UNDOCUMENTED_REALTIME_ROWS = frozenset(
     }
 )
 
-UNCONFIRMED_SOURCE_ROWS = UNDOCUMENTED_DEVELOPMENTAL_ROWS | UNDOCUMENTED_REALTIME_ROWS
+UNCONFIRMED_SOURCE_ROWS = CLIMATOLOGY_ROWS_ABSENT_IN_REALTIME | UNDOCUMENTED_REALTIME_ROWS
 
-# Packed rows are excluded from the provisional allowlist. Their slots are positions in
-# a packed record rather than lead times, so each position needs its own field-level
-# review before it can be exposed. `PSLV` additionally packs motion and constraint
-# diagnostics whose scales differ by position.
+# Packed rows hold positions in a record rather than lead times, so they are excluded
+# unless a position is admitted below. `PSLV` packs motion and constraint diagnostics
+# whose scales differ by position.
 EXCLUDED_PACKED_ROWS = dev_ships.PACKED_ROWS
+
+# Admitted 2026-10-27 (docs/decision-log.md): the GOES infrared records `IRM1` and
+# `IRM3`, nominally 1.5 and 3 h before initialization, positions 2-17 as numbered in the
+# CIRA predictor document (brightness-temperature means, spreads, cold-cloud area
+# fractions, extremes, and their radii). Position 1 is the image time and is used only
+# to withhold a record whose image is not at or before t=0 (`cases.withhold_unverified_images`).
+# Not admitted: `IR00`, whose developmental image is often taken after initialization
+# while the real-time image is not; positions 18-20, which the document does not define;
+# `IRXX`, generated from predictors the document does not name; and the principal-
+# component rows, whose components the document does not specify.
+ADMITTED_PACKED_RECORDS = {"IRM1": -1.5, "IRM3": -3.0}  # nominal image time, hours
+ADMITTED_PACKED_POSITIONS = range(2, 18)
+IMAGE_TIME_POSITION = 1
+
+
+def admitted_packed_columns(record: str) -> list[str]:
+    return [f"{record}_p{position:02d}" for position in ADMITTED_PACKED_POSITIONS]
+
+
+_ADMITTED_PACKED_COLUMNS = {
+    column: record for record in ADMITTED_PACKED_RECORDS for column in admitted_packed_columns(record)
+}
 
 
 @dataclass(frozen=True)
 class AllowedField:
     column: str
     row: str
-    lead_hours: int
+    lead_hours: float
     rationale: str
 
 
@@ -98,6 +134,7 @@ def is_allowed_row(row: str) -> bool:
         row in OUTCOME_ROWS
         or row in NON_PREDICTOR_ROWS
         or row in UNCONFIRMED_SOURCE_ROWS
+        or row in ROWS_MISSING_IN_REALTIME
         or row in EXCLUDED_PACKED_ROWS
         or row in {"LAT", "LON", "DTL"}  # geometry is exposed through derived fields
     )
@@ -118,6 +155,17 @@ def build(available_columns: list[str]) -> list[AllowedField]:
     """Select the allowlisted subset of a case table's columns."""
     allowed: list[AllowedField] = []
     for column in available_columns:
+        if column in _ADMITTED_PACKED_COLUMNS:
+            record = _ADMITTED_PACKED_COLUMNS[column]
+            allowed.append(
+                AllowedField(
+                    column=column,
+                    row=record,
+                    lead_hours=ADMITTED_PACKED_RECORDS[record],
+                    rationale="GOES infrared record before initialization",
+                )
+            )
+            continue
         lead = lead_hours(column)
         if lead is None:
             continue
@@ -142,6 +190,8 @@ def build(available_columns: list[str]) -> list[AllowedField]:
 # Derived fields computed by the evaluator and exposed alongside the allowlisted rows.
 DERIVED_FIELDS = {
     "init_intensity_kt": "best-track maximum wind at initialization, available at issuance",
+    "intensity_6h_before_kt": "best-track maximum wind 6 h before initialization",
+    "intensity_12h_before_kt": "best-track maximum wind 12 h before initialization",
     "init_lat": "storm latitude at initialization",
     "init_lon": "storm longitude at initialization",
     "day_of_year": "seasonal position; climatological meaning, known at issuance",
@@ -154,9 +204,13 @@ class TemporalLeakageError(AssertionError):
     """Raised when a candidate-visible feature is not known at initialization."""
 
 
-def feature_valid_time_hours(column: str) -> int | None:
+def feature_valid_time_hours(column: str) -> float | None:
     """Valid time of a candidate-visible feature relative to initialization, if resolvable."""
-    return 0 if column in DERIVED_FIELDS else lead_hours(column)
+    if column in DERIVED_FIELDS:
+        return 0
+    if column in _ADMITTED_PACKED_COLUMNS:
+        return ADMITTED_PACKED_RECORDS[_ADMITTED_PACKED_COLUMNS[column]]
+    return lead_hours(column)
 
 
 def check_temporal_validity(features: list[str]) -> None:

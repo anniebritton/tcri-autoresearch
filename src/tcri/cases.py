@@ -4,7 +4,7 @@ Eligibility follows the protocol's proposed primary population. Every rule is ap
 by the evaluator, never by candidate code, and every exclusion is counted so the
 population can be audited.
 
-The rules are provisional pending tropical-cyclone scientist approval. The land rule
+The rules are provisional pending review before the freeze. The land rule
 is the position-only rule decided 2026-10-15; the land mask itself awaits that review.
 """
 
@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from tcri import config, landmask
+from tcri import allowlist, config, landmask
 
 # DELV at the outcome lead was previously used as a land-crossing filter, on the
 # reading that SHIPS sets it missing for intervals crossing major land. Measurement
@@ -105,13 +105,34 @@ def apply_eligibility(cases: pd.DataFrame) -> EligibilityResult:
     return EligibilityResult(frame=frame, counts=counts)
 
 
+def withhold_unverified_images(frame: pd.DataFrame) -> pd.DataFrame:
+    """Set an admitted infrared record to missing unless its image precedes initialization.
+
+    The admitted `IRM1` and `IRM3` positions are exposed only where the record's image
+    time (position 1, hhmm relative to the case) is present and at or before t=0.
+    """
+    frame = frame.copy()
+    for record in allowlist.ADMITTED_PACKED_RECORDS:
+        time_column = f"{record}_p{allowlist.IMAGE_TIME_POSITION:02d}"
+        columns = [c for c in allowlist.admitted_packed_columns(record) if c in frame.columns]
+        if not columns:
+            continue
+        image_time = frame[time_column] if time_column in frame.columns else pd.Series(np.nan, index=frame.index)
+        verified = image_time.notna() & (image_time <= 0)
+        frame.loc[~verified, columns] = np.nan
+    return frame
+
+
 def add_derived_fields(frame: pd.DataFrame) -> pd.DataFrame:
     """Compute the derived predictors the allowlist exposes."""
+    frame = withhold_unverified_images(frame)
     parsed = frame["init_iso"].map(
         lambda value: datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     )
     return frame.assign(
         init_intensity_kt=frame["bt_vmax_init"],
+        intensity_6h_before_kt=frame["bt_vmax_m06"],
+        intensity_12h_before_kt=frame["bt_vmax_m12"],
         init_lat=frame["bt_lat_init"],
         init_lon=frame["bt_lon_init"],
         day_of_year=parsed.map(lambda value: value.timetuple().tm_yday),

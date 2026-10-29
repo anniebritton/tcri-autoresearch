@@ -223,12 +223,22 @@ def reduce_case(case: DevCase, lag_slots: tuple[int, ...] = (0, 1, 2)) -> dict[s
     Predictor rows keep only the non-positive lead slots. Evaluator rows and packed
     rows keep every slot, because the evaluator owns case eligibility and packed slots
     are positions rather than lead times.
+
+    A packed record starts in the t=0 slot in both the developmental and the real-time
+    files, so `ROW_pNN` is position NN as numbered in the CIRA predictor document
+    (`IRM1_p01` is the image time). A value in an earlier slot would shift every
+    position, so it is refused rather than renumbered.
     """
     flat: dict[str, float] = {}
+    origin = int(np.flatnonzero(case.leads == 0)[0])
     for descriptor, values in case.rows.items():
         if descriptor in PACKED_ROWS:
-            for index, value in enumerate(values):
-                flat[f"{descriptor}_p{index:02d}"] = value
+            if not np.isnan(values[:origin]).all():
+                raise ValueError(
+                    f"{case.header.atcf_id} {case.header.yymmdd}: packed {descriptor} has values before the t=0 slot"
+                )
+            for index in range(origin, values.size):
+                flat[f"{descriptor}_p{index - origin + 1:02d}"] = values[index]
         elif descriptor in EVALUATOR_ROWS:
             for index, value in enumerate(values):
                 lead = int(case.leads[index])

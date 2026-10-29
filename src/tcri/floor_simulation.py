@@ -3,7 +3,7 @@
 A prospective skill claim needs a cyclone-cluster interval on the paired Brier
 difference that excludes zero, and that interval is only informative once enough
 events and cyclones have accumulated (docs/protocol.md, "2026 Season Handling";
-Cameron et al. 2008 on few clusters). The floors are therefore set by asking, on
+Cameron & Miller 2015 on few clusters, who set no minimum). The floors are therefore set by asking, on
 fitting-period data only, how wide that interval is expected to be at a given number
 of events or cyclones.
 
@@ -195,13 +195,17 @@ def simulate(
 
 
 def floor(tables: list[dict], target: float = config.PROSPECTIVE_TARGET_HALF_WIDTH) -> int | None:
-    """Smallest grid value from which every larger value is below target by > 2 MC SE in every table."""
-    keys = sorted(tables[0])
+    """Smallest grid value from which every larger value is below target by > 2 MC SE in every table.
+
+    Grid values are ordered numerically: tables reloaded from JSON have string keys, which
+    sort as text ("100" before "45") and would return the wrong floor.
+    """
+    keys = sorted(tables[0], key=int)
 
     def clear(key) -> bool:
         return all(table[key]["mean_half_width"] + 2 * table[key]["mc_se"] < target for table in tables)
 
     for i, key in enumerate(keys):
         if all(clear(later) for later in keys[i:]):
-            return key
+            return int(key)
     return None

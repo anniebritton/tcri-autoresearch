@@ -273,29 +273,31 @@ It is scored by the evaluator only and never reaches an agent session; its ratio
 ## The Feature Names
 
 `features.txt` currently lists these names.
-Each SHIPS name is a row of the CIRA developmental file and its lead time (`_h+000` at initialization, `_h-006`
-and `_h-012` for the two lags); the last six are evaluator-derived fields.
+Each SHIPS name is a row of the CIRA developmental file at initialization (`_h+000`), except `IRM1_pNN` and
+`IRM3_pNN`, which are position NN (2-17) of the GOES infrared record 1.5 and 3 hours before initialization as
+numbered in the CIRA predictor document; the last eight are evaluator-derived fields.
 No positive lead, outcome-bearing row, date, year, identifier, or row order is among them.
 
 ```text
-CD20_h+000 CD20_h-006 CD20_h-012 CD26_h+000 CD26_h-006 CD26_h-012 CFLX_h+000 COHC_h+000 COHC_h-006 COHC_h-012
-CSST_h+000 CSST_h-006 CSST_h-012 D200_h+000 DIVC_h+000 DSST_h+000 DSST_h-006 DSST_h-012 DSTA_h+000 DSTA_h-006
-DSTA_h-012 E000_h+000 ENEG_h+000 ENSS_h+000 EPOS_h+000 EPSS_h+000 G150_h+000 G200_h+000 G250_h+000 HE05_h+000
-HE07_h+000 NAGE_h+000 NAGE_h-006 NAGE_h-012 ND16_h+000 ND18_h+000 ND20_h+000 ND22_h+000 ND24_h+000 ND26_h+000
-ND28_h+000 ND30_h+000 NDFR_h+000 NDML_h+000 NDTX_h+000 NO20_h+000 NOHC_h+000 NSST_h+000 NSTA_h+000 NTFR_h+000
-NTMX_h+000 O500_h+000 O700_h+000 OAGE_h+000 OAGE_h-006 OAGE_h-012 PEFC_h+000 PENC_h+000 PENV_h+000 PW01_h+000
-PW02_h+000 PW03_h+000 PW04_h+000 PW05_h+000 PW06_h+000 PW07_h+000 PW08_h+000 PW09_h+000 PW10_h+000 PW11_h+000
-PW12_h+000 PW13_h+000 PW14_h+000 PW15_h+000 PW16_h+000 PW17_h+000 PW18_h+000 PW19_h+000 PW20_h+000 PW21_h+000
-R000_h+000 REFC_h+000 RHHI_h+000 RHLO_h+000 RHMD_h+000 RSST_h+000 RSST_h-006 RSST_h-012 SDDC_h+000 SHDC_h+000
-SHGC_h+000 SHRD_h+000 SHRG_h+000 SHRS_h+000 SHTD_h+000 SHTS_h+000 T000_h+000 T150_h+000 T200_h+000 T250_h+000
-TADV_h+000 TGRD_h+000 TLAT_h+000 TLON_h+000 TWAC_h+000 TWXC_h+000 U200_h+000 U20C_h+000 V000_h+000 V20C_h+000
-V300_h+000 V500_h+000 V850_h+000 VMFX_h+000 VMPI_h+000 VVAC_h+000 VVAV_h+000 XDST_h+000 XNST_h+000 XO20_h+000
-XOHC_h+000 Z000_h+000 Z850_h+000 init_intensity_kt init_lat init_lon day_of_year basin_is_al distance_to_land_km
+CD20_h+000 CD26_h+000 CFLX_h+000 COHC_h+000 CSST_h+000 D200_h+000 DIVC_h+000 DSST_h+000 DSTA_h+000 E000_h+000
+ENEG_h+000 ENSS_h+000 EPOS_h+000 EPSS_h+000 G150_h+000 G200_h+000 G250_h+000 HE05_h+000 HE07_h+000 IRM1_p02 IRM1_p03
+IRM1_p04 IRM1_p05 IRM1_p06 IRM1_p07 IRM1_p08 IRM1_p09 IRM1_p10 IRM1_p11 IRM1_p12 IRM1_p13 IRM1_p14 IRM1_p15 IRM1_p16
+IRM1_p17 IRM3_p02 IRM3_p03 IRM3_p04 IRM3_p05 IRM3_p06 IRM3_p07 IRM3_p08 IRM3_p09 IRM3_p10 IRM3_p11 IRM3_p12 IRM3_p13
+IRM3_p14 IRM3_p15 IRM3_p16 IRM3_p17 ND16_h+000 ND18_h+000 ND20_h+000 ND22_h+000 ND24_h+000 ND26_h+000 ND28_h+000
+ND30_h+000 NDFR_h+000 NDML_h+000 NDTX_h+000 NO20_h+000 NOHC_h+000 NSST_h+000 NSTA_h+000 NTFR_h+000 NTMX_h+000
+O500_h+000 O700_h+000 PEFC_h+000 PENC_h+000 PENV_h+000 PW01_h+000 PW02_h+000 PW03_h+000 PW04_h+000 PW05_h+000
+PW06_h+000 PW07_h+000 PW08_h+000 PW09_h+000 PW10_h+000 PW11_h+000 PW12_h+000 PW13_h+000 PW14_h+000 PW15_h+000
+PW16_h+000 PW17_h+000 PW18_h+000 PW19_h+000 PW20_h+000 PW21_h+000 R000_h+000 REFC_h+000 RHHI_h+000 RHLO_h+000
+RHMD_h+000 SDDC_h+000 SHDC_h+000 SHGC_h+000 SHRD_h+000 SHRG_h+000 SHRS_h+000 SHTD_h+000 SHTS_h+000 T000_h+000
+T150_h+000 T200_h+000 T250_h+000 TADV_h+000 TGRD_h+000 TLAT_h+000 TLON_h+000 TWAC_h+000 TWXC_h+000 U200_h+000
+U20C_h+000 V000_h+000 V20C_h+000 V300_h+000 V500_h+000 V850_h+000 VMFX_h+000 VMPI_h+000 VVAC_h+000 VVAV_h+000
+XDST_h+000 XNST_h+000 XOHC_h+000 Z000_h+000 Z850_h+000 init_intensity_kt intensity_6h_before_kt
+intensity_12h_before_kt init_lat init_lon day_of_year basin_is_al distance_to_land_km
 ```
 
 The rules that produce this list, and what they exclude, are in the protocol's
 [Predictor Rule](protocol.md#predictor-rule).
-The list is provisional until a tropical-cyclone scientist approves the allowlist.
+The list is provisional until the allowlist review is complete.
 
 ## The Smoke Test
 

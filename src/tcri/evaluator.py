@@ -478,25 +478,24 @@ class Evaluator:
     def _apply_null_labels(self) -> None:
         """Replace labels with null replicate `null_replicate`, partition by partition.
 
-        Strata cut points come from fitting and validation rows only. Locked partitions
-        get null labels only on an unlocked evaluator; otherwise their labels are
+        Labels are reassigned as contiguous, time-ordered sequences between cyclones of
+        the same basin, within each partition separately. Locked partitions get null labels only on an unlocked
+        evaluator; otherwise their labels are
         blanked, so real and null labels never sit in one frame. Candidates see exactly
         what they see in an ordinary run: the fitting labels in the bundle are null, and
         the one returned score is against null validation labels.
         """
         frame = self.frame.copy()
-        spec = nulls.freeze_strata(frame)
         readable = self._readable_partitions()
         for partition in frame["partition"].unique():
             rows = frame["partition"] == partition
             if partition in readable:
-                frame.loc[rows, "ri_label"] = nulls.generate(frame[rows], spec, self.null_replicate)
+                frame.loc[rows, "ri_label"] = nulls.generate(frame[rows], self.null_replicate)
             else:
                 frame.loc[rows, "ri_label"] = np.nan
         # Intensity change is the real outcome; sensitivity labels do not exist for nulls.
         frame["delta_vmax_kt"] = np.nan
         self._frame = frame
-        self.null_spec = spec
 
     @property
     def frame(self) -> pd.DataFrame:

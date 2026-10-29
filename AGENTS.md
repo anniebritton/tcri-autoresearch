@@ -8,8 +8,9 @@ The research repository for Quantum Rise's AGU 2026 IN002 contribution on autore
 rapid intensification (TCRI).
 A coding agent edits one candidate-model file, a fixed non-AI evaluator fits and scores it, and only a single
 aggregate score returns to the agent.
-The study asks how often gains selected against agent-visible validation data survive on data the agent never saw,
-and which safeguards make the result auditable.
+The study asks whether a reduction in validation-partition (2016-2020) Brier score that the agent achieves through
+model selection persists when the selected model is scored once on the locked test partition (2021-2023), which was
+not used for fitting, selection, or feedback, and which safeguards make that comparison auditable.
 It evaluates the automated model-selection process, not a new operational forecast.
 
 ## Where Things Are
@@ -23,15 +24,18 @@ It evaluates the automated model-selection process, not a new operational foreca
 * [`docs/safeguards.md`](docs/safeguards.md): the isolation evidence and every defect found while building the
   harness.
 * [`docs/methods-basis.md`](docs/methods-basis.md): the published basis for every non-agent method.
-* [`docs/decision-log.md`](docs/decision-log.md): design choices the study lead questioned, pushed back on, or
-  reversed, each with a heads-up for reviewers.
-  When the study lead challenges a design choice and the answer changes or justifies the protocol, append an entry
-  in the format the log describes.
+* [`docs/references.md`](docs/references.md): full citations for every source cited or reviewed, grouped by
+  peer-review status, with the sources behind each decision.
+* [`docs/decision-log.md`](docs/decision-log.md): every protocol decision by the study lead, including choices the
+  study lead questioned, pushed back on, or reversed, each with a heads-up for reviewers.
+  Append an entry in the format the log describes, and add a dated row to the protocol's decisions table, when the
+  study lead makes or challenges a methodological decision; scheduling and who does which task are not logged.
 * [`docs/abstract.md`](docs/abstract.md): the submitted AGU IN002 abstract.
   Frozen: do not revise its title, abstract, plain-language summary, or submission metadata unless the submission is
   formally reopened and the user explicitly requests a change.
 * [`data/README.md`](data/README.md): every collection, its provenance, and its parsing cautions;
-  `data/dictionaries/` holds the `lsdiag` and `stext` field dictionaries.
+  `data/dictionaries/` holds the `lsdiag` and `stext` field dictionaries and `predictor-table.csv`, the per-field
+  table of every candidate-visible feature, which must change with the feature list.
 * `src/tcri/`: the harness.
   `evaluator.py` owns the boundary, `cases.py` eligibility and partitions, `allowlist.py` what a candidate may see,
   `agent_loop.py` and `scripted_search.py` the two arms, `headless.py` and `sandbox.py` the agent session and its
@@ -113,8 +117,9 @@ These are easy to get wrong by reasoning from general ML habits instead of the p
   track, and in real-time `lsdiag` they describe an operational forecast track.
 * Consecutive cases from one cyclone are not independent: uncertainty uses paired resampling by physical cyclone, and
   no season-level bootstrap is used.
-* Protocol-freeze gates block the prospective test; never backdate the test boundary or use storms that predate
-  protocol completion.
+* The prospective boundary is the end of the agent model's training-data cutoff month (`config.PROSPECTIVE_BOUNDARY_UTC`,
+  June 2026 for the current model); move it only if the agent model changes.
+  No 2026 case is scored before the protocol freeze or before 2 December 2026.
 
 ## No Study Statistics In Auto-Loaded Files
 
@@ -135,15 +140,16 @@ reach.
 
 ## Qualitative Facts Established By The Build
 
-* Lags barely exist in the developmental record: only ocean and track rows carry -6 and -12 h values, and the
-  evaluator drops the resulting all-empty columns using the fitting partition alone.
+* Only a few ocean and climatology rows carry -6 and -12 h values in the developmental record, and the 2026 real-time
+  files leave those slots blank, so no lagged value is exposed; the evaluator drops columns with no observed value in
+  the fitting partition, using that partition alone.
 * The developmental files contain no invests and no `80`-`89` training systems; that problem is real-time only.
 * Every basin crossing carries two ATCF identifiers detected at exactly 0.0 km, and no cross-basin pair falls between
   0 and 500 km, so the merge threshold is not load-bearing.
 * The physical-cyclone mapping agrees with IBTrACS for every Atlantic and eastern-Pacific identifier from 1982 to 2023
   once IBTrACS is restricted to NHC-sourced rows, apart from the Cesar/Douglas merge made on domain review.
-* No 2026 prospective rows exist until the protocol freeze is set; both 2026 partitions are built by
-  `tcri build-realtime` from the `capture2026` capture, and both are locked.
+* Both 2026 partitions are built by `tcri build-realtime` from the `capture2026` capture, and both are locked; a
+  case is prospective when its cyclone's genesis follows the prospective boundary.
 
 ## Working With The Data
 
@@ -169,6 +175,26 @@ try things in a scratch location, look at the output, throw away what was only a
 * Tests guard the protocol's claims and the agent/evaluator boundary, not every helper.
 * When in doubt, choose the simpler option and say what it does not cover.
 
+## Writing
+
+Every piece of writing in this repository, and every explanation of the study written for the study lead or for
+reviewers, must let a reader with no prior knowledge of the work interpret it and reproduce the work.
+Write as a peer-reviewed earth-science paper would: implicit or informal phrasing obscures what the study does.
+
+* Name each quantity, dataset, partition, period, and procedure explicitly.
+  Write "the reduction in validation-partition (2016-2020) Brier score of the selected model relative to the frozen
+  baseline", not "a gain"; write "persists when scored on the locked test partition (2021-2023), which was not used
+  for fitting, selection, or feedback", not "survives on unseen data".
+* Define each term of art at first use (for instance the Ladder, the primary estimand, the null-label control, and the
+  agent loop), and give each partition its years.
+* State what was measured and how, rather than using metaphors such as "leak", "survive", or "carry information"
+  without a definition.
+* Phrase negatives with the subject stated and the verb negated: "outcomes were not read", "the literature reviewed
+  does not specify", "a scoring ledger does not exist"; not "no outcome was read" or "no source specifies".
+* Keep hedges and limitations; report a number with its uncertainty and method rather than replacing it with an
+  adjective.
+* Do not use em dashes or the word "genuinely".
+
 ## Conventions
 
 * Follow the `markdown-style` skill for any Markdown here: one sentence per line, Title Case headings, `*` for
@@ -180,6 +206,5 @@ try things in a scratch location, look at the output, throw away what was only a
 ## People
 
 * Annie Britton (Quantum Rise): study lead and abstract author.
-* A tropical-cyclone scientist must approve the predictor allowlist and case-eligibility rules before the protocol
-  is frozen.
-  That reviewer is not yet named; confirm before writing anything that implies sign-off.
+* The predictor allowlist and case-eligibility rules are reviewed by the study lead before the protocol is frozen;
+  confirm with her before writing anything that implies the review is complete.

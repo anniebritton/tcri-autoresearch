@@ -37,32 +37,52 @@ def synthetic_cases(seed: int = 1, cyclones_per_partition: int = 60) -> pd.DataF
 
 
 def _null(frame: pd.DataFrame, partition: str, replicate: int) -> pd.Series:
-    spec = nulls.freeze_strata(frame)
     rows = frame[frame["partition"] == partition]
-    return nulls.generate(rows, spec, replicate)
+    return nulls.generate(rows, replicate)
 
 
-def test_per_stratum_event_counts_are_preserved():
+def test_per_basin_event_counts_are_preserved():
+    """The base-rate reference is per basin, so each basin keeps its observed event count."""
     frame = synthetic_cases()
-    spec = nulls.freeze_strata(frame)
     for partition in ("fit", "validation"):
         rows = frame[frame["partition"] == partition].copy()
-        rows["null"] = nulls.generate(rows, spec, replicate=3)
-        cyclones = nulls.cyclone_table(rows)
-        cyclones["stratum"] = nulls.assign_strata(cyclones, spec)
-        stratum_of = cyclones.set_index("physical_id")["stratum"]
-        by = rows.groupby(rows["physical_id"].map(stratum_of))
+        rows["null"] = nulls.generate(rows, replicate=3)
+        basin_of = nulls.cyclone_table(rows).set_index("physical_id")["basin"]
+        by = rows.groupby(rows["physical_id"].map(basin_of))
         assert (by["null"].sum() == by["ri_label"].sum()).all()
         assert (by["null"].size() == by["ri_label"].size()).all()
 
 
-def test_equal_length_strata_move_whole_cyclone_sequences():
-    """With one length per stratum, every null sequence is some donor's whole sequence."""
+def test_labels_never_move_between_basins():
+    """If every Atlantic cyclone has no events, every Atlantic null label is 0, whatever the eastern Pacific holds."""
     frame = synthetic_cases()
+    rows = frame[frame["partition"] == "fit"].copy()
+    basin_of = nulls.cyclone_table(rows).set_index("physical_id")["basin"]
+    first_basin = rows["physical_id"].map(basin_of)
+    rows.loc[first_basin == "AL", "ri_label"] = 0.0
+    rows.loc[first_basin == "EP", "ri_label"] = 1.0
+    null = nulls.generate(rows, replicate=4)
+    assert (null[first_basin == "AL"] == 0.0).all()
+    assert (null[first_basin == "EP"] == 1.0).all()
+
+
+def test_a_basin_with_one_cyclone_is_refused():
+    """A single cyclone has no donor, so its real labels would pass through as null labels."""
+    frame = synthetic_cases()
+    rows = frame[frame["partition"] == "fit"]
+    basin_of = nulls.cyclone_table(rows).set_index("physical_id")["basin"]
+    keep_al = basin_of[basin_of == "AL"].index[:1]
+    rows = rows[(rows["physical_id"].map(basin_of) == "EP") | rows["physical_id"].isin(keep_al)]
+    with pytest.raises(ValueError, match="one AL cyclone"):
+        nulls.generate(rows, replicate=0)
+
+
+def test_equal_length_cyclones_receive_whole_donor_sequences():
+    """With one length per basin, every null sequence is some donor's whole sequence."""
+    frame = synthetic_cases(seed=5, cyclones_per_partition=200)
     frame = frame[frame.groupby("physical_id")["init_iso"].transform("size") == 12]
     frame = frame[frame["partition"] == "fit"]
-    spec = nulls.StrataSpec(length_edges=(100.0,))
-    frame = frame.assign(null=nulls.generate(frame, spec, replicate=0))
+    frame = frame.assign(null=nulls.generate(frame, replicate=0))
     ordered = frame.sort_values(["physical_id", "init_iso"])
     real = {tuple(g) for _, g in ordered.groupby("physical_id")["ri_label"]}
     for _, sequence in ordered.groupby("physical_id")["null"]:
@@ -76,46 +96,26 @@ def test_null_labels_are_deterministic_per_seed_and_differ_across_seeds():
     assert not first.equals(_null(frame, "fit", 1))
 
 
-def test_strata_never_depend_on_locked_rows():
+def test_null_labels_never_depend_on_locked_rows():
     frame = synthetic_cases()
     altered = frame.copy()
     locked = altered["partition"] == "locked_test"
     altered.loc[locked, "ri_label"] = 1.0
     altered.loc[locked, "bt_vmax_init"] = 150.0
-    assert nulls.freeze_strata(frame) == nulls.freeze_strata(altered)
-    assert nulls.freeze_strata(frame) == nulls.freeze_strata(frame[~locked])
     assert _null(frame, "fit", 2).equals(_null(altered, "fit", 2))
-
-
-def test_sparse_strata_merge_by_the_written_rule():
-    frame = synthetic_cases()
-    spec = nulls.freeze_strata(frame)
-    cyclones = nulls.cyclone_table(frame[frame["partition"] == "validation"])
-    strata = nulls.assign_strata(cyclones, spec)
-    sizes = strata.value_counts()
-    basin_only = sizes.index.str.startswith(f"L{len(nulls.MERGE_LEVELS) - 1}:")
-    assert (sizes[~basin_only] >= nulls.MIN_BLOCKS).all()
-    # Basin is never merged away.
-    basin_of = cyclones.set_index(strata)["basin"]
-    assert basin_of.groupby(level=0).nunique().max() == 1
-
-
-def test_merge_rule_stops_when_every_cyclone_is_placed_early():
-    """Ten identical cyclones fill one full-key stratum; later levels must not run."""
-    cyclones = pd.DataFrame({"basin": ["AL"] * 10, "season": [2005] * 10, "length": [12] * 10})
-    strata = nulls.assign_strata(cyclones, nulls.StrataSpec(length_edges=(9.0, 16.0, 27.0)))
-    assert strata.nunique() == 1 and strata.iloc[0].startswith("L0:")
+    assert _null(frame, "validation", 2).equals(_null(altered, "validation", 2))
 
 
 def test_null_breaks_cyclone_level_signal():
     """A feature that marks real event cyclones must not mark null event cyclones.
 
-    Strata use no outcome-derived or candidate-visible attribute except basin, so a
-    cyclone's own event status does not travel with its label sequence.
+    Labels are exchanged within basin only, and basin is the one attribute the
+    reference conditions on, so a cyclone's own event status does not travel with its
+    label sequence.
     """
     frame = synthetic_cases(seed=5, cyclones_per_partition=200)
     rows = frame[frame["partition"] == "fit"].copy()
-    rows["null"] = nulls.generate(rows, nulls.freeze_strata(frame), replicate=0)
+    rows["null"] = nulls.generate(rows, replicate=0)
     by_cyclone = rows.groupby("physical_id").agg(real=("ri_label", "max"), null=("null", "max"))
     marker = by_cyclone["real"]  # a perfect cyclone-level predictor of real events
     assert np.corrcoef(marker, by_cyclone["real"])[0, 1] == pytest.approx(1.0)

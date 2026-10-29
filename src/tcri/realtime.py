@@ -35,15 +35,16 @@ overwritten. It holds four tables and a record of how they were made:
 * `track.parquet`: the working best track the labels came from, read only by
   `read_locked` to check label provenance.
 * `identity.parquet`: the physical-cyclone mapping.
-* `build.json`: `as_of`, the freeze and last-initialization values, counts, and the
+* `build.json`: `as_of`, the freeze, prospective-boundary, and last-initialization values, counts, and the
   version path and sha256 of every input file.
 
 Both 2026 partitions are locked (`config.LOCKED_PARTITIONS`).
 
 `prospective` is a property of a physical cyclone, not a case: a cyclone is prospective
-only if its first working-best-track fix, disturbance stage included, is after the
-freeze. Every eligible case of such a cyclone is prospective; a cyclone that formed
-earlier is never split across the freeze and stays in `full_season_2026` only.
+only if its first working-best-track fix, disturbance stage included, is after
+`config.PROSPECTIVE_BOUNDARY_UTC`, the end of the agent model's training-data cutoff
+month. Every eligible case of such a cyclone is prospective; a cyclone that formed
+earlier is never split across the boundary and stays in `full_season_2026` only.
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 from tcri import allowlist, capture, cases, config, dataset, identity, landmask
 from tcri.parse import dev_ships
@@ -152,7 +154,8 @@ def parse_lsdiag(path: Path, filename: str | None = None) -> dict | None:
         return None
 
     flat = dev_ships.reduce_case(case)
-    keep = {item.column for item in allowlist.build(list(flat))} | {cases.DISTANCE_TO_LAND_FIELD}
+    image_times = {f"{record}_p{allowlist.IMAGE_TIME_POSITION:02d}" for record in allowlist.ADMITTED_PACKED_RECORDS}
+    keep = {item.column for item in allowlist.build(list(flat))} | {cases.DISTANCE_TO_LAND_FIELD} | image_times
     record = {
         "atcf_id": atcf_id,
         "basin": case.header.basin,
@@ -220,7 +223,7 @@ def build_cases(lsdiag_paths: dict[str, Path], bdeck_paths: dict[str, Path]) -> 
 
     genesis = genesis_times(track)
     frame["genesis_utc"] = frame["physical_id"].map(genesis)
-    frame["prospective"] = prospective_flags(frame["genesis_utc"], config.PROSPECTIVE_FREEZE_UTC)
+    frame["prospective"] = prospective_flags(frame["genesis_utc"], config.PROSPECTIVE_BOUNDARY_UTC)
     assert_one_partition_per_cyclone(frame)
     cases.assert_partition_integrity(frame.assign(partition=np.where(frame["prospective"], "prospective", "full_season_2026")))
 
@@ -238,6 +241,7 @@ def build_cases(lsdiag_paths: dict[str, Path], bdeck_paths: dict[str, Path]) -> 
         "eligible_cases_by_basin": frame["basin"].value_counts().sort_index().to_dict(),
         "eligible_cyclones_by_basin": frame.groupby("basin")["physical_id"].nunique().to_dict(),
         "prospective_freeze_utc": config.PROSPECTIVE_FREEZE_UTC,
+        "prospective_boundary_utc": config.PROSPECTIVE_BOUNDARY_UTC,
         "last_eligible_init_utc": config.LAST_ELIGIBLE_INIT_UTC,
         "prospective_cases": int(frame["prospective"].sum()),
         "prospective_cyclones": int(frame.loc[frame["prospective"], "physical_id"].nunique()),
@@ -292,20 +296,20 @@ def genesis_times(track: pd.DataFrame) -> dict[str, str]:
     return first
 
 
-def prospective_flags(genesis_utc: pd.Series, freeze: str | None) -> pd.Series:
-    """True for every case of a cyclone whose genesis is after the freeze."""
-    if freeze is None:
+def prospective_flags(genesis_utc: pd.Series, boundary: str | None) -> pd.Series:
+    """True for every case of a cyclone whose genesis is after the prospective boundary."""
+    if boundary is None:
         return pd.Series(False, index=genesis_utc.index)
     genesis = pd.to_datetime(genesis_utc, utc=True)
-    # A case with no b-deck genesis cannot be shown to postdate the freeze.
-    return (genesis > pd.to_datetime(freeze, utc=True)).fillna(False).astype(bool)
+    # A case with no b-deck genesis cannot be shown to postdate the boundary.
+    return (genesis > pd.to_datetime(boundary, utc=True)).fillna(False).astype(bool)
 
 
 def assert_one_partition_per_cyclone(frame: pd.DataFrame) -> None:
     """No physical cyclone may be split between prospective and full-season-only."""
     split = frame.groupby("physical_id")["prospective"].nunique()
     if (split > 1).any():
-        raise AssertionError(f"cyclones split across the freeze: {sorted(split[split > 1].index)[:5]}")
+        raise AssertionError(f"cyclones split across the prospective boundary: {sorted(split[split > 1].index)[:5]}")
 
 
 def build(as_of: str | None = None, root: Path | None = None, out: Path | None = None) -> dict:
@@ -328,6 +332,7 @@ def build(as_of: str | None = None, root: Path | None = None, out: Path | None =
         "built_utc": built,
         "as_of": as_of,
         "prospective_freeze_utc": config.PROSPECTIVE_FREEZE_UTC,
+        "prospective_boundary_utc": config.PROSPECTIVE_BOUNDARY_UTC,
         "last_eligible_init_utc": config.LAST_ELIGIBLE_INIT_UTC,
         "inputs": {
             f"{source}/{name}": path.name  # the version file is named by its sha256
@@ -373,18 +378,24 @@ def read_locked(evaluator, build: Path | None = None) -> pd.DataFrame:
 def check_build(build: Path | None = None) -> Path:
     """The build final scoring would read, or an error saying why it cannot. Reads no label.
 
-    The build must carry its `build.json`, its freeze value must equal the current
-    configuration, so a table built before the freeze cannot be scored as if after it,
+    The build must carry its `build.json`, its freeze and prospective-boundary values must
+    equal the current configuration, so a table built under other values cannot be scored,
     and it must hold the locked table and the working best track.
     """
     build = build or latest_build()
     metadata = json.loads((build / "build.json").read_text())
-    if metadata["prospective_freeze_utc"] != config.PROSPECTIVE_FREEZE_UTC:
-        raise ValueError(
-            f"build {build.name} used freeze {metadata['prospective_freeze_utc']!r}, "
-            f"configuration says {config.PROSPECTIVE_FREEZE_UTC!r}; rebuild"
-        )
+    for key, current in (("prospective_freeze_utc", config.PROSPECTIVE_FREEZE_UTC),
+                         ("prospective_boundary_utc", config.PROSPECTIVE_BOUNDARY_UTC)):
+        if metadata.get(key) != current:
+            raise ValueError(f"build {build.name} used {key} {metadata.get(key)!r}, configuration says {current!r}; rebuild")
     for name in ("locked.parquet", "track.parquet"):
         if not (build / name).exists():
             raise FileNotFoundError(f"build {build.name} has no {name}; rebuild with `tcri build-realtime`")
+    # Scoring fills an absent feature column with missing values, so a table built before
+    # a field was added would be scored without it. The schema is read, not the rows.
+    present = set(pq.read_schema(build / "locked.parquet").names)
+    image_times = {f"{record}_p{allowlist.IMAGE_TIME_POSITION:02d}" for record in allowlist.ADMITTED_PACKED_RECORDS}
+    absent = sorted((set(allowlist.DERIVED_FIELDS) | image_times) - present)
+    if absent:
+        raise ValueError(f"build {build.name} lacks {absent}; rebuild with `tcri build-realtime`")
     return build

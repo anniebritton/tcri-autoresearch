@@ -138,3 +138,15 @@ def test_stub_uses_the_real_task_text():
     from tcri.agent_loop import StubBackend
 
     assert StubBackend.contract == headless.CONTRACT
+
+
+def test_predictor_table_documents_every_listed_feature():
+    """The per-field table (a freeze gate) has one complete row per candidate-visible feature."""
+    import csv
+
+    listed = next(block for block in _fenced("text") if "init_intensity_kt" in block).split()
+    with (config.DATA_ROOT / "dictionaries" / "predictor-table.csv").open() as handle:
+        rows = list(csv.DictReader(handle))
+    assert [row["field"] for row in rows] == listed
+    assert all(value.strip() for row in rows for value in row.values())
+

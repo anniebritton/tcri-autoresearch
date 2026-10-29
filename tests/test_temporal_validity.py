@@ -14,7 +14,7 @@ import pytest
 from tcri import allowlist
 from tcri.evaluator import Evaluator
 
-CLEAN = ["SHRD_h+000", "SHRD_h-006", "RHLO_h+000", *allowlist.DERIVED_FIELDS]
+CLEAN = ["SHRD_h+000", "RHLO_h+000", *allowlist.DERIVED_FIELDS]
 
 
 def _evaluator(features: list[str]) -> Evaluator:

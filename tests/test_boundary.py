@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tcri import allowlist, cases, config
+from tcri import allowlist, cases, config, dataset
 from tcri.agent_loop import Attempt, render_history
 from tcri.evaluator import Evaluator, LockedPartitionError, brier_score, static_check
 from tcri.parse import dev_ships, hurdat2
@@ -24,9 +24,9 @@ from tcri.parse import dev_ships, hurdat2
 
 
 def test_allowlist_excludes_every_positive_lead():
-    columns = ["SHRD_h+000", "SHRD_h-006", "SHRD_h+024", "RHLO_h+120", "RHLO_h+000"]
+    columns = ["SHRD_h+000", "SHRD_h+024", "RHLO_h+120", "RHLO_h+000"]
     allowed = {item.column for item in allowlist.build(columns)}
-    assert allowed == {"SHRD_h+000", "SHRD_h-006", "RHLO_h+000"}
+    assert allowed == {"SHRD_h+000", "RHLO_h+000"}
     assert not any("+0" in column and column != "SHRD_h+000" and column != "RHLO_h+000" for column in allowed)
 
 
@@ -42,7 +42,68 @@ def test_allowlist_excludes_unconfirmed_and_packed_rows():
     assert allowed == {"RHLO_h+000"}
 
 
+def test_only_documented_infrared_positions_before_initialization_are_admitted():
+    """`IRM1` and `IRM3` positions 2-17 only; not `IR00`, the image time, 18-20, `IRXX`, or `PC*`."""
+    admitted = [f"{record}_p{position:02d}" for record in ("IRM1", "IRM3") for position in range(2, 18)]
+    refused = ["IR00_p02", "IRM1_p01", "IRM1_p18", "IRM3_p20", "IRXX_p02", "PC00_p02", "PCM1_p02", "MTPW_p01"]
+    allowed = {item.column for item in allowlist.build(admitted + refused)}
+    assert allowed == set(admitted)
+    assert allowlist.feature_valid_time_hours("IRM1_p02") == -1.5
+    assert allowlist.feature_valid_time_hours("IRM3_p17") == -3.0
+    allowlist.check_temporal_validity(admitted + ["intensity_12h_before_kt"])
+
+
+def test_infrared_record_is_withheld_unless_its_image_precedes_initialization():
+    frame = pd.DataFrame({"IRM1_p01": [-130.0, 15.0, np.nan], "IRM1_p02": [3.0, 4.0, 5.0], "IRM1_p17": [1.0, 2.0, 3.0]})
+    withheld = cases.withhold_unverified_images(frame)
+    assert withheld["IRM1_p02"].tolist()[0] == 3.0
+    assert withheld[["IRM1_p02", "IRM1_p17"]].iloc[1:].isna().all().all()
+
+
+def test_derived_fields_withhold_an_infrared_record_imaged_after_initialization():
+    """The mask runs inside `add_derived_fields`, the step every evaluator and 2026 build path takes."""
+    frame = pd.DataFrame(
+        {
+            "init_iso": "2010-08-01T00:00:00Z", "basin": "AL", "bt_vmax_init": 50.0, "bt_vmax_m06": 45.0,
+            "bt_vmax_m12": 40.0, "bt_lat_init": 15.0, "bt_lon_init": -50.0,
+            "IRM1_p01": [-130.0, 10.0], "IRM1_p02": [3.0, 4.0],
+        }
+    )
+    derived = cases.add_derived_fields(frame)
+    assert derived["IRM1_p02"].tolist()[0] == 3.0 and np.isnan(derived["IRM1_p02"].tolist()[1])
+    assert derived["intensity_12h_before_kt"].tolist() == [40.0, 40.0]
+
+
+def test_prior_intensities_come_from_the_best_track_at_their_times():
+    track = pd.DataFrame(
+        {
+            "atcf_id": "AL052010",
+            "init_iso": ["2010-08-01T00:00:00Z", "2010-08-01T06:00:00Z", "2010-08-01T12:00:00Z", "2010-08-02T12:00:00Z"],
+            "storm_name": "X", "status": "TS", "bt_vmax_kt": [30.0, 40.0, 55.0, 90.0], "bt_mslp_hpa": 1000.0,
+            "bt_lat": 15.0, "bt_lon": -50.0, "record_id": "",
+        }
+    )
+    raw = pd.DataFrame({"atcf_id": "AL052010", "init_iso": ["2010-08-01T12:00:00Z", "2010-08-01T06:00:00Z"]})
+    joined = dataset.attach_labels(raw, track)
+    assert joined["bt_vmax_m06"].tolist()[0] == 40.0 and joined["bt_vmax_m12"].tolist()[0] == 30.0
+    # No fix 12 h before the second case: missing, not filled.
+    assert joined["bt_vmax_m06"].tolist()[1] == 30.0 and np.isnan(joined["bt_vmax_m12"].tolist()[1])
+    dataset.check_label_provenance(joined, track)
+
+
 # ------------------------------------------------------------------- parsing
+
+
+def test_packed_records_are_numbered_from_the_t0_slot():
+    """Packed position 1 sits in the t=0 slot; a value before it would shift every position."""
+    header = dev_ships.DevHeader("TEST", "100801", 0, 30, 15.0, 50.0, 1000, "AL052010")
+    leads = np.array([-12, -6, 0, 6, 12], dtype=np.int16)
+    case = dev_ships.DevCase(header, leads, {"IRM1": np.array([np.nan, np.nan, -130.0, 3.0, 137.0])})
+    flat = dev_ships.reduce_case(case)
+    assert (flat["IRM1_p01"], flat["IRM1_p02"], flat["IRM1_p03"]) == (-130.0, 3.0, 137.0)
+    shifted = dev_ships.DevCase(header, leads, {"IRM1": np.array([np.nan, 5.0, -130.0, 3.0, 137.0])})
+    with pytest.raises(ValueError, match="before the t=0 slot"):
+        dev_ships.reduce_case(shifted)
 
 
 def test_slot_cutting_preserves_blank_leading_slots():
@@ -244,9 +305,16 @@ def test_static_check_accepts_an_ordinary_candidate():
 # ----------------------------------------------------- undocumented fields
 
 
+def test_values_the_2026_files_never_supply_are_excluded():
+    """Lagged slots and the NAGE, OAGE, and RSST rows are blank or missing in every 2026 real-time file."""
+    columns = ["DSST_h-006", "CSST_h-012", "NAGE_h+000", "OAGE_h+000", "RSST_h+000", "DSST_h+000"]
+    allowed = {item.column for item in allowlist.build(columns)}
+    assert allowed == {"DSST_h+000"}
+
+
 def test_undocumented_developmental_rows_are_excluded():
-    """Thirteen X-family rows have no definition in either source document."""
-    columns = [f"{row}_h+000" for row in allowlist.UNDOCUMENTED_DEVELOPMENTAL_ROWS]
+    """The X-family climatology rows absent from the real-time files are excluded."""
+    columns = [f"{row}_h+000" for row in allowlist.CLIMATOLOGY_ROWS_ABSENT_IN_REALTIME]
     columns.append("SHRD_h+000")
     allowed = {item.column for item in allowlist.build(columns)}
     assert allowed == {"SHRD_h+000"}
@@ -391,3 +459,42 @@ def test_locked_outcome_statistics_never_leave_an_unlocked_evaluator():
     for partition in ("locked_test", "full_season_2026", "prospective"):
         with pytest.raises(LockedPartitionError):
             evaluator.reference_score(partition)
+
+
+# ------------------------------------------------- basin-crossing duplicates
+
+
+def _crossing_pair(init_iso, label=0.0):
+    """Two records of one Bonnie (2022) initialization, one under each identifier."""
+    import pandas as pd
+    return pd.DataFrame({
+        "physical_id": ["AL022022", "AL022022"], "init_iso": [init_iso, init_iso],
+        "atcf_id": ["AL022022", "EP042022"], "basin": ["AL", "EP"], "storm_number": [2, 4],
+        "ri_label": [label, label], "SHRD_h+000": [1.0, None],
+    })
+
+
+def test_crossing_duplicate_keeps_the_record_for_the_basin_the_centre_is_in():
+    from tcri.identity import deduplicate_physical_time
+    before, _ = deduplicate_physical_time(_crossing_pair("2022-07-02T06:00:00Z"), ["SHRD_h+000"])
+    after, _ = deduplicate_physical_time(_crossing_pair("2022-07-02T12:00:00Z"), ["SHRD_h+000"])
+    assert before["atcf_id"].tolist() == ["AL022022"]
+    # The eastern-Pacific record is kept from the IBTrACS basin change on, even though it
+    # has fewer predictors present.
+    assert after["atcf_id"].tolist() == ["EP042022"]
+
+
+def test_a_labelled_record_is_still_preferred_first():
+    from tcri.identity import deduplicate_physical_time
+    pair = _crossing_pair("2022-07-05T00:00:00Z")
+    pair.loc[pair["atcf_id"] == "EP042022", "ri_label"] = None
+    kept, _ = deduplicate_physical_time(pair, ["SHRD_h+000"])
+    assert kept["atcf_id"].tolist() == ["AL022022"]
+
+
+def test_an_unlisted_crossing_duplicate_is_refused():
+    from tcri.identity import deduplicate_physical_time
+    pair = _crossing_pair("2010-07-02T12:00:00Z")
+    pair["atcf_id"] = ["AL012010", "EP052010"]
+    with pytest.raises(ValueError, match="BASIN_CHANGES"):
+        deduplicate_physical_time(pair, ["SHRD_h+000"])

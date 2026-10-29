@@ -30,7 +30,7 @@ Neither may be on a filesystem an agent can reach.
 | [`nhc-archive-stext/`](nhc-archive-stext/) | Archived operational SHIPS `stext`, 2016-2023; the SHIPS-RII reference only |
 | [`capture2026/`](capture2026/) | Versioned NHC real-time `lsdiag`, `stext`, a-decks, and b-decks; the 2026 path |
 | [`rt2026/`](rt2026/) | Earlier manual `lsdiag` and `stext` snapshot, superseded by the capture |
-| [`dictionaries/`](dictionaries/) | Field-level data dictionaries for `lsdiag` and `stext` |
+| [`dictionaries/`](dictionaries/) | Field-level data dictionaries for `lsdiag` and `stext`, and the per-field table of every candidate-visible predictor (`predictor-table.csv`) |
 | `derived/` | Rebuildable tables and the physical-cyclone mapping |
 
 Rebuild `derived/` with `tcri build-dataset`, `tcri resolve-identity`, `tcri rii-coverage`, and
@@ -62,6 +62,8 @@ The record ends in 2023.
   Only the track and ocean-analysis rows carry any -6 or -12 h value (`LAT`, `LON`, `DTL`, `VMAX`, `MSLP`, `DELV`, `INCV`, `TYPE`, `CSST`, `CD20`, `CD26`, `COHC`, `DSST`, `DSTA`,
   `RSST`, `NAGE`, `OAGE`).
   Every atmospheric predictor exists at initialization only.
+  The 2026 real-time files leave the -6 and -12 h slots of these rows blank or missing, so no lagged value is exposed
+  to candidate models (`docs/decision-log.md`, 2026-10-27).
   Packed rows hold positions, not lead times, in their slots.
 * **Stored scale.**
   Many values are the physical value times a stated power of ten, and the pipeline does not rescale:

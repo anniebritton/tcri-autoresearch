@@ -4,7 +4,7 @@ Every method this study uses outside the agent itself, the published support for
 
 Checked 2026-10-14.
 Three independent literature checks covered tropical-cyclone domain methods, forecast-verification statistics, and machine-learning evaluation methodology.
-Each citation was confirmed against its DOI record, publisher page, or arXiv entry, and key passages were read from full text where the claim depends on wording.
+Each citation with a DOI, publisher page, or arXiv entry was confirmed against it, and key passages were read from full text where the claim depends on wording.
 A second pass re-resolved the most consequential and most recent citations through Crossref, DataCite, and arXiv; all matched.
 On 2026-10-26 the agent-loop starting-file and agent-loop shrinkage rows were added from full-text reading of each cited paper, with the ERA citation confirmed through Crossref.
 
@@ -32,7 +32,7 @@ still read **Change** record why the original method was replaced.
    Report a per-season table of paired differences and a leave-one-season-out jackknife, labeled descriptive.
 4. **Recast the 10-event prospective floor.**
    No source supports 10 events as a skill threshold; Bradley et al. 2008 indicate a few hundred forecast pairs are needed for rare-event skill.
-   Keep 10 as a declared reporting floor, require the cyclone-cluster interval on the paired difference to exclude zero for any skill claim, add a minimum physical-cyclone count (Cameron et al. 2008), and justify both floors before the freeze with a simulation that subsamples fitting-period seasons to k events and reports interval width against k.
+   Keep 10 as a declared reporting floor, require the cyclone-cluster interval on the paired difference to exclude zero for any skill claim, add a minimum physical-cyclone count (Cameron & Miller 2015), and justify both floors before the freeze with a simulation that subsamples fitting-period seasons to k events and reports interval width against k.
 5. **Stop describing score rounding as a leakage control.**
    The published guarantees come from releasing a score only when it beats the best by a margin (Blum & Hardt 2015) or from noise plus a query budget (Dwork et al. 2015).
    Either adopt one, or describe four-decimal rounding as a partial mitigation with no bound.
@@ -67,7 +67,7 @@ still read **Change** record why the original method was replaced.
 | Method | Our use | Basis | Status | Note |
 |---|---|---|---|---|
 | SHIPS developmental predictors | CIRA developmental files, 1982-2023 | DeMaria & Kaplan 1994, 1999; DeMaria et al. 2005; CIRA predictor documentation (2 Oct 2023) | Supported | The analysis source changes in 2001, inside the fitting partition; recent years were built with preliminary best tracks. Both belong in the era analysis. |
-| Excluding positive-lead columns | t=0 and documented lags only | DeMaria et al. 2005, section 2d | Supported | Verbatim: SHIPS "utilizes a 'perfect prog' approach … where the predictors are calculated from analyses along the best-track positions in the dependent sample … but applied using the NCEP global model along a forecast track in real time." Positive leads are therefore future information historically and a different quantity in real time. |
+| Excluding positive-lead columns | t=0 values, the infrared records before t=0, and best-track intensity 6 and 12 h before t=0 | DeMaria et al. 2005, section 2d | Supported | Verbatim: SHIPS "utilizes a 'perfect prog' approach … where the predictors are calculated from analyses along the best-track positions in the dependent sample … but applied using the NCEP global model along a forecast track in real time." Positive leads are therefore future information historically and a different quantity in real time. |
 | Real-time versus developmental provenance | Prospective inputs differ from historical | DeMaria et al. 2005, sections 2b and 2d; Kaplan et al. 2015 | Supported | Real-time SHIPS uses the previous NHC track forecast, position-corrected, and GFS forecast fields. |
 | t=0-only allowlist | No forecast-period averages | DeMaria et al. 2005 | Choice | Stricter than the operational RII, which averages over t=0 to t+24 h. Justified by the perfect-prog statement; it is why the SHIPS-RII comparison is not like for like. |
 | Leakage categories | Positive-lead exclusion, allowlist review, temporal-leakage test, cyclone grouping | Kapoor & Narayanan 2023; Kaufman et al. 2012 | Supported | Kapoor & Narayanan's illegitimate-feature, temporal, and non-independence categories map onto these four controls. Cite Kaufman et al. at the journal DOI. |
@@ -78,8 +78,9 @@ still read **Change** record why the original method was replaced.
 |---|---|---|---|---|
 | Numbered cyclones; no invests; no `80`-`89` | Primary population | ATCF and NHC format documentation | Convention | Cite the format documents for the number ranges, not Sampson & Schrader 2000, which does not define them. |
 | Tropical status at initialization | `TD`, `TS`, `HU` | Kaplan & DeMaria 2003 | Partial | Matches Kaplan & DeMaria 2003; the operational RII and Kaplan et al. 2015 include subtropical cases, so the SHIPS-RII matched subset differs in population. |
-| Initial over water and no land crossing | Position-only: center over land at t=0, or over land more than 1 h of the window, against Natural Earth 1:10m land (implemented 2026-10-15) | Kaplan & DeMaria 2003; DeMaria et al. 2005; Kaplan et al. 2010 | Partial | Follows the one-hour tolerance of Kaplan & DeMaria 2003 and deliberately omits their stage condition. Removal rates are close across validation and locked test. The mask choice awaits domain review. |
+| Initial over water and no land crossing | Position-only: center over land at t=0, or over land more than 1 h of the window, against Natural Earth 1:10m land (implemented 2026-10-15) | Kaplan & DeMaria 2003; DeMaria et al. 2005; Kaplan et al. 2010 | Partial | Follows the one-hour tolerance of Kaplan & DeMaria 2003 but not their window from t-12 h, to keep the case sample as large as possible (decided 2026-10-27), and deliberately omits their stage condition. Removal rates are close across validation and locked test. The mask choice awaits domain review. |
 | Excluding central-Pacific initializations | Scope | None | Choice | Kaplan et al. 2010 fold 140-160°W into their eastern-Pacific sample; state the exclusion as a scope decision. |
+| Basin of a duplicated crossing case | Keep the record for the basin the centre is in at initialization, from the per-fix IBTrACS `BASIN` | IBTrACS v04 technical documentation (NOAA NCEI, not peer reviewed); NHC annual forecast verification reports for the 2016 and 2022 seasons (Cangialosi 2017, 2023) | Convention | IBTrACS assigns basin per fix and changes it only when a storm emerges over the opposite ocean; NHC verifies each identifier separately. The SHIPS, LGEM, and RI development papers read in full build per-basin samples without describing crossers. Decided 2026-10-27. |
 | Physical-cyclone identity | Merge cross-basin identifiers within 150 km; review to 500 km; never merge within a basin | Knapp et al. 2010; Gahtan et al. 2024 | Supported | The mapping agrees with IBTrACS `SID` for every Atlantic and eastern-Pacific identifier, 1982-2023, apart from the one merge made on domain review (`tcri check-identity`; see [`protocol.md`](protocol.md#cyclone-identity)). |
 
 ## Partitions
@@ -110,7 +111,7 @@ still read **Change** record why the original method was replaced.
 |---|---|---|---|---|
 | Paired resampling | Candidate minus reference on the same cases | Hamill 1999; Aberson & DeMaria 1994 | Supported | Hamill aggregates to an independent unit before resampling; the physical cyclone is ours. |
 | Resampling by physical cyclone | Primary interval method | Field & Welsh 2007; Wilks 2010; Aberson 2021 | Supported | Wilks 2010: serial dependence widens Brier sampling distributions, more so for accurate rare-event forecasts. Aberson 2021: forecasts become independent only about 12-24 h apart, and consecutive cases here share 18 of 24 outcome hours. |
-| Few clusters | Locked test and prospective cyclone counts | Cameron, Gelbach & Miller 2008 | Partial | Cluster inference degrades with few clusters; motivates the minimum cyclone count in change 4. |
+| Few clusters | Locked test and prospective cyclone counts | Cameron & Miller 2015; Cameron, Gelbach & Miller 2008 | Partial | Cameron & Miller (2015) describe cluster-robust inference as unreliable with few clusters, which "may range from less than 20 to less than 50 clusters in the balanced case"; neither paper sets a minimum, so the floor of 45 cyclones was derived from the fitting-period simulation (approved 2026-10-27). Cameron, Gelbach & Miller (2008) is retained for the bootstrap with few clusters. |
 | Season-level resample | Sensitivity | None feasible | **Change** | See change 3. |
 | Exact binomial interval | Null false-claim count out of 20 | Clopper & Pearson 1934; Brown, Cai & DasGupta 2001 | Supported | Conservative, consistent with the descriptive framing. Replicates must be independent; state the seed policy. |
 
@@ -122,9 +123,9 @@ still read **Change** record why the original method was replaced.
 | Size of adaptive overfitting in practice | Expectation-setting | Recht et al. 2019; Roelofs et al. 2019; Schneider, Bischl & Feurer 2025 | Partial | Recht and Roelofs find little pure adaptive overfitting, which motivates change 1. Schneider et al. find tuning selects a configuration worse than default in about a tenth of cases, the closest analog to the scripted arm. |
 | Random-search comparator | 150 queries over a frozen family | Bergstra & Bengio 2012; Li & Talwalkar 2019 | Supported | We use it as a divergence reference, not an efficiency baseline; state that. |
 | Repeated runs | Ten agent runs, all frozen before scoring | Bouthillier et al. 2021; Henderson et al. 2018; Kapoor et al. 2025 | Partial | The first two support this by analogy; Kapoor et al. address agent evaluation directly. |
-| Null labels | Twenty replicates, agent optimizes null validation | Freedman 1983; Ojala & Garriga 2010; Winkler et al. 2014 | Partial | Freedman is the direct precedent for selection on noise. Write the generator as whole-cyclone exchangeability blocks within strata in Winkler et al.'s terms, and freeze the sparse-stratum merge rule. No precedent exists for applying this to an agent search. |
+| Null labels | Twenty replicates, agent optimizes null validation | Freedman 1983; Ojala & Garriga 2010; Winkler et al. 2014 | Partial | Freedman is the direct precedent for selection on noise. The generator exchanges whole-cyclone label sequences within basin, following the exchangeability-block idea of Winkler et al.; cyclones differ in length, so blocks are not strictly exchangeable in their sense, and most reassigned sequences join parts of two donor cyclones. Grouping by basin alone was decided on 2026-10-27 ([`decision-log.md`](decision-log.md#2026-10-27-null-label-grouping)). Published work has not applied this control to an agent loop. |
 | Seeded pipeline defects | One hand-written defect per check | Jia & Harman 2011 | Partial | Call it fault seeding, not mutation testing, which measures adequacy over many mutants. |
-| Validation-to-held-out shrinkage in agent loops | Expectation-setting for the agent arm | He et al. 2026; Nam et al. 2025; Toledo et al. 2025; Hambardzumyan et al. 2026 | Partial | He et al. fork autoresearch and report in-loop gains overstating held-out gains by a factor of 2.0 to 2.6 by iteration 300, against a non-adaptive random-search control that holds up far better, the design of our scripted arm. Nam et al. report validation rising while test falls under target leakage. Toledo et al. and Hambardzumyan et al. (preprints) attribute the gap mostly to evaluation noise and close it with splits hidden from the agent and from selection, which our Ladder and locked test match. |
+| Validation-to-held-out shrinkage in agent loops | Expectation-setting for the agent arm | He et al. 2026; Nam et al. 2025a; Toledo et al. 2025; Hambardzumyan et al. 2026 | Partial | He et al. fork autoresearch and report in-loop gains overstating held-out gains by a factor of 2.0 to 2.6 by iteration 300, against a non-adaptive random-search control that holds up far better, the design of our scripted arm. Nam et al. report validation rising while test falls under target leakage. Toledo et al. and Hambardzumyan et al. (preprints) attribute the gap mostly to evaluation noise and close it with splits hidden from the agent and from selection, which our Ladder and locked test match. |
 | Operational-overfitting precedent | Motivation | Kaplan et al. 2015 | Partial | Predictor selection there maximizes cross-validated skill over the entire developmental sample, a published instance of selection outside the validation loop. Not itself an overfitting result. |
 
 ## Agent Loop And Isolation
@@ -149,75 +150,4 @@ AlphaEvolve (Novikov et al. 2025, white paper), Baker et al. 2025 (preprint), Ro
 
 ## References
 
-* Aberson, S. D., 2021: Serial correlation of tropical cyclone track and intensity forecasts. NOAA Tech. Memo. OAR-AOML-107, doi:10.25923/m0ah-bh98.
-* Aberson, S. D., and M. DeMaria, 1994: Verification of a nested barotropic hurricane track forecast model (VICBAR). *Mon. Wea. Rev.*, 122, 2804-2815, doi:10.1175/1520-0493(1994)122<2804:VOANBH>2.0.CO;2.
-* Aygün, E., A. Belyaeva, G. Comanici, and Coauthors, 2026: An AI system to help scientists write expert-level empirical software. *Nature*, 654, 909-916, doi:10.1038/s41586-026-10658-6.
-* Bergstra, J., and Y. Bengio, 2012: Random search for hyper-parameter optimization. *J. Mach. Learn. Res.*, 13, 281-305.
-* Blum, A., and M. Hardt, 2015: The Ladder: A reliable leaderboard for machine learning competitions. *Proc. 32nd ICML*, PMLR 37, 1006-1014.
-* Bouthillier, X., and Coauthors, 2021: Accounting for variance in machine learning benchmarks. *Proc. MLSys*, 3, 747-769.
-* Bradley, A. A., S. S. Schwartz, and T. Hashino, 2008: Sampling uncertainty and confidence intervals for the Brier score and Brier skill score. *Wea. Forecasting*, 23, 992-1006, doi:10.1175/2007WAF2007049.1.
-* Brier, G. W., 1950: Verification of forecasts expressed in terms of probability. *Mon. Wea. Rev.*, 78, 1-3, doi:10.1175/1520-0493(1950)078<0001:VOFEIT>2.0.CO;2.
-* Bröcker, J., and L. A. Smith, 2007: Increasing the reliability of reliability diagrams. *Wea. Forecasting*, 22, 651-661, doi:10.1175/WAF993.1.
-* Brown, L. D., T. T. Cai, and A. DasGupta, 2001: Interval estimation for a binomial proportion. *Stat. Sci.*, 16, 101-133, doi:10.1214/ss/1009213286.
-* Cameron, A. C., J. B. Gelbach, and D. L. Miller, 2008: Bootstrap-based improvements for inference with clustered errors. *Rev. Econ. Stat.*, 90, 414-427, doi:10.1162/rest.90.3.414.
-* Cawley, G. C., and N. L. C. Talbot, 2010: On over-fitting in model selection and subsequent selection bias in performance evaluation. *J. Mach. Learn. Res.*, 11, 2079-2107.
-* Cerqueira, V., L. Torgo, and I. Mozetič, 2020: Evaluating time series forecasting models: An empirical study on performance estimation methods. *Mach. Learn.*, 109, 1997-2028, doi:10.1007/s10994-020-05910-7.
-* Chan, J. S., and Coauthors, 2025: MLE-bench: Evaluating machine learning agents on machine learning engineering. *ICLR 2025*, arXiv:2410.07095.
-* Clopper, C. J., and E. S. Pearson, 1934: The use of confidence or fiducial limits illustrated in the case of the binomial. *Biometrika*, 26, 404-413, doi:10.1093/biomet/26.4.404.
-* Davis, J., and M. Goadrich, 2006: The relationship between precision-recall and ROC curves. *Proc. 23rd ICML*, 233-240, doi:10.1145/1143844.1143874.
-* DeMaria, M., and J. Kaplan, 1994: A Statistical Hurricane Intensity Prediction Scheme (SHIPS) for the Atlantic basin. *Wea. Forecasting*, 9, 209-220, doi:10.1175/1520-0434(1994)009<0209:ASHIPS>2.0.CO;2.
-* DeMaria, M., and J. Kaplan, 1999: An updated Statistical Hurricane Intensity Prediction Scheme (SHIPS) for the Atlantic and eastern North Pacific basins. *Wea. Forecasting*, 14, 326-337, doi:10.1175/1520-0434(1999)014<0326:AUSHIP>2.0.CO;2.
-* DeMaria, M., M. Mainelli, L. K. Shay, J. A. Knaff, and J. Kaplan, 2005: Further improvements to the Statistical Hurricane Intensity Prediction Scheme (SHIPS). *Wea. Forecasting*, 20, 531-543, doi:10.1175/WAF862.1.
-* Dwork, C., V. Feldman, M. Hardt, T. Pitassi, O. Reingold, and A. Roth, 2015: The reusable holdout: Preserving validity in adaptive data analysis. *Science*, 349, 636-638, doi:10.1126/science.aaa9375.
-* Field, C. A., and A. H. Welsh, 2007: Bootstrapping clustered data. *J. Roy. Stat. Soc. B*, 69, 369-390, doi:10.1111/j.1467-9868.2007.00593.x.
-* Franklin, J. L., 2009: 2008 National Hurricane Center forecast verification report. NOAA/NHC.
-* Freedman, D. A., 1983: A note on screening regression equations. *Amer. Stat.*, 37, 152-155, doi:10.1080/00031305.1983.10482729.
-* Gahtan, J., and Coauthors, 2024: International Best Track Archive for Climate Stewardship (IBTrACS) project, version 4r01. NOAA NCEI, doi:10.25921/82ty-9e16.
-* Gelman, A., and E. Loken, 2014: The statistical crisis in science. *Amer. Sci.*, 102, 460, doi:10.1511/2014.111.460.
-  Magazine article, not peer reviewed; cited for the term "garden of forking paths".
-* Gneiting, T., and A. E. Raftery, 2007: Strictly proper scoring rules, prediction, and estimation. *J. Amer. Stat. Assoc.*, 102, 359-378, doi:10.1198/016214506000001437.
-* Hamill, T. M., 1999: Hypothesis tests for evaluating numerical precipitation forecasts. *Wea. Forecasting*, 14, 155-167, doi:10.1175/1520-0434(1999)014<0155:HTFENP>2.0.CO;2.
-* Hamill, T. M., and J. Juras, 2006: Measuring forecast skill: Is it real skill or is it the varying climatology? *Quart. J. Roy. Meteor. Soc.*, 132, 2905-2923, doi:10.1256/qj.06.25.
-* He, B., W. Zhang, Y. Jin, and X. Liu, 2026: Beneath the diff: Diagnosing and mitigating algorithmic mode collapse in code-level autonomous research loops. *EMNLP 2026* (accepted), arXiv:2609.00077.
-* Henderson, P., and Coauthors, 2018: Deep reinforcement learning that matters. *Proc. AAAI*, 32, doi:10.1609/aaai.v32i1.11694.
-* Jia, Y., and M. Harman, 2011: An analysis and survey of the development of mutation testing. *IEEE Trans. Software Eng.*, 37, 649-678, doi:10.1109/TSE.2010.62.
-* Kaplan, J., and M. DeMaria, 2003: Large-scale characteristics of rapidly intensifying tropical cyclones in the North Atlantic basin. *Wea. Forecasting*, 18, 1093-1108, doi:10.1175/1520-0434(2003)018<1093:LCORIT>2.0.CO;2.
-* Kaplan, J., M. DeMaria, and J. A. Knaff, 2010: A revised tropical cyclone rapid intensification index for the Atlantic and eastern North Pacific basins. *Wea. Forecasting*, 25, 220-241, doi:10.1175/2009WAF2222280.1.
-* Kaplan, J., and Coauthors, 2015: Evaluating environmental impacts on tropical cyclone rapid intensification predictability utilizing statistical models. *Wea. Forecasting*, 30, 1374-1396, doi:10.1175/WAF-D-15-0032.1.
-* Kapoor, S., and A. Narayanan, 2023: Leakage and the reproducibility crisis in machine-learning-based science. *Patterns*, 4, 100804, doi:10.1016/j.patter.2023.100804.
-* Kapoor, S., B. Stroebl, Z. S. Siegel, N. Nadgir, and A. Narayanan, 2025: AI agents that matter. *Trans. Mach. Learn. Res.*
-* Kaufman, S., S. Rosset, C. Perlich, and O. Stitelman, 2012: Leakage in data mining: Formulation, detection, and avoidance. *ACM Trans. Knowl. Discov. Data*, 6, 15, doi:10.1145/2382577.2382579.
-* Knapp, K. R., M. C. Kruk, D. H. Levinson, H. J. Diamond, and C. J. Neumann, 2010: The International Best Track Archive for Climate Stewardship (IBTrACS). *Bull. Amer. Meteor. Soc.*, 91, 363-376, doi:10.1175/2009BAMS2755.1.
-* Landsea, C. W., and J. L. Franklin, 2013: Atlantic hurricane database uncertainty and presentation of a new database format. *Mon. Wea. Rev.*, 141, 3576-3592, doi:10.1175/MWR-D-12-00254.1.
-* Li, L., and A. Talwalkar, 2019: Random search and reproducibility for neural architecture search. *Proc. UAI*, PMLR 115, 367-377.
-* Lu, C., and Coauthors, 2026: Towards end-to-end automation of AI research. *Nature*, 651, 914-919, doi:10.1038/s41586-026-10265-5.
-* Mason, S. J., 2004: On using "climatology" as a reference strategy in the Brier and ranked probability skill scores. *Mon. Wea. Rev.*, 132, 1891-1895, doi:10.1175/1520-0493(2004)132<1891:OUCAAR>2.0.CO;2.
-* Mason, S. J., and N. E. Graham, 2002: Areas beneath the relative operating characteristics (ROC) and relative operating levels (ROL) curves. *Quart. J. Roy. Meteor. Soc.*, 128, 2145-2166, doi:10.1256/003590002320603584.
-* Murphy, A. H., 1973: A new vector partition of the probability score. *J. Appl. Meteor.*, 12, 595-600, doi:10.1175/1520-0450(1973)012<0595:ANVPOT>2.0.CO;2.
-* Murphy, A. H., and R. L. Winkler, 1977: Reliability of subjective probability forecasts of precipitation and temperature. *Appl. Stat.*, 26, 41-47, doi:10.2307/2346866.
-* Murphy, A. H., and R. L. Winkler, 1987: A general framework for forecast verification. *Mon. Wea. Rev.*, 115, 1330-1338, doi:10.1175/1520-0493(1987)115<1330:AGFFFV>2.0.CO;2.
-* Nam, J., J. Yoon, J. Chen, J. Shin, S. Ö. Arık, and T. Pfister, 2025: MLE-STAR: Machine learning engineering agent via search and targeted refinement. *NeurIPS 2025*, arXiv:2506.15692.
-* Nosek, B. A., C. R. Ebersole, A. C. DeHaven, and D. T. Mellor, 2018: The preregistration revolution. *Proc. Natl.
-  Acad. Sci.*, 115, 2600-2606, doi:10.1073/pnas.1708274114.
-* Ojala, M., and G. C. Garriga, 2010: Permutation tests for studying classifier performance. *J. Mach. Learn. Res.*, 11, 1833-1863.
-* Recht, B., R. Roelofs, L. Schmidt, and V. Shankar, 2019: Do ImageNet classifiers generalize to ImageNet? *Proc. 36th ICML*, PMLR 97, 5389-5400.
-* Roberts, D. R., and Coauthors, 2017: Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic structure. *Ecography*, 40, 913-929, doi:10.1111/ecog.02881.
-* Roelofs, R., and Coauthors, 2019: A meta-analysis of overfitting in machine learning. *Adv. Neural Inf. Process. Syst.*, 32, 9179-9189.
-* Romera-Paredes, B., and Coauthors, 2024: Mathematical discoveries from program search with large language models. *Nature*, 625, 468-475, doi:10.1038/s41586-023-06924-6.
-* Rozoff, C. M., and J. P. Kossin, 2011: New probabilistic forecast models for the prediction of tropical cyclone rapid intensification. *Wea. Forecasting*, 26, 677-689, doi:10.1175/WAF-D-10-05059.1.
-* Saito, T., and M. Rehmsmeier, 2015: The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets. *PLOS ONE*, 10, e0118432, doi:10.1371/journal.pone.0118432.
-* Schneider, L., B. Bischl, and M. Feurer, 2025: Overtuning in hyperparameter optimization. *AutoML Conf. 2025*, arXiv:2506.19540.
-* Simmons, J. P., L. D. Nelson, and U. Simonsohn, 2011: False-positive psychology: Undisclosed flexibility in data
-  collection and analysis allows presenting anything as significant. *Psychol. Sci.*, 22, 1359-1366,
-  doi:10.1177/0956797611417632.
-* Skalse, J., N. H. R. Howe, D. Krasheninnikov, and D. Krueger, 2022: Defining and characterizing reward gaming. *Adv. Neural Inf. Process. Syst.*, 35, 9460-9471.
-* Slocum, C. J., J. A. Knaff, C. R. Sampson, and coauthors, 2026: Real-time and postseason tropical cyclone intensity estimate differences. *Wea. Forecasting*, 41, 1617-1627, doi:10.1175/WAF-D-25-0126.1.
-* Tashman, L. J., 2000: Out-of-sample tests of forecasting accuracy: An analysis and review. *Int. J. Forecasting*, 16, 437-450, doi:10.1016/S0169-2070(00)00065-0.
-* Torn, R. D., and C. Snyder, 2012: Uncertainty of tropical cyclone best-track information. *Wea. Forecasting*, 27, 715-729, doi:10.1175/WAF-D-11-00085.1.
-* Varma, S., and R. Simon, 2006: Bias in error estimation when using cross-validation for model selection. *BMC Bioinformatics*, 7, 91, doi:10.1186/1471-2105-7-91.
-* Wilks, D. S., 2010: Sampling distributions of the Brier score and Brier skill score under serial dependence. *Quart. J. Roy. Meteor. Soc.*, 136, 2109-2118, doi:10.1002/qj.709.
-* Winkler, A. M., G. R. Ridgway, M. A. Webster, S. M. Smith, and T. E. Nichols, 2014: Permutation inference for the general linear model. *NeuroImage*, 92, 381-397, doi:10.1016/j.neuroimage.2014.01.060.
-* Yang, C., and Coauthors, 2024: Large language models as optimizers. *ICLR 2024*, arXiv:2309.03409.
-* Zhu, Y., and Coauthors, 2025: Establishing best practices for building rigorous agentic benchmarks. *NeurIPS 2025 Datasets and Benchmarks*, arXiv:2507.02825.
-
-Not peer reviewed, cited for context only: Baker, B., and Coauthors, 2025, arXiv:2503.11926; Karpathy, A., 2026, autoresearch, github.com/karpathy/autoresearch; Krakovna, V., and Coauthors, 2020, DeepMind blog; METR, 2025, "Recent frontier models are reward hacking"; Novikov, A., and Coauthors, 2025, AlphaEvolve, arXiv:2506.13131; Borthwick, A., S. Ash, and A. Galczak, 2026, RoboPhD, arXiv:2604.04347; Brilliantov, K., A. Hernández-Cano, and E. Abbé, 2026, How much of a harness does a strong agent need for autonomous ML engineering?, arXiv:2609.40303; Cheng, A., and Coauthors, 2025, Let the barbarians in, arXiv:2512.14806; Hambardzumyan, K., and Coauthors, 2026, AIRA2, arXiv:2603.26499; Lange, R. T., Y. Imajuku, and E. Cetin, 2025, ShinkaEvolve, arXiv:2509.19349; Toledo, E., and Coauthors, 2025, AI research agents for machine learning, arXiv:2507.02554.
+Full citations for every source named here are in [`references.md`](references.md).
