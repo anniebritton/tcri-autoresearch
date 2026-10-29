@@ -20,13 +20,9 @@ it; basin passes the first test, because the base-rate reference is estimated pe
 basin. Exchanging labels across basins would give each basin the other's event rate,
 and a candidate could then beat the per-basin reference by predicting basin alone.
 
-Season group and sequence-length class were used until 2026-10-27 and dropped by the
-study lead's decision (docs/decision-log.md): event frequencies differed little between
-their classes, a fixed
-gradient-boosted model fitted on null fitting labels scored the same validation AUC
-with or without them, and length class did not keep blocks whole, because cyclones
-differ in length. Event class and initial-intensity class were dropped on 2026-10-15,
-because candidate features can predict them (validation AUC near 0.63 under them).
+Event class and initial-intensity class are not strata, because candidate features can
+predict them; season group and sequence-length class are not strata, because they do not
+change how predictable the reassigned labels are (docs/decision-log.md).
 
 Basin is the basin of a cyclone's first eligible case. For the few cyclones that cross
 from the Atlantic to the eastern Pacific, the base-rate reference uses each case's own

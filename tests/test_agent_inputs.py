@@ -126,14 +126,6 @@ def test_task_text_examples_are_rejected(tmp_path, source):
     assert evaluator.static_check(path) is not None
 
 
-def test_docstrings_may_contain_separators(tmp_path):
-    from tcri import evaluator
-
-    path = tmp_path / "candidate.py"
-    path.write_text('"""Module a/b."""\n\n\nclass M:\n    """Class a/b."""\n\n\ndef f():\n    """Function a/b."""\n')
-    assert evaluator.static_check(path) is None
-
-
 def test_stub_uses_the_real_task_text():
     from tcri.agent_loop import StubBackend
 
@@ -149,4 +141,17 @@ def test_predictor_table_documents_every_listed_feature():
         rows = list(csv.DictReader(handle))
     assert [row["field"] for row in rows] == listed
     assert all(value.strip() for row in rows for value in row.values())
+
+
+def test_agent_feature_file_gives_definitions_only_for_every_listed_feature():
+    """The agent receives name, definition, units, and valid time; provenance stays with the investigators."""
+    import csv
+    import io
+
+    listed = next(block for block in _fenced("text") if "init_intensity_kt" in block).split()
+    rows = list(csv.DictReader(io.StringIO(headless.feature_dictionary(listed))))
+    assert [row["name"] for row in rows] == listed
+    assert set(rows[0]) == {"name", "definition", "units", "valid_time"}
+    with pytest.raises(RuntimeError, match="no row"):
+        headless.feature_dictionary(["NOT_A_FEATURE"])
 

@@ -14,8 +14,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_ROOT = REPO_ROOT / "data"
 DEV_SHIPS_DIR = DATA_ROOT / "dev-ships"
 HURDAT2_DIR = DATA_ROOT / "hurdat2"
-FORMAT_DOCS_DIR = DATA_ROOT / "format-docs"
-RT2026_DIR = DATA_ROOT / "rt2026"
 CAPTURE2026_DIR = DATA_ROOT / "capture2026"
 IBTRACS_DIR = DATA_ROOT / "ibtracs"
 LANDMASK_DIR = DATA_ROOT / "landmask"
@@ -129,19 +127,8 @@ PRIMARY_BASINS = ("AL", "EP")
 # HURDAT2 status codes treated as tropical at initialization.
 TROPICAL_STATUS = frozenset({"TD", "TS", "HU"})
 
-# Aggregate score precision returned across the evaluator boundary.
-#
-# The score is a channel, not just a number. Brier expands to
-# mean(p^2) - 2*mean(p*y) + mean(y), so each query returns a chosen linear functional
-# of the validation labels. At six decimals that is roughly twenty bits per query: a
-# measured probe recovered 160 individual labels, all correct, in 21 queries, and a
-# 150-iteration run would expose a large share of the 3,077 validation outcomes.
-#
-# Four decimals still separates candidates far below the differences that matter here
-# (the pilot's full score range was 0.066 to 0.181) while narrowing the channel.
-# Rounding alone does not close it; a determined extractor can average across queries.
-# Closing it fully needs a query budget and monitoring for probe-shaped submissions,
-# which is a freeze-gate item.
+# Decimals of logged and reference scores. Released scores are rounded; rounding does
+# not bound the label channel, the Ladder does (docs/safeguards.md).
 SCORE_DECIMALS = 4
 
 # Seed for assigning target cases to prediction batches and ordering rows within each
@@ -159,8 +146,8 @@ UNLOCK_ENV_VAR = "TCRI_UNLOCK_LOCKED_PARTITION"
 
 # The unlock audit trail lives outside the repository on purpose. Inside it, it would
 # sit in the agent's own working directory, where the audited party could read the
-# mechanism and delete the record of using it. Outside is still not sufficient — a
-# real trail is append-only or on a second machine — but it is not self-defeating.
+# mechanism and delete the record of using it. Outside is still not sufficient (a
+# real trail is append-only or on a second machine), but it is not self-defeating.
 UNLOCK_AUDIT_PATH = Path(
     os.environ.get("TCRI_UNLOCK_AUDIT_PATH", Path.home() / ".tcri" / "unlock-audit.jsonl")
 )

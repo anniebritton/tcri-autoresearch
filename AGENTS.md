@@ -107,7 +107,7 @@ These are easy to get wrong by reasoning from general ML habits instead of the p
   Invests, subtropical and extratropical stages, and `CP` initializations are excluded.
   The land rule tests best-track centers against Natural Earth 1:10m land, excluding a case over land at t=0 or for
   more than one hour of the window (`src/tcri/landmask.py`); it must never condition on stage or intensity inside the
-  window, which is why the earlier `DELV` rule was removed.
+  window, because the population would then depend on the outcome.
 * Primary metric: mean Brier score against a frozen fitting-period event-frequency reference and, on the matched
   subset only, the operational SHIPS-RII probability.
   Inference uses paired Brier differences; skill scores are descriptive only.
@@ -125,8 +125,8 @@ These are easy to get wrong by reasoning from general ML habits instead of the p
 
 A coding agent run with this repository as its working directory auto-loads this file before it takes any action,
 so anything written here reaches it with no code path, tool call, or log entry.
-An earlier version of this file listed partition sizes, per-partition event rates including the locked test, the
-base-rate reference, and the baseline score, which handed an agent locked-partition statistics and a target to beat.
+Partition sizes, event rates, reference values, or scores written here would hand an agent locked-partition
+statistics and a target to beat.
 
 Rule: no scores, partition sizes, event rates, or reference values in this file, in `README.md`, or in anything else
 auto-loaded from the repository root.
@@ -155,12 +155,11 @@ reach.
 
 * Join real-time `lsdiag` and `stext` on the 14-character stem, never on storm number alone; invest numbers `90`-`99`
   are reused.
-* `lsdiag` and the developmental files are fixed-width; preserve blank leading columns, because whitespace
-  tokenization shifts fields onto the wrong lead.
-* `9999` is the `lsdiag` missing sentinel; `stext` also uses `LOST`, `DIS`, `xx.x`, `xxx.x`, and `N/A`.
+* Preserve blank leading columns in the fixed-width files, and handle every missing-value sentinel listed in
+  [`data/README.md`](data/README.md).
 * Field-level interpretation belongs in the data dictionaries, not in analysis code or filenames.
 * 2026 data come only from `tcri capture`, which versions every retrieval and never overwrites retained bytes.
-  `rt2026/` is the earlier manual snapshot, superseded by the capture on 2026-10-15; no scored path reads it.
+  `rt2026/` is a manual snapshot fetched 2026-08-03 to 2026-10-14; no scored path reads it.
 * An audit date is not a data date; do not extend a coverage endpoint because the live directories were checked later.
 
 ## Research, Not Software Development

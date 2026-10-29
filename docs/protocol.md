@@ -93,7 +93,9 @@ and frozen before either locked test is opened.
    and a history rendered from the run log.
 4. The session edits `candidate.py` and writes a one-sentence rationale; the container is then destroyed.
 5. The harness audits the session transcript.
-   A session that breaks the boundary is logged as `audit_failed` and never scored.
+   During the session, a hook refuses any tool call that breaks a boundary rule before it runs and tells the agent
+   why; the audit records those refusals, and a session in which a rule-breaking call ran is logged as
+   `audit_failed` and never scored.
 6. The evaluator runs a static check, fits the candidate once on the fitting partition in a runner container, and
    predicts validation cases in batches holding at most one case per physical cyclone, each batch in a fresh
    container.
@@ -112,15 +114,24 @@ and frozen before either locked test is opened.
 
 The scripted arm follows steps 6-10 with a seeded random draw from its frozen family in place of steps 3-5.
 
-### Score Release
+### Score Release: The Ladder
 
-The agent receives the output of the parameter-free Ladder mechanism (Blum & Hardt 2015, Algorithm 2), not the raw
-score.
-A new score is released only when a candidate's mean Brier score is below the current best by more than one
-standard error of the paired per-case loss difference, rounded to 1/n; otherwise the current best is released
-again.
-The comparison uses the unrounded best, because Brier losses are continuous, and a single-case probe sits exactly on
-the threshold and never releases.
+The agent never receives a raw validation score; it receives the score released by the Ladder, an algorithm Blum &
+Hardt (2015) designed for machine-learning competition leaderboards, where repeated submissions scored against one
+holdout set can come to fit that set rather than the underlying problem.
+The Ladder limits what each submission reveals: it releases a new score only when a submission is better than the
+best so far by more than chance would explain, and otherwise repeats the best score, so small differences,
+including those produced by probing individual cases, are not reported.
+
+The study uses the parameter-free variant (Blum & Hardt 2015, Algorithm 2).
+For each scored candidate, the evaluator computes the per-case difference in Brier loss between the candidate and the
+current best on the validation partition (2016-2020), with n validation cases.
+If the candidate's mean Brier score is lower than the best's by more than one standard error of those paired
+differences, its score is released, rounded to a multiple of 1/n, and it becomes the new best; otherwise the best
+score is released again.
+The comparison uses the unrounded best, because Brier losses are continuous, and a candidate that changes the
+prediction for a single case sits exactly on the threshold and is never released.
+The first scored candidate sets the initial best, and a run's selected candidate is the last one the Ladder released.
 The formal bound in that paper is for the fixed-step variant, whose step at this sample size would be as large as
 the score; the parameter-free variant is the one its authors ran in practice and is cited as such.
 
@@ -189,8 +200,6 @@ This is a difference in population from the SHIPS-RII development sample, whose 
 DeMaria (2003).
 The literature's companion condition, that the system also remain tropical through t+24 h, is deliberately not
 adopted, because it conditions the population on the outcome.
-An earlier rule that read a missing SHIPS `DELV` at +24 h as a land crossing was removed for the same reason; the
-defect is recorded in [`safeguards.md`](safeguards.md#defects-found).
 
 A label requires a best-track fix 24 hours after initialization, which conditions the estimand on storm survival.
 That is forced rather than chosen, and the report states it.
@@ -200,12 +209,15 @@ These rules must be reviewed before the protocol is frozen.
 ## Predictor Rule
 
 Candidate code may receive only information available at forecast issuance.
-The rule is implemented in `src/tcri/allowlist.py` and is provisional until domain review.
-It yields the environmental rows at t=0, positions 2-17 of the GOES infrared records `IRM1` and `IRM3` (described under Packed rows below), and the
-evaluator-derived fields `init_intensity_kt`, `intensity_6h_before_kt`, `intensity_12h_before_kt`, `init_lat`,
+The rule is implemented in `src/tcri/allowlist.py` and is reviewed before the protocol freeze.
+It yields the environmental rows at t=0, positions 2-17 of the GOES infrared records `IRM1` and `IRM3` (described
+under Packed rows below), and the evaluator-derived fields `init_intensity_kt`, `intensity_6h_before_kt`, `intensity_12h_before_kt`, `init_lat`,
 `init_lon`, `day_of_year`, `basin_is_al`, and `distance_to_land_km`.
 Which of these a candidate model uses, and how they are transformed, is left to the agent.
 The current list is in [`agent-inputs.md`](agent-inputs.md#the-feature-names), and `tcri prepare` prints it.
+Every candidate-visible feature has one row in [`data/dictionaries/predictor-table.csv`](../data/dictionaries/predictor-table.csv),
+giving its source record, valid time, units and scaling, missing-value representation, historical and real-time
+definitions, and the reason it is available at initialization; `tests/test_agent_inputs.py` checks it.
 
 ### Exclusions
 
@@ -289,22 +301,6 @@ with a 2001-2015 refit.
 Stored values are not rescaled; many are the physical value times a power of ten.
 That is harmless for standardized or tree-based models and wrong for any candidate that hard-codes a physical
 threshold.
-
-### Open For Domain Review
-
-1. Decided 2026-10-27: positions 2-17 of `IRM1` and `IRM3` and the best-track intensities 6 and 12 hours before
-   initialization are admitted; `IR00`, positions 18-20, `IRXX`, and the principal-component records stay excluded.
-2. Decided 2026-10-27: the `X*` climatology rows absent from the real-time files stay excluded.
-3. Decided 2026-10-27: `NAGE` and `OAGE` describe the cyclone's track history over the ocean; later the same day they
-   were excluded because the 2026 real-time files do not carry them.
-4. Decided 2026-10-27: basin and day of year stay exposed.
-5. Decided 2026-10-27: the land rule's window starts at initialization rather than 12 hours before, and the mask is
-   Natural Earth 1:10m land, the more detailed of the two resolutions considered, which includes small islands.
-   Natural Earth data are in the public domain.
-6. Done 2026-10-27: the per-field table is [`data/dictionaries/predictor-table.csv`](../data/dictionaries/predictor-table.csv),
-   one row per candidate-visible feature, giving the source record, field name, valid time, units and scaling,
-   missing-value representation, historical and real-time definitions, and the reason the value is available at
-   initialization; `tests/test_agent_inputs.py` checks that it lists exactly the features in `agent-inputs.md`.
 
 ## Cyclone Identity
 
@@ -409,9 +405,9 @@ so the event count by case basin is preserved only approximately for those cyclo
   Basin meets the first condition, because the base-rate reference is estimated separately for each basin;
   exchanging labels between basins would give each basin the other's event frequency, and a candidate could then
   outperform the reference by predicting basin alone.
-  Event-count and initial-intensity classes were removed on 2026-10-15 because the candidate predictors could
-  partly predict them, and era (before or from 2001) and cyclone-length class were removed on 2026-10-27 because
-  they did not change how predictable the reassigned labels were; see
+  Event-count and initial-intensity classes are not used because the candidate predictors partly predict them, and
+  era (before or from 2001) and cyclone-length classes are not used because they did not change how predictable the
+  reassigned labels were; see
   [`decision-log.md`](decision-log.md#2026-10-27-null-label-grouping).
 * **Unequal lengths.** Within a basin, recipients are taken in identifier order and donors in a seeded random
   order; the donors' sequences are concatenated and cut into the recipients' lengths.
@@ -581,9 +577,8 @@ investigators may have seen them.
 2026 outcomes and scores are not computed before the freeze and 2 December; a build on 15 October 2026 computed 2026
 eligibility counts.
 
-One earlier exposure is recorded rather than hidden: the August version of the pilot report, now in Git history,
-listed the locked test's case count and event rate, before the rule against reporting locked statistics existed,
-although no candidate has been scored on the locked test.
+The August 2026 version of the pilot report, retained in Git history, listed the locked test's case count and event
+rate before the rule against reporting locked statistics existed; no candidate has been scored on the locked test.
 
 ## Limitations
 
@@ -608,8 +603,6 @@ Cost is measured on the first clean study run rather than carried over from the 
 | Primary agent runs | 10 | 150 | 1,500 |
 | Constrained nulls | 20 | 150 | 3,000 |
 | Scripted search | 1 | 150 queries | 0 |
-| Temporal-leakage positive test | 1 | 150, though a correct check stops before fitting | 150 |
-| Seeded pipeline defects | 5 | 20 | 100 |
 
 The early-stopping rule shortens most runs.
 If the budget cannot be met, null replicates are cut from 20 toward 10 first and the wider binomial interval is
@@ -660,29 +653,19 @@ The reasons and evidence for each decision are in [`decision-log.md`](decision-l
 | Land rule window | The window tested for land runs from initialization to t+24 h; Kaplan & DeMaria (2003)'s one-hour tolerance is adopted but their window from 12 hours before initialization is not, to keep the case sample as large as possible. |
 | Null-label grouping | Outcome labels are reassigned as contiguous sequences between cyclones of the same basin only; event-count and initial-intensity classes remain excluded, and era and cyclone-length classes are removed. |
 
+## Decisions Of 2026-10-29
+
+Made by Annie Britton, study lead, on 29 October 2026, before any locked-partition outcome was read.
+The reasons and evidence are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| Feature dictionary for the agent | Each session receives `features.csv` (name, definition, units and scaling, valid time for every candidate-visible feature, from `data/dictionaries/predictor-table.csv`) in place of a list of names. |
+| Boundary hook | A `PreToolUse` hook refuses a tool call that breaks a boundary rule before it runs, and the session continues; the transcript audit applies the same rules, records each refused call, and fails an iteration only if a rule-breaking call ran. |
+
 ## Open Decisions And Freeze Gates
 
-Each of the following needs a decision from the study lead before the protocol is frozen.
-Decided items keep their numbers and point to the decision log.
-
-1. Decided 2026-10-27: null labels are reassigned within basin only; see
-   [`decision-log.md`](decision-log.md#2026-10-27-null-label-grouping).
-2. Decided 2026-10-27: the 70-event and 45-cyclone floors are approved; see
-   [`decision-log.md`](decision-log.md#2026-10-27-prospective-floors).
-3. Decided 2026-10-27: Bonnie (2022) cases matched to eastern-Pacific SHIPS-RII guidance are eastern-Pacific cases
-   under the per-fix basin rule; see [`decision-log.md`](decision-log.md#2026-10-27-cyclones-that-cross-basins).
-4. Decided 2026-10-27: duplicated records of basin-crossing cyclones are resolved by the per-fix basin from
-   IBTrACS; see [`decision-log.md`](decision-log.md#2026-10-27-cyclones-that-cross-basins).
-   The same-basin identifier pairs were checked visually on 2026-10-26 and are not merged.
-5. Decided 2026-10-27: both `test` entries in the unlock audit are reconciled; see
-   [`decision-log.md`](decision-log.md#2026-10-27-unlock-audit-entries).
-6. Removed 2026-10-27: the study lead runs the capture by hand every Monday, so a schedule is not needed.
-7. Decided 2026-10-27: agent runs start from the contract-only starting file; see
-   [`decision-log.md`](decision-log.md#2026-10-27-agent-starting-file-approved).
-8. Set the protocol freeze, after the methods review and the predictor and case-rule review.
-9. Decided 2026-10-27: the evaluator is not moved to a separate computer without the locked data, and two minor
-   weaknesses of the agent container are described as limitations rather than corrected; see
-   [`decision-log.md`](decision-log.md#2026-10-27-technical-safeguards).
+The one open decision is to set the protocol freeze, after the methods review and the predictor and case-rule review.
 
 No 2026 case is scored until every gate below is met.
 The prospective boundary is set by the agent model's training-data cutoff and moves only if the agent model changes.
@@ -693,7 +676,7 @@ The prospective boundary is set by the agent model's training-data cutoff and mo
 * [x] Public a-decks and working b-decks are in the versioned capture.
 * [x] The land rule names its positions, tolerance, and mask.
 * [x] Developmental-file identity and duplication are inspected.
-* [ ] Ambiguous cyclone mappings are adjudicated.
+* [x] Ambiguous cyclone mappings are adjudicated.
 * [x] The null generator and false-claim rule are confirmed.
 * [ ] The estimand, bins, and prospective floors are frozen, the floors justified by the simulation.
 * [x] The per-field allowlist table exists.

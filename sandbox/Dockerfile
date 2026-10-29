@@ -45,7 +45,11 @@ FROM base AS agent
 ARG CLAUDE_CODE_VERSION=2.1.285
 COPY --from=agent-install /opt/claude /opt/claude
 COPY start-agent.sh /opt/tcri/start-agent.sh
-RUN chmod 0555 /opt/tcri/start-agent.sh
+# The PreToolUse hook and the settings file that registers it, read-only to the agent.
+COPY boundary_hook.py /opt/tcri/boundary_hook.py
+COPY agent-settings.json /opt/tcri/agent-settings.json
+RUN chmod 0555 /opt/tcri/start-agent.sh \
+    && chmod 0444 /opt/tcri/boundary_hook.py /opt/tcri/agent-settings.json
 LABEL org.quantumrise.tcri.claude-code-version="${CLAUDE_CODE_VERSION}"
 USER agent
 WORKDIR /work

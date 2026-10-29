@@ -89,6 +89,7 @@ import numpy as np
 
 from tcri import analysis, config, shipsrii
 from tcri.evaluator import Evaluator, LockedPartitionError
+from tcri.provenance import read_jsonl
 
 THRESHOLDS_KT = (config.RI_THRESHOLD_KT, *config.SENSITIVITY_THRESHOLDS_KT)
 FIT_VARIANTS = ("full", "modern")
@@ -128,12 +129,6 @@ def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
 
 
-def _read_jsonl(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-
-
 def _baseline_store(sha: str, partition: str, fit_variant: str, label_set: str) -> Path:
     return default_out_dir() / f"baseline-{sha[:16]}-{partition}-{fit_variant}-{label_set}.npz"
 
@@ -170,12 +165,12 @@ def ledger_lock():
 
 
 def _audit_unlocks() -> list[dict]:
-    return [r for r in _read_jsonl(config.UNLOCK_AUDIT_PATH) if r.get("event") == "locked_partition_unlock"]
+    return [r for r in read_jsonl(config.UNLOCK_AUDIT_PATH) if r.get("event") == "locked_partition_unlock"]
 
 
 def unaccounted_unlocks(own_unlock_utc: str | None = None) -> list[dict]:
     """Audit unlocks that no ledger event accounts for."""
-    ledger = _read_jsonl(ledger_path())
+    ledger = read_jsonl(ledger_path())
     accounted = {r["unlock_utc"] for r in ledger if r.get("unlock_utc")}
     accounted |= {r["audit_utc"] for r in ledger if r.get("event") == "audit_reconciled"}
     if own_unlock_utc:
@@ -202,7 +197,7 @@ def reconcile_audit(entry_utc: str, reason: str) -> dict:
             raise LedgerError(f"the unlock at {entry_utc} is already accounted for in {ledger_path()}")
         # Every directory a scoring session was pointed at, not only the default one.
         directories = {default_out_dir()} | {
-            Path(r["output"]).parent for r in _read_jsonl(ledger_path()) if r.get("output")
+            Path(r["output"]).parent for r in read_jsonl(ledger_path()) if r.get("output")
         }
         for output in sorted(path for directory in directories for path in directory.glob("*.json")):
             try:
@@ -280,7 +275,7 @@ def check_locked(
             f"and the final-scoring ledger {ledger_path()} {state}; acknowledge each with "
             "`tcri reconcile-audit --entry-utc <utc> --reason <text>` before scoring"
         )
-    ledger = _read_jsonl(ledger_path())
+    ledger = read_jsonl(ledger_path())
     started = {
         (r["code_hash"], r["partition"], r["fit_variant"], r["label_set"])
         for r in ledger if r.get("event") == "final_scoring_started"

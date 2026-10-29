@@ -151,7 +151,7 @@ def test_validation_scoring_writes_all_thresholds_metadata_and_no_ledger(tmp_pat
 
 
 def test_predict_batches_rows_so_order_carries_no_lookahead():
-    """Regression: predict once passed rows in cyclone-time order, which a candidate could read ahead in."""
+    """predict receives rows in batches whose order carries no lookahead within a cyclone."""
     evaluator = _open()
     fit_x, fit_y, _ = evaluator.matrices("fit")
     target_x, y, meta = evaluator.matrices("validation")
@@ -306,10 +306,10 @@ def test_a_partition_read_that_fails_after_the_unlock_consumes_nothing(tmp_path,
 
 
 def test_a_zip_prediction_file_is_one_candidates_recorded_failure(tmp_path, monkeypatch):
-    """Review finding: an npz written over predictions.npy aborted the session and consumed every candidate."""
+    """A malformed prediction file fails that candidate only and does not consume the others."""
     from tcri import evaluator as evaluator_module
 
-    # The fixture uses `atexit` and a writer, which the static check now rejects; the
+    # The fixture uses `atexit` and a writer, which the static check rejects; the
     # evaluator must still fail it cleanly if a candidate got past the check.
     monkeypatch.setattr(evaluator_module, "static_check", lambda path: None)
     evaluator = _unlocked(monkeypatch)
@@ -503,7 +503,7 @@ def test_reconciliation_names_one_existing_unaccounted_entry_and_needs_a_reason(
 
 
 def test_concurrent_first_runs_through_the_cli_all_score(tmp_path, monkeypatch):
-    """Review finding: four concurrent first runs each unlocked, then all refused one another."""
+    """Concurrent first runs all complete under the ledger lock, and the baseline is scored once."""
     from concurrent.futures import ThreadPoolExecutor
 
     monkeypatch.setenv(config.UNLOCK_ENV_VAR, "test: synthetic data only")
@@ -578,7 +578,7 @@ def test_score_final_offers_both_2026_partitions():
 
 @pytest.mark.parametrize("partition", ["prospective", "full_season_2026"])
 def test_a_2026_session_that_cannot_complete_is_refused_before_the_unlock(tmp_path, monkeypatch, partition):
-    """Review finding H1: a failed read after the unlock used up the one locked scoring."""
+    """A failed read after the unlock is recorded and does not use up the one locked scoring."""
     from tcri import realtime
 
     monkeypatch.setenv(config.UNLOCK_ENV_VAR, "test: synthetic data only")
@@ -594,6 +594,7 @@ def test_null_labels_are_refused_on_2026_partitions():
     with pytest.raises(ValueError, match="historical"):
         final_scoring.check_ready(SyntheticEvaluator, "full_season_2026", null_replicate=0)
     evaluator = Evaluator.__new__(Evaluator)
+    evaluator.null_replicate, evaluator.locked_reads = None, 0
     evaluator.allow_locked, evaluator.null_replicate = True, 0
     with pytest.raises(ValueError, match="historical"):
         evaluator._partition_frame("full_season_2026")
@@ -651,7 +652,7 @@ def test_primary_estimand_refuses_a_half_scored_outside_the_container(tmp_path, 
 
 
 def test_reconciliation_checks_outputs_in_every_directory_the_ledger_names(tmp_path):
-    """Review finding: only the default output directory was checked."""
+    """Every output directory is checked, not only the default."""
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     _stray_unlocks("2026-10-15T03:00:00Z")
@@ -692,7 +693,7 @@ def test_predictions_are_on_disk_before_analysis_runs(tmp_path, monkeypatch):
 
 
 def test_a_preparation_failure_after_the_unlock_is_a_refusal(tmp_path, monkeypatch):
-    """Review finding: `prepare` ran outside the refusal handler, leaving the unlock unaccounted."""
+    """`prepare` runs inside the refusal handler, so every unlock is accounted for."""
 
     class Broken(SyntheticEvaluator):
         def prepare(self):
@@ -707,7 +708,7 @@ def test_a_preparation_failure_after_the_unlock_is_a_refusal(tmp_path, monkeypat
 
 
 def test_a_refusal_after_locked_rows_were_read_leaves_the_unlock_unaccounted(tmp_path, monkeypatch):
-    """Review finding: a script could read locked arrays, then have a refusal account for its unlock."""
+    """A refusal cannot account for an unlock under which locked arrays were read."""
     evaluator = _unlocked(monkeypatch)
     evaluator.matrices("locked_test")
     with pytest.raises(LockedPartitionError, match="inside the repository"):

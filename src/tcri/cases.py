@@ -4,8 +4,8 @@ Eligibility follows the protocol's proposed primary population. Every rule is ap
 by the evaluator, never by candidate code, and every exclusion is counted so the
 population can be audited.
 
-The rules are provisional pending review before the freeze. The land rule
-is the position-only rule decided 2026-10-15; the land mask itself awaits that review.
+Decided rules are dated in the decision log; the rules are reviewed before the protocol
+freeze.
 """
 
 from __future__ import annotations
@@ -18,33 +18,8 @@ import pandas as pd
 
 from tcri import allowlist, config, landmask
 
-# DELV at the outcome lead was previously used as a land-crossing filter, on the
-# reading that SHIPS sets it missing for intervals crossing major land. Measurement
-# showed that reading is wrong and the filter was harmful:
-#
-# * DELV_h+024 correlates 0.9999 with the labelled intensity change. It is the
-#   outcome, so its observability is not independent of the outcome.
-# * Of 3,268 cases it removed, 1,476 were more than 500 km from land at t=0 and
-#   cannot be land crossings. The dominant cause is the system reaching a remnant-low
-#   or extratropical stage by +24 h, which HURDAT2 records and SHIPS does not.
-# * The removed cases had a 0.31 percent event rate against 7.58 percent for those
-#   kept, and the removal rate differed by partition: 10.4 percent of fitting, 18.2
-#   of validation, 18.7 of the locked test, rising with season as HURDAT2 practice
-#   changed.
-#
-# That last point is disqualifying. The study's headline quantity is the
-# validation-to-locked-test gap, and this filter varied across exactly that boundary
-# while conditioning on the future. It manufactured part of the event-rate spread it
-# would then have been asked to explain. The filter is removed.
-#
-# The land rule now in force is position-only; see tcri.landmask. It excludes a case
-# whose best-track center is over land at t=0, or over land for more than one hour
-# of the outcome window, against Natural Earth 1:10m land. It never looks at the
-# system's stage or intensity inside the window.
-
-# The SHIPS DTL field is no longer an eligibility test. No source supports DTL > 0 as
-# an over-water test, and DTL measures distance to major land only. It remains a
-# candidate-visible predictor at t=0.
+# DTL is a candidate-visible predictor at t=0 and is not an eligibility test; it
+# measures distance to major land only.
 DISTANCE_TO_LAND_FIELD = "DTL_h+000"
 
 

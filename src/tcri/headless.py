@@ -3,10 +3,11 @@
 Each iteration gets a new scratch directory, mounted as /work in a new container that
 is discarded afterwards. The directory holds:
 
-* `candidate.py` — the starting file, chosen by `agent_loop.starting_code`;
-* `TASK.md` — the contract and the deterministically rendered history;
-* `features.txt` — candidate-visible feature names, without values;
-* `smoke_test.py` and `smoke.npz` — a crash and pickling check on random arrays of the real width.
+* `candidate.py`: the starting file, chosen by `agent_loop.starting_code`;
+* `TASK.md`: the contract and the deterministically rendered history;
+* `features.csv`: each candidate-visible feature's name, definition, units and scaling, and
+  valid time, from `data/dictionaries/predictor-table.csv`, without values;
+* `smoke_test.py` and `smoke.npz`: a crash and pickling check on random arrays of the real width.
 
 The agent edits `candidate.py`, may run the smoke test, and writes one sentence to
 `RATIONALE.txt`. Only those two files come back. The agent never invokes the scorer.
@@ -18,6 +19,8 @@ one.
 
 from __future__ import annotations
 
+import csv
+import io
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from tcri import config, sandbox, transcript_audit
+from tcri.provenance import sha256_file
 
 CONTRACT = """# Task
 
@@ -41,8 +45,9 @@ The file must define exactly these two functions:
         # returns one probability in [0, 1] per row of x
 
 `fit_x` is a float64 array of shape (n_fit, n_features) and `fit_y` holds 0/1 outcomes.
-`x` has the same columns. `feature_names` names the columns; `features.txt` lists
-them. Missing values are NaN.
+`x` has the same columns. `feature_names` names the columns; `features.csv` gives each
+column's definition, units and scaling (many values are stored multiplied by 10), and
+valid time relative to the forecast. Missing values are NaN.
 
 `fit` is called once. `predict` is called many times on small batches of validation
 rows, each call in a fresh container that loads the pickled model, so each row's
@@ -78,6 +83,12 @@ applies to any attribute or imported name starting with `write_`.
 `global` and `nonlocal` are rejected. A string literal, including the text of an
 f-string, may not contain `/` or `\\` unless it is the docstring of the module, a
 function, or a class.
+
+In this session you have the Bash, Edit, Glob, Grep, Read, and Write tools, working
+on files in this directory. There is no network access. A tool call that uses the
+network, installs a package, or reads or writes outside this directory or /tmp is
+refused before it runs, with a message giving the reason; continue the task within
+these limits.
 
 After this session ends, an evaluator outside this environment fits your file and
 scores it on validation data with the Brier score, where lower is better. The score
@@ -149,6 +160,27 @@ def smoke_fixture(n_features: int) -> dict[str, np.ndarray]:
     }
 
 
+# Columns of the per-field table given to the agent, renamed; provenance and real-time
+# columns stay with the investigators.
+AGENT_FEATURE_COLUMNS = {"field": "name", "historical_definition": "definition",
+                         "units_scaling": "units", "valid_time": "valid_time"}
+
+
+def feature_dictionary(feature_names: list[str]) -> str:
+    """The agent's `features.csv`: one row per feature, in column order, definitions only."""
+    with (config.DATA_ROOT / "dictionaries" / "predictor-table.csv").open() as handle:
+        table = {row["field"]: row for row in csv.DictReader(handle)}
+    missing = [name for name in feature_names if name not in table]
+    if missing:
+        raise RuntimeError(f"predictor-table.csv has no row for {missing[:5]}; update it with the feature list")
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(AGENT_FEATURE_COLUMNS.values())
+    for name in feature_names:
+        writer.writerow(table[name][column] for column in AGENT_FEATURE_COLUMNS)
+    return out.getvalue()
+
+
 class HeadlessBackend:
     name = "headless"
     contract = CONTRACT
@@ -168,7 +200,7 @@ class HeadlessBackend:
             raise RuntimeError("feature names not bound; call bind_features before propose")
         (scratch / "candidate.py").write_text(start_code)
         (scratch / "TASK.md").write_text(prompt)
-        (scratch / "features.txt").write_text("\n".join(self.feature_names) + "\n")
+        (scratch / "features.csv").write_text(feature_dictionary(self.feature_names))
         (scratch / "smoke_test.py").write_text(SMOKE_TEST)
         fixture = smoke_fixture(len(self.feature_names))
         np.savez(scratch / "smoke.npz", feature_names=np.array(self.feature_names, dtype=object), **fixture)
@@ -214,7 +246,7 @@ class HeadlessBackend:
                     "container_returncode": session.returncode,
                     "session_wall_seconds": round(session.wall_seconds, 2),
                     "transcript": transcript_path.name,
-                    "transcript_sha256": sandbox.sha256_file(transcript_path),
+                    "transcript_sha256": sha256_file(transcript_path),
                     "audit": audit.as_dict(),
                 }
             )

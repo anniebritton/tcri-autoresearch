@@ -67,7 +67,6 @@ INDEX_COLUMNS = (
     "physical_id", "atcf_id", "init_iso", "basin", "season", "storm_number",
     "cycle_hour", "lsdiag_file", "genesis_utc", "full_season_2026", "prospective",
 )
-KEY = ["physical_id", "init_iso"]
 
 
 # ------------------------------------------------------------------- b-decks
@@ -197,8 +196,7 @@ def build_cases(lsdiag_paths: dict[str, Path], bdeck_paths: dict[str, Path]) -> 
     joined = joined.merge(mapping[["atcf_id", "physical_id"]], on="atcf_id", how="left")
     joined["physical_id"] = joined["physical_id"].fillna(joined["atcf_id"])
 
-    predictors = [item.column for item in allowlist.build(list(joined.columns))]
-    joined, dedup = identity.deduplicate_physical_time(joined, predictors)
+    joined, dedup = identity.deduplicate_physical_time(joined)
 
     track = track.merge(mapping[["atcf_id", "physical_id"]], on="atcf_id", how="left")
     track["physical_id"] = track["physical_id"].fillna(track["atcf_id"])

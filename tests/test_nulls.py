@@ -136,6 +136,7 @@ def test_null_and_real_records_never_share_a_log(tmp_path):
 
 def _evaluator(frame: pd.DataFrame, unlocked: bool) -> Evaluator:
     evaluator = Evaluator.__new__(Evaluator)
+    evaluator.null_replicate, evaluator.locked_reads = None, 0
     evaluator.allow_locked, evaluator.null_replicate = unlocked, 4
     evaluator._frame, evaluator._features = frame.reset_index(drop=True), []
     evaluator._apply_null_labels()

@@ -194,7 +194,7 @@ BASIN_CHANGES: dict[tuple[str, str], str] = {
 }
 
 
-def deduplicate_physical_time(cases: pd.DataFrame, predictor_columns: list[str]) -> tuple[pd.DataFrame, dict]:
+def deduplicate_physical_time(cases: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     """Reduce each (physical cyclone, initialization time) to a single record.
 
     A cyclone that crosses from the Atlantic to the eastern Pacific appears in both
@@ -207,11 +207,8 @@ def deduplicate_physical_time(cases: pd.DataFrame, predictor_columns: list[str])
     time, which is the Atlantic record before the time in `BASIN_CHANGES` and the
     eastern-Pacific record from that time on. The two records of a duplicated case
     carry the same label whenever both are labelled, so the rule decides only which basin, basin predictor,
-    and predictor values the case receives. Before 2026-10-27 the second step ranked
-    records by predictor completeness and then kept the Atlantic record, which assigned
-    eastern-Pacific cases of Bonnie (2022) and Otto (2016) to the Atlantic.
+    and predictor values the case receives.
     """
-    del predictor_columns  # the rule no longer ranks records by predictor completeness
     working = cases.copy()
     working["_labelled"] = working["ri_label"].notna()
     duplicated = working.duplicated(subset=["physical_id", "init_iso"], keep=False)

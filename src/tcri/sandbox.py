@@ -15,7 +15,6 @@ except the model provider, through an allowlisting proxy.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -27,7 +26,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from tcri import config
+from tcri import config, transcript_audit
+from tcri.provenance import sha256_file
 
 
 class SandboxError(RuntimeError):
@@ -64,14 +64,16 @@ def image_ids() -> dict[str, str]:
     return ids
 
 
+def _image_holds(image: str, inside: str, source: Path) -> bool:
+    """Whether `image` holds `source` at `inside`, byte for byte."""
+    completed = _docker("run", "--rm", "--network", "none", "--entrypoint", "cat", image, inside, check=False)
+    return completed.returncode == 0 and completed.stdout == source.read_text()
+
+
 def runner_is_current() -> bool:
     """Whether the runner image holds this checkout's `candidate_runner.py`, byte for byte."""
-    completed = _docker(
-        "run", "--rm", "--network", "none", "--entrypoint", "cat",
-        config.SANDBOX_IMAGES["runner"], "/opt/runner/candidate_runner.py", check=False,
-    )
-    expected = Path(__file__).with_name("candidate_runner.py").read_text()
-    return completed.returncode == 0 and completed.stdout == expected
+    return _image_holds(config.SANDBOX_IMAGES["runner"], "/opt/runner/candidate_runner.py",
+                        Path(__file__).with_name("candidate_runner.py"))
 
 
 def require_current_runner() -> None:
@@ -82,6 +84,21 @@ def require_current_runner() -> None:
     """
     if not runner_is_current():
         raise SandboxError("the runner image does not hold this checkout's candidate_runner.py; run `tcri sandbox-build`")
+
+
+# Files the agent image must hold byte for byte; a stale image would run sessions
+# without the boundary hook, and every refusable call would then fail its iteration.
+AGENT_IMAGE_FILES = {
+    "/opt/tcri/boundary_hook.py": config.SANDBOX_DIR / "boundary_hook.py",
+    "/opt/tcri/agent-settings.json": config.SANDBOX_DIR / "agent-settings.json",
+}
+
+
+def require_current_agent() -> None:
+    """Refuse to start agent sessions in an image built from older hook files."""
+    for inside, source in AGENT_IMAGE_FILES.items():
+        if not _image_holds(config.SANDBOX_IMAGES["agent"], inside, source):
+            raise SandboxError(f"the agent image does not hold this checkout's {source.name}; run `tcri sandbox-build`")
 
 
 def ensure_egress() -> None:
@@ -141,14 +158,6 @@ def read_returned_file(path: Path, max_bytes: int) -> bytes | None:
         return data if len(data) <= max_bytes else None
     finally:
         os.close(fd)
-
-
-def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 # ------------------------------------------------------------------ runner
@@ -255,7 +264,8 @@ class AgentSession:
     container: str
 
 
-AGENT_TOOLS = ("Bash", "Edit", "Glob", "Grep", "Read", "Write")
+AGENT_TOOLS = tuple(sorted(transcript_audit.ALLOWED_TOOLS))  # the hook's rule set
+AGENT_SETTINGS = "/opt/tcri/agent-settings.json"  # inside the agent image
 
 
 def run_agent_session(
@@ -296,11 +306,13 @@ def run_agent_session(
         "--disallowedTools", "WebFetch", "WebSearch",
         "--strict-mcp-config",
         "--setting-sources", "",
+        # The one settings file loaded: it registers the boundary hook (sandbox/boundary_hook.py).
+        "--settings", AGENT_SETTINGS,
         "--no-session-persistence",
     ]
     # The docker CLI needs PATH and HOME to find its context; nothing else from the
     # investigator's shell, including any API key that happens to be set, is passed.
-    env = {"PATH": _host_path(), "HOME": str(Path.home())}
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin:/opt/homebrew/bin"), "HOME": str(Path.home())}
     started = time.time()
     try:
         completed = subprocess.run(
@@ -325,15 +337,7 @@ def redact(text: str, token: str) -> str:
     return text.replace(token, "[REDACTED]") if token else text
 
 
-def _host_path() -> str:
-    import os
-
-    return os.environ.get("PATH", "/usr/bin:/bin:/opt/homebrew/bin")
-
-
 def load_token() -> str:
-    import os
-
     token = os.environ.get(config.AGENT_TOKEN_ENV_VAR, "").strip()
     if not token and config.AGENT_TOKEN_PATH.exists():
         token = config.AGENT_TOKEN_PATH.read_text()

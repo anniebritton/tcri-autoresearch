@@ -13,15 +13,11 @@ receives the fitted model and one batch of target rows. Neither receives target
 labels, case identifiers, cyclone identifiers, partition names, or any filesystem path
 into the study data.
 
-Fitting and prediction are separate processes on purpose. The evaluator fits once,
-then calls `predict` on batches that each hold at most one case per physical cyclone,
-every batch in a fresh process with its own copy of the model. A candidate handed all
-target rows at once can link a case to a later case of the same storm by content (the
-next day of year at a nearby position) and read that case's initial intensity, which
-is its own 24-hour outcome. Within one batch no such partner exists, and a fresh
-process per batch means nothing held in memory survives into the next. Only in the
-runner container does the batch also see no file but its own mount; run directly on
-the host, a candidate that writes a file in one batch can read it in a later one.
+Fitting and prediction are separate processes: the evaluator fits once, then calls
+`predict` on batches of at most one case per physical cyclone, each in a fresh process
+(reason in `tcri.evaluator.cyclone_batches`). Only in the runner container does a batch
+also see no file but its own mount; run on the host, a candidate that writes a file in
+one batch can read it in a later one.
 
 The model crosses from the fit process to the predict processes as a pickle. Only
 candidate processes ever unpickle it; the evaluator copies the bytes and never loads

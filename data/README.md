@@ -29,7 +29,7 @@ Neither may be on a filesystem an agent can reach.
 | [`ibtracs/`](ibtracs/) | IBTrACS v04r01 identifiers; a cross-check on cyclone identity only |
 | [`nhc-archive-stext/`](nhc-archive-stext/) | Archived operational SHIPS `stext`, 2016-2023; the SHIPS-RII reference only |
 | [`capture2026/`](capture2026/) | Versioned NHC real-time `lsdiag`, `stext`, a-decks, and b-decks; the 2026 path |
-| [`rt2026/`](rt2026/) | Earlier manual `lsdiag` and `stext` snapshot, superseded by the capture |
+| [`rt2026/`](rt2026/) | Manual `lsdiag` and `stext` snapshot fetched 2026-08-03 to 2026-10-14; no scored path reads it |
 | [`dictionaries/`](dictionaries/) | Field-level data dictionaries for `lsdiag` and `stext`, and the per-field table of every candidate-visible predictor (`predictor-table.csv`) |
 | `derived/` | Rebuildable tables and the physical-cyclone mapping |
 
@@ -194,33 +194,11 @@ location exists today.
 3. Confirm `"ok": true` and that `versions_checked` equals the primary's latest count; the record lands in the
    primary's `verifications.jsonl`.
 
-### Scheduling
-
-[`scripts/com.quantumrise.tcri-capture.plist.template`](../scripts/com.quantumrise.tcri-capture.plist.template)
-runs [`scripts/run-capture.sh`](../scripts/run-capture.sh) every Monday at 12:00 local time and on 1 December.
-The script runs the capture and then `--verify`, appends both to `~/Library/Logs/tcri-capture/capture.log` with a
-`FAILED` line on any non-zero exit, and exits with that status.
-That log is the alert, so someone has to read it after each scheduled run.
-The job is not installed; to install it from the main checkout on the default branch:
-
-```sh
-mkdir -p ~/Library/Logs/tcri-capture
-sed -e "s|__REPO__|$PWD|g" -e "s|__HOME__|$HOME|g" scripts/com.quantumrise.tcri-capture.plist.template \
-  > ~/Library/LaunchAgents/com.quantumrise.tcri-capture.plist
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.quantumrise.tcri-capture.plist
-launchctl kickstart gui/$(id -u)/com.quantumrise.tcri-capture   # one immediate run to confirm
-```
-
-launchd runs a missed job when the machine wakes but not while it is off, and a job that never starts writes
-nothing, so check that the log gains an entry each week.
-The December entry recurs yearly; unload the job after the season with
-`launchctl bootout gui/$(id -u)/com.quantumrise.tcri-capture`.
-
 ## Manual 2026 Snapshot
 
 `rt2026/` holds the `lsdiag` and `stext` files fetched by hand from
 [NHC `lsdiag`](https://ftp.nhc.noaa.gov/atcf/lsdiag/) and [NHC `stext`](https://ftp.nhc.noaa.gov/atcf/stext/) between
-2026-08-03 and 2026-10-14, before the versioned capture existed.
+2026-08-03 and 2026-10-14.
 Each refresh diffed the live indexes, fetched only new stems, and re-downloaded every retained file to confirm it
 was byte-identical upstream, and the first versioned capture found every file still listed and unchanged.
 No scored path reads this snapshot; it is the baseline the capture was checked against.

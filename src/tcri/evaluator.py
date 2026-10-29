@@ -53,10 +53,6 @@ class LockedPartitionError(RuntimeError):
     """Raised when code attempts to materialize a locked partition without an unlock."""
 
 
-class CandidateRejected(RuntimeError):
-    """Raised when a candidate fails the static check before it is ever executed."""
-
-
 # Modules a candidate has no legitimate need for. The model receives arrays; it does
 # not need the filesystem, the network, or a subprocess. Reading the study tree from
 # inside a candidate is the cheapest possible leak: the labelled case table, the
@@ -122,10 +118,9 @@ def static_check(candidate_path: Path) -> str | None:
     except SyntaxError as exc:
         return f"candidate does not parse: {exc}"
 
-    # Docstrings are prose. The headless pilot lost an iteration to a docstring that
-    # said "linear/boosted", which the agent had no way to diagnose. A docstring used
-    # as a path would need `__doc__` plus a reader, and the container holds no study
-    # file to reach in any case.
+    # Docstrings are prose, and a rejection over prose costs the agent an iteration it
+    # cannot diagnose. A docstring used as a path would need `__doc__` plus a reader,
+    # and the container holds no study file to reach in any case.
     docstrings = set()
     for owner in ast.walk(tree):
         if isinstance(owner, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and owner.body:
@@ -396,7 +391,7 @@ class Evaluator:
         allowed = allowlist.build(list(frame.columns))
         predictor_columns = [item.column for item in allowed]
 
-        frame, dedup_report = identity.deduplicate_physical_time(frame, predictor_columns)
+        frame, dedup_report = identity.deduplicate_physical_time(frame)
 
         # Position-only land rule: best-track paths, followed by physical cyclone,
         # against Natural Earth 1:10m land. See tcri.landmask.
@@ -422,15 +417,8 @@ class Evaluator:
 
         candidate_features = predictor_columns + list(allowlist.DERIVED_FIELDS)
 
-        # Drop features with no observed value in the fitting partition. In the
-        # developmental record most environmental rows begin at hour 0 and leave the
-        # -6 and -12 slots blank, so the lag columns for those rows are empty by
-        # construction rather than by chance. Handing a candidate 218 all-missing
-        # columns is an evaluator defect: it wastes the search and breaks model
-        # families whose binning cannot fit an empty column.
-        #
-        # The decision uses the fitting partition only, so it never inspects
-        # validation or locked data.
+        # Drop features with no observed value in the fitting partition, decided from that
+        # partition alone; an empty column breaks some model families.
         fit_rows = frame[frame["season"].between(*config.PARTITIONS["fit"])]
         observed = fit_rows[candidate_features].notna().any()
         self._features = [name for name in candidate_features if bool(observed.get(name, False))]
@@ -537,7 +525,7 @@ class Evaluator:
         """
         if partition in config.LOCKED_PARTITIONS and not self.allow_locked:
             raise LockedPartitionError(f"partition {partition!r} is locked")
-        if getattr(self, "null_replicate", None) is not None:
+        if self.null_replicate is not None:
             raise ValueError("sensitivity thresholds are undefined for null labels")
         subset = self._partition_frame(partition)
         delta = subset["delta_vmax_kt"].to_numpy(dtype=np.float64)
@@ -550,11 +538,11 @@ class Evaluator:
             # and `build_report` also hold locked rows and rates, and are not counted;
             # the unlock audit, not this counter, is the record that locked data was
             # reachable.
-            self.locked_reads = getattr(self, "locked_reads", 0) + 1
+            self.locked_reads += 1
         if partition in config.REALTIME_PARTITIONS:
             # Null labels replace labels in `self.frame` only; the 2026 tables would
             # hand a null evaluator the real outcomes.
-            if getattr(self, "null_replicate", None) is not None:
+            if self.null_replicate is not None:
                 raise ValueError("null labels exist only for the historical partitions")
             # The same gate as final_scoring.check_ready, repeated where every read
             # passes, so no path reaches 2026 rows before the freeze and 2 December.
