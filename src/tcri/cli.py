@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from tcri import capture, config, dataset, identity, realtime, sandbox, scripted_search, shipsrii
+from tcri import capture, config, dataset, identity, provenance, realtime, sandbox, scripted_search, shipsrii
 from tcri import agent_loop as loop_module
 from tcri.evaluator import Evaluator
 
@@ -81,8 +81,19 @@ def _workdir(args: argparse.Namespace, arm: str) -> Path:
 
 
 def cmd_scripted_search(args: argparse.Namespace) -> None:
+    workdir = _workdir(args, "scripted")
+    # Before the manifest, so a refused restart leaves the workdir untouched.
+    scripted_search.refuse_unless_resuming(workdir / "scripted_search.jsonl", args.resume)
+    workdir.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "null_replicate": args.null_replicate, "budget": args.budget, "resume": args.resume,
+        **provenance.code_version(),
+        "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    with (workdir / "manifests.jsonl").open("a") as handle:
+        handle.write(json.dumps(manifest, sort_keys=True) + "\n")
     results = scripted_search.run(
-        budget=args.budget, workdir=_workdir(args, "scripted"), patience=args.patience,
+        budget=args.budget, workdir=workdir, patience=args.patience,
         evaluator=Evaluator(null_replicate=args.null_replicate), isolation="docker", resume=args.resume,
     )
     scored = [item for item in results if item.score is not None]
@@ -107,6 +118,7 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
         "resume": args.resume,
         "sandbox": sandbox.describe(),
         "contract_sha256": hashlib.sha256(backend.contract.encode()).hexdigest(),
+        **provenance.code_version(),
         "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     manifests = loop_module.read_log(workdir / "manifests.jsonl")

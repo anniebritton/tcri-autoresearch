@@ -237,3 +237,13 @@ def test_floor_requires_every_seed_to_clear_target_by_two_mc_se():
     marginal = table({5: 0.02, 10: 0.0095, 20: 0.011, 40: 0.0097, 60: 0.007})  # within 2 SE of target
     assert floor_simulation.floor([clear, marginal]) == 60
     assert floor_simulation.floor([table({5: 0.5})]) is None
+
+
+def test_floor_is_unchanged_when_the_tables_are_reloaded_from_json():
+    """JSON turns grid keys into strings; text order would put 100 before 45."""
+    import json
+
+    widths = {45: 0.02, 100: 0.008, 150: 0.008}
+    table = {k: {"mean_half_width": w, "mc_se": 0.0} for k, w in widths.items()}
+    reloaded = json.loads(json.dumps(table))
+    assert floor_simulation.floor([table]) == floor_simulation.floor([reloaded]) == 100

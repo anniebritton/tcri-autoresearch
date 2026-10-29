@@ -611,7 +611,7 @@ def shipsrii_subset(rii: dict, y, clusters, basins, seasons) -> dict:
         "cross_basin_cases": {
             "n_cases": len(rii["cross_basin_cases"]),
             "n_in_matched_subset": sum(case["usable"] for case in rii["cross_basin_cases"]),
-            "stratum": "undecided; counted under the case basin per basin, and in the pooled result",
+            "stratum": "the case basin, which is the basin the centre is in (identity.BASIN_CHANGES); counted per basin and in the pooled result",
             "cases": rii["cross_basin_cases"],
         },
     }

@@ -1,7 +1,8 @@
 # Decision Log
 
-This log records design choices that the study lead questioned, pushed back on, or reversed, so that reviewers and
-co-authors can see where the protocol was contested and what they may want to check for themselves.
+This log records every protocol decision made by the study lead, including design choices the study lead
+questioned, pushed back on, or reversed, so that reviewers and co-authors can see how each rule was reached, where it
+was contested, and what they may want to check for themselves.
 The protocol remains the authoritative statement of each current rule; an entry here explains how the rule came to
 be and what it leaves open.
 
@@ -118,3 +119,565 @@ Each was corrected before this entry was recorded.
   the stub is close to the reference but not identical to it.
 * Of the sources above, only ERA, the AI Scientist, and MLE-STAR are peer-reviewed publications; He et al. is
   accepted but not yet published, and the remainder are preprints, a white paper, or a repository.
+
+## 2026-10-27: Null-Label Grouping
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026, before any locked-partition outcome was read.
+Recorded in the protocol under Decisions Of 2026-10-27; this closes protocol open decision 1.
+
+**Raised by.** The freeze-decision review of 26 October 2026, which asked whether each open item required a decision
+and whether its current form was more elaborate than the study required.
+
+**Question.**
+The null-label control repeats the full agent loop on outcome labels that have been reassigned between cyclones, so
+that the reassigned labels are independent of the predictors apart from each basin's event frequency; a selected
+model that then shows skill on the reassigned locked-test labels is a false claim.
+Labels are reassigned only between cyclones in the same group (stratum).
+Two grouping variables, a cyclone's event-count class and its initial-intensity class, had been removed on
+15 October 2026 because the candidate predictors could partly predict them.
+The question was whether to confirm that removal and whether the remaining grouping variables (basin, era before or
+from 2001, and cyclone-length class) were all necessary.
+
+**Evidence consulted.**
+The evidence was computed from the fitting (1982-2015) and validation (2016-2020) partitions only.
+
+* A fixed gradient-boosting classifier fitted to reassigned fitting-partition labels and evaluated on reassigned
+  validation-partition labels, with twenty reassignments per grouping scheme, showed the same discrimination (area
+  under the ROC curve at the no-skill value of 0.5) under basin alone, basin with era, and the full current scheme.
+  Adding the event-count class raised the area under the curve well above 0.5, confirming the reason for its removal.
+* The event frequency in the fitting partition differed only slightly between the two eras, and every validation and
+  locked-test cyclone falls in the later era, so the era grouping affected the fitting partition alone.
+* Because cyclones differ in length, nearly every cyclone received a label sequence assembled from parts of two or
+  more donor cyclones under every scheme, so the cyclone-length grouping did not keep each cyclone's sequence intact,
+  contrary to the statement in `src/tcri/nulls.py`.
+* Winkler et al. (2014, NeuroImage 92, p. 386) state that exchangeable blocks "must be of the same size"; cyclones are
+  not, so any choice of grouping meets that condition only approximately.
+
+The measured values are kept outside the repository with the write-up material, in line with the rule that
+documents here hold rules and reasons rather than measurements.
+
+**Decision.**
+Outcome labels are reassigned as contiguous, time-ordered sequences between cyclones of the same basin only.
+Basin is required because the base-rate reference is estimated separately for each basin: exchanging labels between
+basins would give each basin the other's event frequency, and a candidate could then outperform the reference by
+predicting basin alone.
+Event-count and initial-intensity classes remain excluded, and era and cyclone-length classes are removed.
+
+**Alternatives rejected.**
+
+* Keep the current grouping (basin, era, cyclone length): equally null in effect, but it rests on two justifications
+  the data do not support.
+* Basin with era: defensible, but era has no effect outside the fitting partition.
+
+**Files changed.**
+`src/tcri/nulls.py` (grouping, the length cut points and merge rule removed, docstring corrected),
+`src/tcri/evaluator.py`, `tests/test_nulls.py`, `docs/protocol.md`, `docs/safeguards.md`, and
+`docs/methods-basis.md`.
+
+**Heads-up for reviewers.**
+
+* Twenty reassignments estimate a false-claim rate coarsely: zero false claims in twenty is consistent with a rate of
+  about one in six (exact 95 percent upper bound 0.17), which the report must state.
+* Most reassigned cyclones receive label sequences joined from two donor cyclones, so serial structure is preserved
+  only within each part; this applies to any grouping and should be stated as a property of the control.
+
+## 2026-10-27: Prospective Floors
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026, before any 2026 outcome was read.
+Recorded in the protocol under Decisions Of 2026-10-27; this closes protocol open decision 2.
+
+**Question.**
+The prospective test scores the frozen models on 2026 cyclones whose genesis follows the protocol freeze.
+A claim of skill requires a sample large enough for the 95 percent cyclone-cluster interval on the paired Brier-score
+difference to be informative, so the protocol sets two separate floors, both of which must be met: at least 70 RI
+events (forecast cases, of which one cyclone can contribute several) and at least 45 cyclones (every eligible cyclone
+in the sample, because the interval resamples whole cyclones).
+The question was whether to approve these values, which the fitting-period subsampling simulation produced, and
+which source to cite for the cyclone floor.
+
+**Evidence consulted.**
+
+* The simulation (`tcri floor-simulation`), rerun with its full settings on 26 October 2026, reproduced both floors.
+* In the fitting and validation partitions, cyclones first observed between 1 and 29 November produced far fewer
+  RI events in every season than the event floor requires, so the prospective test is expected to report counts
+  and data-quality checks only, as the protocol already anticipates.
+* Cameron, Gelbach & Miller (2008), the source previously cited, does not set a minimum number of clusters.
+  Cameron & Miller (2015, J. Hum. Resour. 50, 317-372) state that "'few' may range from less than 20 to less than 50
+  clusters in the balanced case"; 45 lies within that range.
+
+**Decision.**
+The floors of 70 RI events and 45 cyclones are approved.
+The citation for the cyclone floor is Cameron & Miller (2015), and the protocol states that the value of 45 was
+derived from the simulation rather than taken from that paper.
+
+**Alternatives rejected.**
+
+* Remove the floors and declare the prospective test descriptive: equally defensible in outcome, but it discards a
+  rule that is already preregistered and documented.
+* A looser interval target, which gives smaller floors (`tcri floor-simulation` reports the floors at each target):
+  it would not change the expected 2026 outcome.
+
+**Files changed.**
+`docs/protocol.md`, `docs/methods-basis.md`, and the docstring of `src/tcri/floor_simulation.py`.
+
+**Heads-up for reviewers.**
+
+* The floors depend on the 0.01 interval target; a tighter target raises both floors and a looser one lowers them.
+* The simulation draws whole fitting-period seasons, so a sample of late-season cyclones from one basin, as 2026 is
+  likely to provide, may need more events than the floor for the same interval width.
+
+## 2026-10-27: Unlock Audit Entries
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026; this closes protocol open decision 5.
+
+**Question.**
+Locked-partition data can be read only through an unlock, which appends a dated entry with a stated reason to the
+unlock audit log (`~/.tcri/unlock-audit.jsonl`), and the first scoring on the locked test partition is refused until
+the final-scoring ledger accounts for every entry.
+Two entries dated 15 October 2026 recorded only the reason `test`.
+
+**Evidence consulted.**
+The study lead confirmed that both entries came from her own runs of an early version of
+`tests/test_final_scoring.py`, which unlocked a synthetic evaluator operating on a generated case table without
+redirecting the audit path.
+Final-scoring outputs do not exist from that period, and the tests now redirect the audit path for every test.
+
+**Decision.**
+Both entries were reconciled on 27 October 2026 with `tcri reconcile-audit`, which appends an `audit_reconciled`
+event with the stated reason to the final-scoring ledger and leaves the audit log unchanged.
+The entries were not removed, because the audit log is append-only by design.
+
+**Alternatives rejected.**
+
+* Deleting the two entries: this would remove the record that the unlock occurred and break the rule that the audit
+  log is append-only.
+
+**Files changed.**
+`docs/protocol.md` and `docs/safeguards.md`; the ledger outside the repository received two `audit_reconciled`
+events.
+
+**Heads-up for reviewers.**
+
+* The reconciliation rests on the study lead's statement; the code supports it but cannot prove that a real locked
+  partition was not read during those test runs.
+
+## 2026-10-27: Agent Starting File Approved
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026; this closes protocol open decision 7 and
+confirms the choice drafted in [2026-10-26: Agent Starting File](#2026-10-26-agent-starting-file).
+
+**Decision.**
+Every agent run starts from `candidates/start.py`, a file that meets the `fit`/`predict` contract and assigns every
+forecast case the fitting-partition (1982-2015) RI event frequency, so that the agent specifies the entire model.
+The frozen baseline (`candidates/baseline.py`) remains the reference in the primary estimand and is not provided to
+the agent.
+The study lead had approved this method in the discussion of 26 October 2026; this entry records the formal
+confirmation.
+
+**Possible follow-up.**
+If time allows, or if the agent runs show unexpected behaviour (for instance, selected models that closely resemble
+the frozen baseline), a second set of runs starting from the frozen baseline may be added to compare the two starting
+points.
+Such runs would be a dated, registered amendment made before any locked-partition scoring, and the minimal starting
+file remains the primary configuration.
+
+**Files changed.**
+`docs/protocol.md`.
+
+## 2026-10-27: Cyclones That Cross Basins
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026, before any locked-partition outcome was read.
+This closes protocol open decisions 3 and 4.
+
+**Question.**
+When a tropical cyclone crosses Central America from the Atlantic into the eastern Pacific, NHC can issue a second
+ATCF identifier, and the SHIPS developmental files then contain the cyclone in both the Atlantic and the
+eastern-Pacific file for several days, so one initialization time appears twice.
+Five cyclones are affected in the developmental record: Joan/Miriam (1988), Gert (1993), Otto (2016), Bonnie (2022),
+and Julia (2022).
+The evaluator kept one record per initialization by preferring, in order, the record with a best-track fix 24 hours
+later, the record with more non-missing predictors, and the Atlantic record.
+The retained record sets which basin's climatological reference the case is compared against, the value of the
+`basin_is_al` predictor, the stratum in which the case is reported against SHIPS-RII, and in some cases the values of
+the ocean predictors.
+Decision 4 asked whether to keep that procedure; decision 3 asked which basin the Bonnie (2022) cases matched to
+eastern-Pacific SHIPS-RII forecasts should be reported under.
+
+**Evidence consulted.**
+
+* Under the previous procedure, the Atlantic tie-break assigned all but one of Bonnie's eligible eastern-Pacific
+  cases (locked test partition) to the Atlantic, and the predictor-count step assigned the remaining case to the
+  eastern Pacific only because that record had one more non-missing predictor; Otto's eastern-Pacific cases on
+  25 November 2016 (validation partition) were also assigned to the Atlantic.
+  The affected cases are listed by `tcri prepare`, whose deduplication report counts the duplicated records.
+* The IBTrACS version 4 technical documentation (NOAA NCEI; not peer reviewed) defines the `BASIN` field as the
+  "Basin of the current storm position" (p. 15), states that "A storm is said to change basins only if it emerges over
+  the opposite ocean" (p. 23), and warns that its basin files "should not be combined since some storms will be in
+  both files" (p. 11).
+* NHC's annual forecast verification reports verify each identifier separately, for instance in separate tables for
+  `AL022022` and `EP042022` Bonnie (Cangialosi 2023, the report for the 2022 season, pp. 27 and 39) and for `AL162016` and `EP222016` Otto
+  (Cangialosi 2017, the report for the 2016 season, pp. 29 and 41), so each forecast is counted in the basin of the identifier under which it was
+  issued.
+* For every eligible duplicated case, the IBTrACS per-fix basin, the identifier under which NHC issued advisories, and
+  the side of the Central American divide on which the centre lay agree.
+  The single disagreement found, Julia at 18 UTC on 9 October 2022, is an ineligible case with the centre over
+  Nicaragua.
+* The SHIPS, LGEM, and RI model papers that were read in full build separate Atlantic and eastern-Pacific samples
+  from the SHIPS developmental database without describing how crossing cyclones are handled: DeMaria et al. (2005),
+  DeMaria (2009), Kaplan et al. (2010, 2015), Rozoff et al. (2015), and Su et al. (2020); the CIRA SHIPS predictor-file
+  documentation is also silent.
+  Kaplan et al. (2010) do assign the 140-160 degrees W strip to the eastern Pacific by geography rather than by the
+  operational centre.
+* Two storm-level counter-examples exist: the HURDAT2 northeast and north-central Pacific format assigns a cyclone's
+  basin by where it formed (Landsea 2022), and NHC's tropical cyclone reports for Bonnie and Julia (2022) compare
+  official forecast errors with the climatology of the basin in which most of the storm's forecasts were issued.
+* Sources that could not be read in full, because the publisher refused automated download, are not relied on:
+  Kaplan & DeMaria (2003), Rozoff & Kossin (2011), Knapp et al. (2010), DeMaria & Kaplan (1999), and the DTOPS and RI
+  consensus papers.
+  The full list of sources reviewed is in [`references.md`](references.md).
+
+**Decision.**
+A duplicated record is resolved first by keeping the record with a best-track fix 24 hours later, and second by
+keeping the record for the basin in which the cyclone centre lay at the initialization time, taken from the per-fix
+IBTrACS `BASIN` field.
+The five basin-change times are recorded in `tcri.identity.BASIN_CHANGES`, and a duplicated pair missing from that
+table is refused rather than resolved by default.
+Bonnie's eastern-Pacific cases are therefore eastern-Pacific cases for the climatological reference, `basin_is_al`,
+and the SHIPS-RII comparison, which settles decision 3.
+The change affects Bonnie's eligible eastern-Pacific cases in the locked test partition and Otto's eastern-Pacific
+cases in the validation partition; Julia, Gert, and Joan/Miriam are unchanged.
+
+**Alternatives rejected.**
+
+* Keep the previous procedure: it assigned eastern-Pacific cases far west of Central America to the Atlantic, and
+  its second step depended on the number of non-missing predictors.
+* Assign each crossing cyclone a single basin for all its cases, by genesis basin (as HURDAT2 does) or by the
+  majority of its forecasts (as NHC's tropical cyclone reports do): both are storm-level conventions, whereas the
+  study's reference and predictors are defined per forecast case.
+* Remove the duplicated cases: this would discard every eligible duplicated case to avoid a choice the documentation
+  settles.
+
+**Files changed.**
+`src/tcri/identity.py` (`BASIN_CHANGES` and the deduplication rule), `src/tcri/shipsrii.py` and
+`src/tcri/final_scoring.py` (documentation of the cross-basin stratum), `tests/test_boundary.py`,
+`docs/protocol.md`, `docs/methods-basis.md`, and `docs/safeguards.md`.
+
+**Heads-up for reviewers.**
+
+* The first step keeps the record with a best-track fix 24 hours later, which uses information from after the
+  initialization time; the two records of a duplicated case carry the same label, so this step changes which
+  identifier is retained but never the outcome.
+* For Joan/Miriam the IBTrACS basin changes at 06 UTC on 23 October 1988, six hours before NHC's eastern-Pacific
+  identifier begins; at that time the first step already keeps the eastern-Pacific record.
+* Two of the affected cases are in the validation partition, which supplies the agent's feedback, so this decision
+  precedes any agent run.
+
+## 2026-10-27: Prospective Boundary at the Agent Model's Training Cutoff
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026.
+
+**Question.**
+The prospective test previously included only cyclones whose genesis followed the protocol freeze.
+With the freeze planned for 1 November 2026 and the last eligible initialization at 18 UTC on 29 November, that
+window would contain at most a few cyclones.
+The question was what the prospective test is meant to guarantee, and therefore where its boundary should lie.
+
+**Reasoning.**
+The study lead's position is that the prospective test exists to evaluate the selected models on storms that the
+agent could not have learned about.
+An AI agent's training-data cutoff states exactly what the agent can have learned, so storms forming after that cutoff
+are unknown to the agent regardless of when the protocol is frozen.
+This is a property that cannot be established for human analysts, whose prior exposure is not recorded, and it is part
+of what makes agent-run research a useful setting for testing out-of-sample performance.
+The agent's model, `claude-opus-5-5`, has a published training-data cutoff and reliable knowledge cutoff of June 2026
+(Anthropic 2026, the Claude Opus 5.5 model overview); the boundary uses the training-data cutoff, which is the later
+of the two whenever they differ.
+The study lead considers the remaining limitation, that the investigators followed the 2026 season before the
+protocol was frozen, to be common to observational research, and it is stated rather than designed around.
+
+**Decision.**
+A 2026 cyclone is prospective if its genesis (the first working-best-track fix of any of its identifiers, including
+a linked invest) follows 00 UTC on 1 July 2026, the end of the agent model's training-data cutoff month.
+The boundary is `config.PROSPECTIVE_BOUNDARY_UTC`, recorded in every 2026 build, and it moves only if the agent model
+changes.
+The protocol freeze (`config.PROSPECTIVE_FREEZE_UTC`) is unchanged in role: it must be set before any 2026 case is
+scored, and 2026 cases are not scored before 2 December 2026.
+
+**Alternatives rejected.**
+
+* Genesis after the protocol freeze: guarantees that the investigators' rules preceded the storms, but leaves a window
+  of a few weeks at the end of the season.
+* Genesis after the agent model's release date: later than the training cutoff and therefore more conservative, but it
+  removes storms the agent cannot know about without improving the guarantee about the agent.
+
+**Files changed.**
+`src/tcri/config.py`, `src/tcri/realtime.py`, `tests/test_realtime.py`, `docs/protocol.md`, and `AGENTS.md`.
+
+**Heads-up for reviewers.**
+
+* A training-data cutoff is a statement by the model provider, not a hard boundary: material published shortly before
+  the cutoff may be sparsely represented, and isolated later material cannot be ruled out from outside.
+  The agent receives neither case identifiers nor calendar years (day of year is a predictor), so it could not
+  link a case to a particular storm even if knowledge of that storm existed.
+* The investigators followed the 2026 season before the freeze.
+  Their protocol decisions do not depend on 2026 outcomes, and 2026 outcomes and scores were not computed before
+  the freeze; a build on 15 October 2026 did compute 2026 eligibility counts.
+  The prospective test therefore establishes that the agent's model was not trained on the prospective storms; it
+  does not establish that the investigators had not seen them.
+* A window from July through November covers the peak of the season, so the prospective floors (70 RI events and 45
+  cyclones) may be met in 2026, which the floors decision of the same day did not anticipate.
+
+## 2026-10-27: Predictor Questions Resolved by the Documentation
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026; this closes items 2, 3, and 4 of the protocol's
+list of predictor questions for review.
+
+**Questions and decisions.**
+
+* **The `X*` rows.**
+  The protocol described thirteen `X*` rows as undocumented.
+  The CIRA SHIPS predictor-file documentation defines them as a range ("XNST-XO20: Climatological values of the NCODA
+  variables"), so they are climatological values rather than observations of the storm environment.
+  Those that do not appear in the real-time files remain excluded, because a model that uses them could not be applied
+  to 2026 cases, and the protocol now gives that reason.
+  Applying the same reason consistently also excludes `XO20`, which is in the same documented range, is absent from the
+  real-time files, and had been available to candidate models; the agent's predictor list therefore loses
+  `XO20_h+000`.
+  `XDST`, `XNST`, and `XOHC` are also climatological but appear in the real-time files and remain available.
+* **`NAGE` and `OAGE`.**
+  The protocol described these rows as analysis-age metadata that might reveal the period of a case.
+  The CIRA documentation defines `OAGE` as "the amount of time the area within 100 km of the storm center has been
+  occupied by the storm along its track", and `NAGE` as the same quantity weighted by maximum wind, so both describe
+  the cyclone's own history over the ocean.
+  Neither row is correlated with the year of the case in the fitting and validation partitions.
+  Both remain available to candidate models.
+* **`MTPW`.**
+  The packed `MTPW` row repeats the values of the `PW01`-`PW21` rows at t=0 exactly, so its exclusion removes no
+  information.
+* **Basin and day of year.**
+  Both are established in SHIPS practice: SHIPS-RII uses a separate model for each basin (Kaplan et al. 2010), and the
+  SHIPS intensity model uses the day of year relative to the climatological peak of the season (DeMaria et al. 2005).
+  Both remain exposed.
+
+The correlations and the `MTPW` comparison were computed for the freeze-decision review from the fitting and
+validation partitions; the values are kept with the write-up material outside the repository.
+
+**Files changed.**
+`src/tcri/allowlist.py` (the excluded rows renamed `CLIMATOLOGY_ROWS_ABSENT_IN_REALTIME`, with `XO20` added),
+`tests/test_boundary.py`, `docs/protocol.md`, and `docs/agent-inputs.md` (the predictor list).
+
+**Heads-up for reviewers.**
+
+* Removing `XO20` changes the inputs available to the agent, which is acceptable only because agent study runs have
+  not started.
+
+## 2026-10-27: Land Rule Window
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026; this closes the window part of item 5 of the
+protocol's list of predictor and case-rule questions for review, and the choice of land mask remains open.
+
+**Raised by.** Annie Britton, study lead, during the freeze-decision review.
+
+**Question.**
+The land rule cites Kaplan & DeMaria (2003) for its one-hour tolerance, but Kaplan & DeMaria (2003) test for land over
+a window from 12 hours before initialization to 24 hours after, and the protocol's window starts at initialization.
+The study lead asked why the study does not follow the cited source in full, since a reviewer could ask the same
+question.
+
+**Evidence consulted.**
+Kaplan & DeMaria (2003) define over-water cases as those over land for no more than one hour from t-12 h to t+24 h,
+and also require the system to remain tropical through t+24 h.
+The SHIPS-RII development sample follows these over-water criteria (Kaplan et al. 2010).
+The longer window was implemented on a scratch copy and its effect on the eligible fitting and validation cases was
+counted; outcomes on the locked test partition (2021-2023) and the 2026 season were not read.
+The cases it would remove are those initialized within 12 hours after the center left land, such as systems
+re-emerging over the Bay of Campeche after crossing the Yucatan Peninsula.
+
+**Decision.**
+Keep the window from initialization to t+24 h and adopt only the one-hour tolerance of Kaplan & DeMaria (2003), to
+keep the case sample as large as possible.
+The protocol states that the tolerance is adopted and the window is not, and why.
+The stage condition of Kaplan & DeMaria (2003) remains omitted because it conditions the population on the outcome.
+
+**Alternatives rejected.**
+The window from t-12 h, which uses only positions known at forecast time and would make the population closer to the
+SHIPS-RII development sample, but removes the post-landfall cases.
+
+**Files changed.**
+`docs/protocol.md` and `docs/methods-basis.md`; the code in `src/tcri/landmask.py` is unchanged.
+
+**Heads-up for reviewers.**
+
+* The population differs from the SHIPS-RII development sample in the cases initialized shortly after landfall, which
+  matters only for the SHIPS-RII comparison on the matched subset.
+* Rerunning `tcri prepare` with the window of `src/tcri/landmask.py` started at t-12 h reproduces the number of cases
+  the alternative would remove.
+
+## 2026-10-27: Infrared and Prior-Intensity Predictors
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026; this closes item 1 of the protocol's list of
+predictor and case-rule questions for review.
+
+**Raised by.** Annie Britton, study lead, during the freeze-decision review.
+
+**Question.**
+The provisional allowlist excluded every packed record of the SHIPS developmental files, including the GOES infrared
+records, and excluded the intensity change over the 12 hours before initialization, because that change is stored in
+rows (`DELV`, `INCV`) whose later slots hold the outcome.
+The freeze-decision packet recommended keeping both excluded.
+The study lead asked why the agent should not decide whether these predictors are relevant, as it does for the rest of
+feature engineering.
+
+**Reasoning.**
+Two questions are separate.
+Whether a value may be given to candidate code at all depends on whether it is known at initialization and has the same
+definition in the developmental and the real-time files; the evaluator owns this question, because the agent sees
+feature names only and the Ladder would release an improved score for a value measured after initialization.
+Whether an admissible value is useful is a feature-engineering question and is left to the agent.
+The exclusions were made on the first question, not the second, so each record was checked against the documentation.
+
+**Evidence consulted.**
+The CIRA SHIPS predictor-file documentation (last updated 2 October 2023; the copy retrieved on 2026-10-27 is
+byte-identical to the copy pinned in `data/format-docs/`) was reread in full.
+The developmental files were checked for the 1982-2020 seasons, reading only the -12, -6, and 0 h slots of `VMAX`,
+`DELV`, and `INCV`, and the 2026 real-time `lsdiag` files in the capture were checked for infrared image times only;
+outcome values were not read.
+
+* **Prior intensity.** The document defines `DELV` as "Intensity change (kt) -12 to 0, -6 to 0, 0 to 0, 0 to 6, ..."
+  and `INCV` as "Intensity change (kt) -18 to -12, -12 to -6, ...".
+  In the developmental files the -12 h slot of `DELV` equals the 0 h minus the -12 h value of `VMAX` wherever all
+  three are present, and is set to missing when the storm crossed land in the interval.
+  The real-time `lsdiag` files carry no `VMAX` or `INCV` row and leave the -12 and -6 h slots of `DELV` blank.
+* **`IR00`.** Position 1 is "Time (hhmm) of the GOES image, relative to this case".
+  The developmental image time is frequently after initialization, by less than one hour; the real-time image time is
+  at or before initialization in nearly every file.
+* **`IRM1` and `IRM3`.** Documented as the same record "at 1.5 hours before initial time" and "three hours before
+  initial time"; every image time precedes initialization in both the developmental and the real-time files.
+  Positions 2-17 are defined with units, and the real-time records use the same 20-position layout.
+* **Positions 18-20, `IRXX`, and the principal-component rows.** The document describes positions 18-20 only as
+  "Variables need for storm size estimation", `IRXX` as generated "from other predictors (not satellite data)"
+  without naming them, and `PC00`, `PCM1`, and `PCM3` as "Principal components and related variables from IR imagery"
+  without the number, order, or scaling of the components.
+
+**Decision.**
+
+* Expose the best-track maximum winds 6 and 12 hours before initialization (`intensity_6h_before_kt`,
+  `intensity_12h_before_kt`), from the same best-track source as `init_intensity_kt`, rather than a precomputed
+  12-hour change; the agent can form the change if it is useful.
+* Admit positions 2-17 of `IRM1` and `IRM3`, withheld for a case unless the record's image time is present and at or
+  before initialization.
+* Keep `IR00`, positions 1 and 18-20, `IRXX`, and the principal-component rows excluded, each for the reason above.
+  `IRM1` carries the same quantities from an image about 1.5 hours earlier than `IR00`.
+
+**Alternatives rejected.**
+Keeping both groups excluded (the packet's recommendation), which treats an admissibility question as a relevance
+question.
+Admitting `IR00` on the grounds that an image taken less than one hour after the synoptic time is available before an
+advisory is issued, which would relax the rule that a predictor is known at initialization and would leave the
+historical and real-time records with different timing.
+
+**Files changed.**
+`src/tcri/allowlist.py`, `src/tcri/cases.py` (`withhold_unverified_images`, the two derived fields),
+`src/tcri/dataset.py` (the prior-intensity join and its provenance check), `src/tcri/parse/dev_ships.py` (packed
+positions numbered from the t=0 slot as in the CIRA document), `src/tcri/realtime.py` (the 2026 build check also refuses a build that lacks a current derived field or image time),
+`tests/test_boundary.py`,
+`tests/test_realtime.py`, the synthetic real-time fixture, `docs/protocol.md`, and `docs/agent-inputs.md` (the
+feature list).
+
+**Heads-up for reviewers.**
+
+* The comparison with SHIPS-RII becomes more direct, because SHIPS-RII uses infrared cloud-top predictors and the
+  previous 12-hour intensity change (Kaplan et al. 2010), but SHIPS-RII also averages environmental predictors over
+  t=0 to t+24 h from forecast fields, which the allowlist still forbids.
+* The admitted records also differ in image timing, though every image precedes initialization: the developmental
+  `IRM1` image is sometimes close to 3 hours before initialization and the developmental `IRM3` image is often closer
+  to 2.75 hours, while the real-time images are close to 1.5 and 3 hours before.
+* The infrared records are missing for a larger share of cases before 1995, and the CIRA document does not state how
+  the 1983-1994 records were produced; this affects the fitting partition only.
+* Prior intensity in the developmental cases comes from the HURDAT2 final best track and in the 2026 cases from the
+  working b-deck best track, the same difference in provenance that already applies to `init_intensity_kt`; the two
+  tracks may also differ in whether fixes before genesis are present.
+* Adding predictors changes the inputs available to the agent, the scripted arm, and the frozen baseline, which fits
+  every candidate-visible feature; this is acceptable only because study runs have not started and the baseline has
+  not been scored on the locked test partition (2021-2023).
+
+## 2026-10-27: Technical Safeguards
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026, from items E1-E3 of the freeze-decision review.
+
+**Questions and decisions.**
+
+* **A separate evaluator computer (E1): dropped.**
+  The protocol required the evaluator to run on a computer that does not store the locked-partition data.
+  Each agent session runs in a container that cannot reach this computer's file system, so the remaining risk is
+  access by the investigators, which the unlock audit and the final-scoring ledger record and restrict.
+  A second computer would add effort without making the results more defensible, so the requirement is removed and
+  the locked rows remaining on the evaluator computer is stated as a limitation in `safeguards.md`.
+* **Code version in each run's record (E2): adopted.**
+  Each run manifest (`manifests.jsonl` in the run's workdir, for the agent arm and the scripted arm) now records
+  the Git commit of the study code and whether the working tree had uncommitted changes (`provenance.code_version`),
+  in addition to the AI model, task contract, container images, egress policy, and limits it already recorded.
+* **Two minor container weaknesses (E3): described, not corrected.**
+  The SSH port of the virtual machine that hosts the containers is reachable from the agent's network, but
+  connecting requires a key the container does not hold, and the session audit rejects any `ssh` command.
+  An outage at the model provider makes a session wait for its full time limit, and three consecutive failed sessions
+  end the run.
+  Neither affects a result, and both are listed in `safeguards.md`.
+
+**Files changed.**
+`src/tcri/provenance.py`, `src/tcri/cli.py`, `tests/test_run_logs.py`, `docs/protocol.md`, and `docs/safeguards.md`.
+
+**Heads-up for reviewers.**
+
+* The investigators could read locked rows on the evaluator computer without the code's unlock; the audit and
+  ledger make an unlock through the code detectable, not a direct read of the files.
+
+## 2026-10-27: Values the 2026 Files Never Supply, and the Land Mask
+
+**Status.** Decided by Annie Britton, study lead, on 27 October 2026; this applies the rule adopted earlier the same
+day for the `X*` rows (Predictor Questions Resolved by the Documentation) consistently, reverses the decision in that
+entry to keep `NAGE` and `OAGE`, and closes item 5 of the protocol's list of predictor and case-rule questions.
+
+**Question.**
+Building the per-field predictor table showed that several exposed features are never supplied by the 2026 real-time
+`lsdiag` files.
+The `X*` rows absent from the real-time files had been excluded because a model that uses them could not be applied
+to 2026 cases, while these features had been kept with the gap stated as a limitation, so one rule was applied two
+ways.
+
+**Evidence consulted.**
+Every retained 2026 real-time `lsdiag` file in the capture was parsed, and the presence of each exposed row and its
+values at t=0, -6, and -12 h were tallied; outcome values were not read.
+
+* Every -6 and -12 h slot of the developmental rows that carry lags (`CD20`, `CD26`, `COHC`, `CSST`, `DSST`, `DSTA`,
+  `NAGE`, `OAGE`, `RSST`) is blank or missing in the real-time files.
+* `NAGE` and `OAGE` do not appear in any real-time file.
+* `RSST` appears in every real-time file with every value missing (9999).
+  It is computed from weekly Reynolds analyses whose recorded age in the developmental files is 0-6 days, and the
+  CIRA predictor document does not state whether a week's averaging window ends before the case date.
+
+**Decision.**
+Exclude every -6 and -12 h value, `NAGE`, `OAGE`, and `RSST`, by the same rule as the `X*` rows.
+The t=0 values of the lagged rows remain, and `DSST`, from daily analyses, remains for sea-surface temperature.
+For the land rule, keep the Natural Earth 1:10m land mask: the study lead judged that the choice between the 1:10m and
+1:50m masks does not matter for the study, and 1:10m is the more detailed and is already implemented.
+Natural Earth data are in the public domain ("All versions of Natural Earth raster + vector map data found on this
+website are in the public domain"; naturalearthdata.com, terms of use), so the mask carries no license
+restriction.
+
+**Alternatives rejected.**
+Returning the `X*` rows to the allowlist and stating every real-time gap as a limitation, which would leave a selected
+model free to rely on inputs that are missing for every 2026 case and mix that gap into the 2026 comparison.
+
+**Files changed.**
+`src/tcri/allowlist.py` (`ALLOWED_LEADS`, `ROWS_MISSING_IN_REALTIME`), `tests/test_boundary.py`,
+`tests/test_realtime.py`, `tests/test_temporal_validity.py`, `docs/protocol.md`, `docs/agent-inputs.md`,
+`data/dictionaries/predictor-table.csv`, and `AGENTS.md`.
+
+**Heads-up for reviewers.**
+
+* The exclusion removes information available historically: the track-history rows `NAGE` and `OAGE`, and the
+  6- and 12-hour history of slowly varying ocean and climatology fields.
+* Adding or removing predictors changes the frozen baseline's inputs too, because it fits every candidate-visible
+  feature; study runs have not started.
+

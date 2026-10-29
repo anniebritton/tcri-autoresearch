@@ -1,52 +1,48 @@
 """Constrained null labels for the null-label control.
 
-A null replicate replaces the real 30 kt labels with labels that keep the study's
-label structure but carry no relationship to the predictors, so any locked-test gain a
-search finds against them is a false claim (Freedman 1983; Ojala & Garriga 2010).
+A null replicate replaces the observed 30 kt labels with labels reassigned between
+cyclones, so that the reassigned labels are independent of the predictors apart from each
+basin's event rate. A selected candidate that shows skill against the
+per-basin base-rate reference on null locked-test labels is therefore a false claim
+(Freedman 1983; Ojala & Garriga 2010).
 
-**Exchangeability blocks** (Winkler et al. 2014). Consecutive cases from one cyclone
-share most of their outcome window, so cases are not exchangeable and are never
-permuted individually. The block is the physical cyclone: its eligible cases in time
-order, within one partition. Blocks are exchangeable only with other blocks in the
-same stratum, and the permutation is a whole-block permutation of label sequences.
+**Unit of reassignment.** Consecutive cases from one cyclone share most of their
+outcome window, so cases are not exchangeable and are never permuted individually.
+Labels move as contiguous, time-ordered sequences taken from donor cyclones of the same
+basin, within one partition, following the exchangeability-block idea of Winkler et al.
+(2014). Because cyclones differ in length, a recipient usually receives parts of two or
+more donor sequences rather than one donor's whole sequence (see below).
 
-**Strata.** Each cyclone is described by three attributes:
+**Strata: basin only.** Blocks are exchanged only between cyclones of the same basin,
+taken as the basin of each cyclone's first eligible case. A stratifier is admissible
+only if the reference already conditions on it or candidate features cannot predict
+it; basin passes the first test, because the base-rate reference is estimated per
+basin. Exchanging labels across basins would give each basin the other's event rate,
+and a candidate could then beat the per-basin reference by predicting basin alone.
 
-* basin of its first eligible case;
-* season group: before or from `config.MODERN_ERA_START`, the year CIRA's
-  developmental analyses switch from CFSR to operational GFS; and
-* sequence length class: number of eligible cases, cut at the quartiles of the
-  fitting and validation cyclones' lengths.
+Season group and sequence-length class were used until 2026-10-27 and dropped by the
+study lead's decision (docs/decision-log.md): event frequencies differed little between
+their classes, a fixed
+gradient-boosted model fitted on null fitting labels scored the same validation AUC
+with or without them, and length class did not keep blocks whole, because cyclones
+differ in length. Event class and initial-intensity class were dropped on 2026-10-15,
+because candidate features can predict them (validation AUC near 0.63 under them).
 
-A stratifier is safe only if the reference already conditions on it or candidate
-features cannot predict it. Basin passes the first test; season group and length are
-weakly predictable and length keeps the seams below rare. Event class (the cyclone's
-own event count) and initial-intensity class were dropped on 2026-10-15 after a
-review showed they left learnable signal: a gradient-boosted model fitted on null
-fitting labels reached validation AUC near 0.63 under them.
+Basin is the basin of a cyclone's first eligible case. For the few cyclones that cross
+from the Atlantic to the eastern Pacific, the base-rate reference uses each case's own
+basin, so the per-basin event count by case basin is preserved only approximately for
+those cyclones; it is preserved exactly by first-case basin. A basin with a single
+cyclone in a partition would keep its real labels, so `generate` refuses that case.
 
-The length cut points are estimated once, from fitting and validation rows only
-(`freeze_strata`). Locked rows never enter that estimate.
-
-**Sparse-stratum merge rule.** A stratum must hold at least `MIN_BLOCKS` cyclones.
-Within one partition, cyclones are grouped by the full key; every group of at least
-`MIN_BLOCKS` is final. The remaining cyclones are regrouped after dropping season
-group, then length class, each time keeping groups that reach `MIN_BLOCKS`. Whatever
-remains is grouped by basin alone and kept whatever its size. Basin is never dropped,
-so each partition's event count by basin is preserved exactly, a basin-crossing
-cyclone counting in the basin of its first case. The rule depends only on the
-partition's own cyclone attributes and the frozen cut points.
-
-**Unequal lengths: concatenate-and-cut alignment.** Within a stratum, recipients are
+**Unequal lengths: concatenate-and-cut alignment.** Within a basin, recipients are
 taken in physical-identifier order and donors in a seeded random order. The donors'
 time-ordered sequences are concatenated, and the result is cut into consecutive
-pieces of the recipients' lengths. When every length in the stratum is equal this is
-exactly a whole-block permutation. When lengths differ, each donor sequence stays
-intact and contiguous in the concatenation, and each recipient receives one
-contiguous run of it, which may span a seam between two donors. The stratum's event
-count is preserved exactly; per-cyclone serial structure is preserved except at
-seams. Strata by exact length would preserve blocks perfectly but leave long-lived,
-event-rich cyclones as singletons that keep their real labels.
+pieces of the recipients' lengths. Each basin's event count in the partition is
+preserved exactly. Because cyclones differ in length, most recipients receive a run
+that spans a seam between two donors, so a cyclone's null sequence is usually
+assembled from parts of two or more donor sequences; serial structure is kept within
+each part. Whole-block exchangeability in the sense of Winkler et al. (2014) would
+require blocks of equal length, which cyclones do not have.
 
 **Seeds.** Replicate `r` of partition `p` draws from
 `numpy.random.default_rng([NULL_SEED, r, index of p in config.PARTITIONS])`.
@@ -55,7 +51,6 @@ event-rich cyclones as singletons that keep their real labels.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -65,22 +60,10 @@ from tcri import config
 
 NULL_SEED = 20261016
 NULL_REPLICATES = 20
-MIN_BLOCKS = 5
-
-MERGE_LEVELS = (
-    ("basin", "season_group", "length_class"),
-    ("basin", "length_class"),
-    ("basin",),
-)
-
-
-@dataclass(frozen=True)
-class StrataSpec:
-    length_edges: tuple[float, ...]
 
 
 def cyclone_table(cases: pd.DataFrame) -> pd.DataFrame:
-    """One row per (partition, physical cyclone): the attributes strata are built from."""
+    """One row per (partition, physical cyclone): basin, first season, case count, event count."""
     ordered = cases.sort_values(["partition", "physical_id", "init_iso"])
     return ordered.groupby(["partition", "physical_id"], sort=True).agg(
         basin=("basin", "first"),
@@ -90,37 +73,7 @@ def cyclone_table(cases: pd.DataFrame) -> pd.DataFrame:
     ).reset_index()
 
 
-def freeze_strata(cases: pd.DataFrame) -> StrataSpec:
-    """Estimate the length cut points from fitting and validation rows only."""
-    open_rows = cases[cases["partition"].isin(config.OPEN_PARTITIONS)]
-    cyclones = cyclone_table(open_rows)
-    lengths = np.quantile(cyclones["length"], [0.25, 0.5, 0.75])
-    return StrataSpec(length_edges=tuple(float(edge) for edge in lengths))
-
-
-def assign_strata(cyclones: pd.DataFrame, spec: StrataSpec) -> pd.Series:
-    """Apply the merge rule to one partition's cyclones; returns a stratum label per row."""
-    attributes = pd.DataFrame(
-        {
-            "basin": cyclones["basin"],
-            "season_group": np.where(cyclones["season"] >= config.MODERN_ERA_START, "modern", "early"),
-            "length_class": np.digitize(cyclones["length"], spec.length_edges, right=True),
-        },
-        index=cyclones.index,
-    )
-    stratum = pd.Series(None, index=cyclones.index, dtype="object")
-    for depth, level in enumerate(MERGE_LEVELS):
-        pending = stratum.isna()
-        if not pending.any():
-            break
-        keys = attributes.loc[pending, list(level)].astype(str).agg("|".join, axis=1)
-        last = depth == len(MERGE_LEVELS) - 1
-        final = keys[last | (keys.map(keys.value_counts()) >= MIN_BLOCKS)]
-        stratum[final.index] = f"L{depth}:" + final
-    return stratum
-
-
-def generate(cases: pd.DataFrame, spec: StrataSpec, replicate: int) -> pd.Series:
+def generate(cases: pd.DataFrame, replicate: int) -> pd.Series:
     """Null labels for one partition's cases, indexed like `cases`."""
     partitions = cases["partition"].unique()
     if len(partitions) != 1:
@@ -131,11 +84,12 @@ def generate(cases: pd.DataFrame, spec: StrataSpec, replicate: int) -> pd.Series
     ordered = cases.sort_values(["physical_id", "init_iso"])
     groups = dict(list(ordered.groupby("physical_id", sort=True)["ri_label"]))
     cyclones = cyclone_table(cases)
-    cyclones["stratum"] = assign_strata(cyclones, spec)
 
     null = pd.Series(np.nan, index=cases.index)
-    for _, members in cyclones.groupby("stratum", sort=True):
+    for basin, members in cyclones.groupby("basin", sort=True):
         recipients = sorted(members["physical_id"])
+        if len(recipients) < 2:
+            raise ValueError(f"{partition} has one {basin} cyclone; its labels cannot be reassigned")
         donors = [recipients[i] for i in rng.permutation(len(recipients))]
         ring = np.concatenate([groups[pid].to_numpy() for pid in donors])
         cuts = np.cumsum([len(groups[pid]) for pid in recipients])[:-1]

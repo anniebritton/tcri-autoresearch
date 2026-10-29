@@ -25,6 +25,9 @@ from tcri.parse import dev_ships, hurdat2
 CASE_TABLE = config.DERIVED_DIR / "cases.parquet"
 BEST_TRACK_TABLE = config.DERIVED_DIR / "best_track.parquet"
 
+# Hours before initialization at which best-track intensity is joined as a predictor.
+PRIOR_INTENSITY_HOURS = (6, 12)
+
 
 def _parse_iso(value: str) -> datetime:
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
@@ -157,6 +160,18 @@ def attach_labels(cases: pd.DataFrame, best_track: pd.DataFrame) -> pd.DataFrame
     merged = cases.merge(at_init, on=["atcf_id", "init_iso"], how="left")
     merged = merged.merge(at_outcome, on=["atcf_id", "outcome_iso"], how="left")
 
+    # Best-track intensity 6 and 12 h before initialization, exposed as predictors.
+    # Matched on the same identifier, so a fix stored under another identifier (before
+    # a basin crossing) or before the first best-track fix is missing.
+    for hours in PRIOR_INTENSITY_HOURS:
+        time_column = f"prior{hours:02d}_iso"
+        merged[time_column] = merged["init_iso"].map(
+            lambda value, h=hours: (_parse_iso(value) - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        prior = best_track.rename(columns={"init_iso": time_column, "bt_vmax_kt": f"bt_vmax_m{hours:02d}"})
+        merged = merged.merge(prior[["atcf_id", time_column, f"bt_vmax_m{hours:02d}"]],
+                              on=["atcf_id", time_column], how="left")
+
     merged["delta_vmax_kt"] = merged["bt_vmax_outcome"] - merged["bt_vmax_init"]
     merged["ri_label"] = (merged["delta_vmax_kt"] >= config.RI_THRESHOLD_KT).astype("float")
     merged.loc[merged["delta_vmax_kt"].isna(), "ri_label"] = np.nan
@@ -186,10 +201,13 @@ def load() -> pd.DataFrame:
 # Defects") and runs in Evaluator.prepare. Thresholds were set against the fitting and
 # validation rows, where every check passes cleanly.
 
-# Declared provenance of the label fields: case column -> (best-track column, time column).
+# Declared provenance of the label fields and of the prior intensities exposed as
+# predictors: case column -> (best-track column, time column).
 LABEL_PROVENANCE = {
     "bt_vmax_init": ("bt_vmax_kt", "init_iso"),
     "bt_vmax_outcome": ("bt_vmax_kt", "outcome_iso"),
+    "bt_vmax_m06": ("bt_vmax_kt", "prior06_iso"),
+    "bt_vmax_m12": ("bt_vmax_kt", "prior12_iso"),
 }
 
 # HURDAT2 status implies a wind range in knots.

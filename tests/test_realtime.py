@@ -19,6 +19,7 @@ import pandas as pd
 import pytest
 
 from tcri import capture, config, landmask, realtime
+from tcri.parse import dev_ships
 from tcri.evaluator import Evaluator, LockedPartitionError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "realtime"
@@ -41,7 +42,9 @@ def test_stem_gives_identifier_and_time():
 
 
 def test_blank_leading_slots_stay_on_their_leads():
-    record = realtime.parse_lsdiag(LSDIAG)
+    # Lag slots are no longer candidate-visible, but the parse must still keep each
+    # value on its lead, so alignment is checked on the reduced case before the allowlist.
+    record = dev_ships.reduce_case(next(dev_ships.iter_cases(LSDIAG)))
     # CSST begins at hour 0: its lag slots are empty, not shifted values.
     assert np.isnan(record["CSST_h-012"]) and np.isnan(record["CSST_h-006"])
     assert record["CSST_h+000"] == 275
@@ -51,10 +54,16 @@ def test_blank_leading_slots_stay_on_their_leads():
     assert (record["NSST_h-012"], record["NSST_h-006"], record["NSST_h+000"]) == (61, 62, 63)
 
 
+def test_lag_slots_are_not_kept_for_2026_cases():
+    record = realtime.parse_lsdiag(LSDIAG)
+    assert not any(key.endswith(("_h-006", "_h-012")) for key in record)
+    assert record["SHRD_h+000"] == 112
+
+
 def test_sentinel_becomes_missing():
     record = realtime.parse_lsdiag(LSDIAG)
     assert np.isnan(record["RHLO_h+000"])
-    assert np.isnan(record["RSST_h+000"])
+    assert "RSST_h+000" not in record  # always missing in 2026 files, so excluded
 
 
 def test_no_positive_lead_or_outcome_row_survives():
@@ -63,6 +72,23 @@ def test_no_positive_lead_or_outcome_row_survives():
     assert max(leads) == 0
     assert not any(key.split("_h")[0] in {"DELV", "VMAX", "LAT", "LON"} for key in record)
     assert record["DTL_h+000"] == 1045
+
+
+def test_realtime_infrared_record_keeps_admitted_positions_and_the_image_time():
+    record = realtime.parse_lsdiag(LSDIAG)
+    assert (record["IRM1_p01"], record["IRM1_p02"], record["IRM1_p17"]) == (-130, 3, 114)
+    assert "IRM1_p18" not in record
+    assert not any(key.startswith(("IR00", "IRXX", "PC")) for key in record)
+
+
+def test_a_build_without_the_current_fields_is_refused(tmp_path, at_sea):
+    """Scoring fills an absent feature with missing values, so an older table must be rebuilt."""
+    build = Path(realtime.build(root=_capture_root(tmp_path), out=tmp_path / "builds")["build"])
+    realtime.check_build(build)
+    table = pd.read_parquet(build / "locked.parquet").drop(columns=["intensity_12h_before_kt"])
+    table.to_parquet(build / "locked.parquet", index=False)
+    with pytest.raises(ValueError, match="intensity_12h_before_kt"):
+        realtime.check_build(build)
 
 
 def test_header_that_disagrees_with_filename_is_rejected(tmp_path):
@@ -128,7 +154,7 @@ def test_summary_holds_only_counts_of_files_records_cases_and_cyclones(tmp_path,
     assert set(counts) == {
         "lsdiag_files", "lsdiag_records_parsed", "lsdiag_files_rejected_head_mismatch", "bdeck_files",
         "bdeck_points", "identity", "dedup", "eligibility", "eligible_cases", "eligible_cyclones",
-        "eligible_cases_by_basin", "eligible_cyclones_by_basin", "prospective_freeze_utc",
+        "eligible_cases_by_basin", "eligible_cyclones_by_basin", "prospective_freeze_utc", "prospective_boundary_utc",
         "last_eligible_init_utc", "prospective_cases", "prospective_cyclones",
     }
     assert all(key.startswith("excluded_") or key in {"input_rows", "eligible_rows", "land_rule"}
@@ -138,19 +164,25 @@ def test_summary_holds_only_counts_of_files_records_cases_and_cyclones(tmp_path,
 # ------------------------------------------------------- prospective by cyclone
 
 
-def test_cyclone_formed_before_the_freeze_is_not_prospective(tmp_path, at_sea, monkeypatch):
+def test_cyclone_formed_before_the_boundary_is_not_prospective(tmp_path, at_sea, monkeypatch):
     # The fixture's first fix (disturbance stage) is 2026-09-13 18 UTC; its case is
     # initialized 2026-09-14 00 UTC. A per-case rule would call that case prospective.
-    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-09-13T21:00:00Z")
+    monkeypatch.setattr(config, "PROSPECTIVE_BOUNDARY_UTC", "2026-09-13T21:00:00Z")
     frame, _, counts = _build(tmp_path)
     assert frame.iloc[0]["genesis_utc"] == "2026-09-13T18:00:00Z"
     assert not frame["prospective"].any()
 
-    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-09-13T12:00:00Z")
+    monkeypatch.setattr(config, "PROSPECTIVE_BOUNDARY_UTC", "2026-09-13T12:00:00Z")
     assert _build(tmp_path)[0]["prospective"].all()
 
-    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", None)
+    monkeypatch.setattr(config, "PROSPECTIVE_BOUNDARY_UTC", None)
     assert not _build(tmp_path)[0]["prospective"].any()
+
+
+def test_the_prospective_boundary_is_the_agent_models_training_cutoff():
+    """The boundary follows the agent model; the protocol freeze does not move it."""
+    assert config.AGENT_MODEL == "claude-opus-5-5"
+    assert config.PROSPECTIVE_BOUNDARY_UTC == "2026-07-01T00:00:00Z"
 
 
 def test_invest_fixes_sharing_the_genesis_number_move_genesis_earlier():
@@ -163,9 +195,9 @@ def test_invest_fixes_sharing_the_genesis_number_move_genesis_earlier():
     assert realtime.genesis_times(track)["EP152026"] == "2026-09-12T00:00:00Z"
 
 
-def test_a_cyclone_split_across_the_freeze_is_refused():
+def test_a_cyclone_split_across_the_boundary_is_refused():
     frame = pd.DataFrame({"physical_id": ["X", "X"], "prospective": [False, True]})
-    with pytest.raises(AssertionError, match="split across the freeze"):
+    with pytest.raises(AssertionError, match="split across the prospective boundary"):
         realtime.assert_one_partition_per_cyclone(frame)
 
 
@@ -255,8 +287,12 @@ def test_unlocked_read_aligns_features_and_checks_the_freeze(tmp_path, at_sea, m
     assert features[0, 0] == 112 and np.isnan(features[0, 1]) and features[0, 2] == 30
     assert labels.shape == (1,) and list(meta["atcf_id"]) == ["EP152026"]
 
-    # A build made under one freeze cannot be read under another.
+    # A build made under one freeze or boundary cannot be read under another.
     monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-11-01T00:00:00Z")
+    with pytest.raises(ValueError, match="rebuild"):
+        Evaluator.matrices(evaluator, "prospective")
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-01-01T00:00:00Z")
+    monkeypatch.setattr(config, "PROSPECTIVE_BOUNDARY_UTC", "2026-08-01T00:00:00Z")
     with pytest.raises(ValueError, match="rebuild"):
         Evaluator.matrices(evaluator, "prospective")
 

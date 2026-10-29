@@ -28,7 +28,7 @@ to flag it.
 | 3. Scoring happens outside the sandbox | The harness copies `candidate.py` out and scores it in runner containers with no network, one to fit and one fresh container per prediction batch | `test_runner_cannot_read_the_answer_key`, `test_runner_has_no_network`, `tests/test_batched_prediction.py` |
 | 4. No network | The agent network is Docker-internal; its only exit is a proxy allowing `CONNECT api.anthropic.com:443`, since HURDAT2 is public | `test_agent_container_reaches_only_the_model_provider` |
 | 5. A fresh filesystem per iteration | A new container and scratch directory every iteration, both discarded, so the agent cannot leave itself notes | Structural; scratch directories are never reused |
-| 6. Locked data absent at agent time | Partly: no container can reach the host disk, but the locked rows still exist on the evaluator host | Stated as a limitation, not claimed as met |
+| 6. Locked data absent at agent time | Partly: no container can reach the host disk, but the locked rows still exist on the evaluator host | Stated as a limitation, not claimed as met; a separate evaluator computer was not adopted (decision log, 2026-10-27) |
 
 The unlock requires an environment variable carrying a recorded reason and writes an audit record outside the
 repository.
@@ -86,12 +86,13 @@ The sandbox closes this route too, since no session's working directory is the r
 
 Two entries in the unlock audit at `~/.tcri/unlock-audit.jsonl` were written on 2026-10-15 UTC with reason `test`.
 They were written by an earlier version of `tests/test_final_scoring.py` that unlocked a synthetic evaluator without
-redirecting the audit path; the synthetic evaluator replaces the case table with generated data, so no real locked
-partition was materialized.
+redirecting the audit path; the synthetic evaluator replaces the case table with generated data, so the real locked
+partition was not materialized.
 A repository-wide fixture now redirects the audit, ledger, and final-scoring paths for every test.
 
 Locked scoring requires the final-scoring ledger to account for every unlock in the audit.
-Until the study lead reconciles both entries, the first locked scoring is refused:
+The study lead confirmed on 2026-10-27 that both entries came from those development test runs, and both were
+reconciled that day with the command below, so they no longer block the first locked scoring:
 
 ```sh
 uv run python -m tcri.cli reconcile-audit --entry-utc <utc> --reason <text>
@@ -112,8 +113,10 @@ one.
 
 * The colima VM's SSH port is reachable from the agent network; it requires a key the container does not have, and
   the audit fails any `ssh` command.
-* A session that cannot reach the provider retries for the full session timeout, which costs wall time only.
-* Requirement 6 needs the evaluator to run from an exported open-partition bundle on a host without the locked data.
+* A session that cannot reach the provider retries for the full session timeout, which costs wall time only; three
+  consecutive failed sessions end the run.
+* Requirement 6 is met only in part: the locked rows remain on the computer that runs the evaluator, so investigator
+  access is recorded by the unlock audit and the final-scoring ledger rather than prevented.
 * Every container scoring path refuses a runner image that does not hold the checkout's `candidate_runner.py`;
   rebuild with `tcri sandbox-build` after any change to it.
   `score --isolation process` is a development tool outside that rule, and on the process path batches of one
@@ -175,10 +178,12 @@ The first three, and the cross-batch linking leak, would each have invalidated t
 * **Basin-crossing deduplication discarded labelled records.**
   SHIPS writes byte-identical predictor blocks under both identifiers, so the tie-break always kept the Atlantic leg,
   even where only the Pacific leg had a label; a labelled record is now preferred first.
+  The Atlantic tie-break also assigned eastern-Pacific cases of Bonnie (2022) and Otto (2016) to the Atlantic;
+  since 2026-10-27 the second step keeps the record for the basin the centre was in, from IBTrACS.
 * **The first null generator kept learnable signal.**
   Stratifying on each cyclone's event class and initial intensity let a model fitted on null labels discriminate
-  null-validation events, and initial intensity is itself a candidate feature; both strata were dropped, pending
-  study-lead confirmation.
+  null-validation events, and initial intensity is itself a candidate feature; both strata were dropped on
+  2026-10-15, and the study lead confirmed the removal on 2026-10-27, when grouping was reduced to basin alone.
 
 ## Check Coverage
 

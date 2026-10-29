@@ -206,3 +206,22 @@ def test_a_repeated_index_never_overwrites_its_transcript(tmp_path, monkeypatch)
     assert (transcripts / "transcript_0002.jsonl").read_text() == "first session\n"
     assert meta["transcript"].startswith("transcript_0002-resumed-")
     assert (transcripts / meta["transcript"]).read_text() == "second session\n"
+
+
+def test_code_version_records_the_commit_and_uncommitted_changes(tmp_path):
+    """Run manifests trace a result to the study code that produced it."""
+    import subprocess
+
+    from tcri import provenance
+
+    assert provenance.code_version(tmp_path) == {"git_commit": None, "git_uncommitted_changes": None}
+    git = lambda *a: subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True)
+    git("init", "-q")
+    (tmp_path / "f.txt").write_text("a")
+    git("add", "f.txt")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
+    clean = provenance.code_version(tmp_path)
+    assert len(clean["git_commit"]) == 40 and clean["git_uncommitted_changes"] is False
+    (tmp_path / "f.txt").write_text("b")
+    assert provenance.code_version(tmp_path)["git_uncommitted_changes"] is True
+

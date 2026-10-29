@@ -20,6 +20,7 @@ The aim is to evaluate the automated model-selection process, not to produce a n
   found while building the harness.
 * [`docs/methods-basis.md`](docs/methods-basis.md): the published basis for every non-agent method, with full
   references.
+* [`docs/references.md`](docs/references.md): full citations for every source cited or reviewed.
 * [`docs/decision-log.md`](docs/decision-log.md): design choices the study lead questioned or reversed, with what a
   reviewer may want to check.
 * [`data/README.md`](data/README.md): every data collection, its provenance, and its parsing cautions.

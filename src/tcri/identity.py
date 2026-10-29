@@ -179,40 +179,59 @@ def resolve(best_track: pd.DataFrame) -> IdentityResult:
     return IdentityResult(mapping, confident, ambiguous, notes)
 
 
+# First best-track time at which each Atlantic-to-eastern-Pacific crossing cyclone is in
+# the eastern Pacific, from the per-fix BASIN field of IBTrACS v04 ("Basin of the current
+# storm position"; a storm changes basin "only if it emerges over the opposite ocean",
+# IBTrACS v04 technical documentation, pp. 15 and 23). Decided 2026-10-27
+# (docs/decision-log.md). These are the only duplicated pairs in the developmental files;
+# a duplicated pair missing from this table is refused rather than resolved by default.
+BASIN_CHANGES: dict[tuple[str, str], str] = {
+    ("AL111988", "EP131988"): "1988-10-23T06:00:00Z",  # Joan/Miriam
+    ("AL081993", "EP141993"): "1993-09-21T21:00:00Z",  # Gert
+    ("AL162016", "EP222016"): "2016-11-25T06:00:00Z",  # Otto
+    ("AL022022", "EP042022"): "2022-07-02T12:00:00Z",  # Bonnie
+    ("AL132022", "EP182022"): "2022-10-10T00:00:00Z",  # Julia
+}
+
+
 def deduplicate_physical_time(cases: pd.DataFrame, predictor_columns: list[str]) -> tuple[pd.DataFrame, dict]:
-    """Reduce each (physical cyclone, time) to a single record.
+    """Reduce each (physical cyclone, initialization time) to a single record.
 
-    A basin-crossing storm appears in both developmental files during the overlap, so
-    the same physical case can arrive twice under two identifiers. The evaluator
-    asserts that no physical-time case occurs twice, so the duplication is resolved
-    here rather than being allowed to inflate the sample.
+    A cyclone that crosses from the Atlantic to the eastern Pacific appears in both
+    developmental files around the crossing, so the same physical case can arrive twice
+    under two identifiers. The evaluator asserts that no physical-time case occurs twice,
+    so the duplication is resolved here.
 
-    Rule: prefer a record that has a label, then the one with the most non-missing
-    allowlisted predictors, then break ties on (basin, storm number) for determinism.
-
-    Label presence has to come first. The two legs of a basin crosser often carry
-    identical predictor blocks (31 of the 75 duplicated physical-time cases), so
-    completeness ties and the alphabetical tie-break keeps the Atlantic leg, while the
-    legs can carry different best-track coverage. Ranking on completeness alone
-    silently discarded a labelled record in favour of an unlabelled one for Gert 1993
-    and Joan/Miriam 1988. Where the blocks differ (Bonnie 2022, Julia 2022, Otto 2016),
-    they usually differ in the ocean-heat (`CFLX`, `ND16`-`ND28`) rows at equal
-    completeness, so the tie-break decides which values the model sees.
-
-    The rule is provisional and is listed for domain review.
+    Rule: first, keep a record that has a label (a best-track fix 24 h later); second,
+    keep the record for the basin in which the cyclone centre lay at the initialization
+    time, which is the Atlantic record before the time in `BASIN_CHANGES` and the
+    eastern-Pacific record from that time on. The two records of a duplicated case
+    carry the same label whenever both are labelled, so the rule decides only which basin, basin predictor,
+    and predictor values the case receives. Before 2026-10-27 the second step ranked
+    records by predictor completeness and then kept the Atlantic record, which assigned
+    eastern-Pacific cases of Bonnie (2022) and Otto (2016) to the Atlantic.
     """
-    present = [column for column in predictor_columns if column in cases.columns]
+    del predictor_columns  # the rule no longer ranks records by predictor completeness
     working = cases.copy()
     working["_labelled"] = working["ri_label"].notna()
-    working["_completeness"] = working[present].notna().sum(axis=1) if present else 0
+    duplicated = working.duplicated(subset=["physical_id", "init_iso"], keep=False)
+    in_basin = pd.Series(True, index=working.index)
+    for (_, group) in working[duplicated].groupby(["physical_id", "init_iso"]):
+        ids = tuple(sorted(group["atcf_id"].astype(str)))
+        if ids not in BASIN_CHANGES:
+            raise ValueError(f"duplicated physical-time records {ids} at {group['init_iso'].iloc[0]} are not in "
+                             "identity.BASIN_CHANGES; add the basin-change time from IBTrACS")
+        pacific = group["init_iso"].iloc[0] >= BASIN_CHANGES[ids]
+        in_basin[group.index] = (group["basin"] == "EP") == pacific
+    working["_in_basin"] = in_basin
     working = working.sort_values(
-        ["physical_id", "init_iso", "_labelled", "_completeness", "basin", "storm_number"],
+        ["physical_id", "init_iso", "_labelled", "_in_basin", "basin", "storm_number"],
         ascending=[True, True, False, False, True, True],
     )
     before = len(working)
     deduplicated = working.drop_duplicates(subset=["physical_id", "init_iso"], keep="first")
     removed = before - len(deduplicated)
-    return deduplicated.drop(columns=["_completeness", "_labelled"]), {
+    return deduplicated.drop(columns=["_in_basin", "_labelled"]), {
         "rows_before": int(before),
         "rows_after": int(len(deduplicated)),
         "duplicate_physical_time_rows_removed": int(removed),

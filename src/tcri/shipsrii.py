@@ -171,9 +171,11 @@ def aligned(meta: pd.DataFrame, partition: str, table: Path | None = None) -> di
     The matched table must hold exactly that partition's cases, or it was built from a
     different population and is refused. A case without a usable probability (no file,
     a sentinel, a zero-byte file) is NaN. `cross_basin` flags cases matched to a file
-    issued under another basin than the case's own (Bonnie 2022 and Otto 2016 in the
-    archive), usable or not. Their basin stratum is undecided, so they stay under the
-    case basin and are listed.
+    issued under another basin than the case's own, usable or not; they are counted under
+    the case basin and listed. Since 2026-10-27 a duplicated crossing case keeps the
+    record for the basin the centre is in (`identity.BASIN_CHANGES`), so Bonnie (2022) and
+    Otto (2016) eastern-Pacific cases are eastern-Pacific cases and match their own basin's
+    guidance.
     """
     path = Path(table or MATCHED_TABLE)
     # Hash the bytes actually read, so the record names the exact table used even if
