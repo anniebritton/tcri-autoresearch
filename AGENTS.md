@@ -15,7 +15,7 @@ It evaluates the automated model-selection process, not a new operational foreca
 
 ## Where Things Are
 
-* [`README.md`](README.md): overview, figures, and quick start.
+* [`README.md`](README.md): overview, repository layout, and study design figures.
 * [`docs/protocol.md`](docs/protocol.md): the protocol and the authoritative source for current state.
   Read it before reasoning about partitions, eligibility, metrics, or the agent/evaluator boundary.
 * [`docs/agent-inputs.md`](docs/agent-inputs.md): everything a headless session receives, verbatim.

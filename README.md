@@ -6,25 +6,38 @@ Cyclone Rapid Intensification*.
 
 The study puts an AI coding agent in a loop: the agent revises one rapid-intensification model file, a fixed non-AI
 evaluator scores it on validation data, and the process repeats.
-It asks how often gains selected against that agent-visible validation score survive on data the agent never saw,
+It asks how often improvements selected against that agent-visible validation score persist on data the agent never saw,
 and which safeguards make the result auditable.
 The aim is to evaluate the automated model-selection process, not to produce a new operational forecast.
 
-## Reading The Study
+## Repository Layout
 
-* [`docs/protocol.md`](docs/protocol.md): the protocol, including a step-by-step account of how a run proceeds, the
-  open decisions, and the freeze gates.
-* [`docs/agent-inputs.md`](docs/agent-inputs.md): the exact task text, starting code, feature names, smoke test,
-  history format, and session settings the agent receives, with the reason for each.
-* [`docs/safeguards.md`](docs/safeguards.md): the isolation the agent arm depends on, its evidence, and every defect
-  found while building the harness.
-* [`docs/methods-basis.md`](docs/methods-basis.md): the published basis for every non-agent method, with full
-  references.
-* [`docs/references.md`](docs/references.md): full citations for every source cited or reviewed.
-* [`docs/decision-log.md`](docs/decision-log.md): design choices the study lead questioned or reversed, with what a
-  reviewer may want to check.
-* [`data/README.md`](data/README.md): every data collection, its provenance, and its parsing cautions.
-* [`docs/abstract.md`](docs/abstract.md): the submitted, frozen AGU IN002 abstract.
+```text
+.
+├── README.md
+├── AGENTS.md                 instructions for AI coding assistants working in this repository
+├── docs/
+│   ├── protocol.md           the protocol: design, partitions, eligibility, metrics, controls, freeze gates
+│   ├── agent-inputs.md       everything an agent session receives, verbatim, with the reason for each
+│   ├── safeguards.md         the isolation the agent arm depends on, its evidence, and every defect found
+│   ├── methods-basis.md      the published basis for every non-agent method
+│   ├── references.md         full citations for every source cited or reviewed
+│   ├── decision-log.md       every protocol decision by the study lead, with notes for reviewers
+│   └── abstract.md           the submitted, frozen AGU IN002 abstract
+├── data/
+│   ├── README.md             every data collection, its provenance, and its parsing cautions
+│   └── dictionaries/         lsdiag and stext field dictionaries; per-field predictor table
+├── src/tcri/                 evaluator, agent loop and sandbox, scripted search, final scoring, controls
+├── sandbox/                  container images for the agent, the candidate runner, and the egress proxy
+├── candidates/
+│   ├── start.py              the contract-only stub every agent run starts from
+│   └── baseline.py           the frozen logistic-regression baseline
+├── tests/                    protocol tests; the default run starts no containers and makes no network calls
+└── runs/                     study run logs, created by the first study run
+```
+
+Raw data payloads are not tracked in Git; each collection's URLs and checksums are, and
+[`data/README.md`](data/README.md) explains how to retrieve and verify them.
 
 No study run has started.
 The documents hold rules and decisions; measured results come from the CLI and belong in the final report.
@@ -132,37 +145,3 @@ flowchart LR
 *Figure 3. What one agent session receives and returns: the scratch directory holds no data values, labels, case
 identifiers, or scores other than released ones, and only the edited candidate and a one-sentence rationale leave
 the session.*
-
-## Repository Layout
-
-* `docs/`: the protocol, the agent inputs, the safeguards record, the methods basis, the decision log, and the
-  abstract.
-* `data/`: the data collections, their provenance and checksums, and the field dictionaries.
-* `src/tcri/`: the evaluator, the agent loop and sandbox, the scripted comparator, final scoring, and controls.
-* `sandbox/`: container images for the agent, the candidate runner, and the egress proxy.
-* `candidates/start.py`: the contract-only stub every agent run starts from.
-* `candidates/baseline.py`: the frozen logistic-regression baseline, whose validation-to-test change is subtracted
-  from each selected model's.
-* `tests/`: protocol tests; the default run starts no containers and makes no network calls.
-* `runs/`: study run logs, created by the first study run.
-* [`AGENTS.md`](AGENTS.md): instructions for AI coding assistants working in this repository.
-
-## Quick Start
-
-```sh
-uv sync
-uv run pytest
-uv run python -m tcri.cli build-dataset      # parse and join the sources
-uv run python -m tcri.cli resolve-identity   # physical-cyclone mapping
-uv run python -m tcri.cli prepare            # eligible population and partitions
-uv run python -m tcri.cli score candidates/baseline.py --isolation docker
-```
-
-Raw data payloads are gitignored; each collection's pinned URLs and checksums are tracked, and
-[`data/README.md`](data/README.md) explains how to refetch and verify them.
-
-## Status
-
-The IN002 abstract is submitted and frozen; the plan may evolve without back-editing it.
-The protocol is not yet frozen, and its open decisions are listed in the plan.
-This is a private repository; keep that in mind before adding collaborators or changing visibility.
