@@ -186,5 +186,12 @@ The first three, and the cross-batch linking leak, would each have invalidated t
   every partition without an unlock; the provenance check and the label part of the interval check run only on
   partitions the evaluator may read.
 * The evaluator is deterministic: the stub backend repeating earlier code reproduces earlier scores exactly.
+  Before every fit and every prediction batch, the runner seeds Python's and NumPy's global generators
+  (`candidate_runner.SEED`) and runs with a fixed hash seed (`config.RUNNER_HASH_SEED`), so a candidate that draws
+  from those generators without a seed of its own, or that orders columns by iterating a set of names, also refits
+  to the model the Ladder scored.
+  A candidate that seeds itself from the clock or from operating-system entropy can still refit differently, so
+  validation scoring compares each selected candidate's refit losses with the per-case losses the Ladder stored for
+  it and records whether they match (`final_scoring.ladder_reproduction`).
 * The memory limit is not enforced under macOS process isolation, where `RLIMIT_AS` raises and is swallowed; the
   container applies its own limit.

@@ -29,6 +29,9 @@ FROM base AS runner
 COPY candidate_runner.py /opt/runner/candidate_runner.py
 USER agent
 WORKDIR /io
+# Fit and every prediction batch run in separate containers; a fixed hash seed gives
+# them one iteration order for sets of strings (config.RUNNER_HASH_SEED).
+ENV PYTHONHASHSEED=0
 ENTRYPOINT ["python", "/opt/runner/candidate_runner.py"]
 
 FROM base AS agent-install

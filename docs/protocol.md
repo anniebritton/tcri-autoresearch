@@ -99,6 +99,8 @@ and frozen before either locked test is opened.
 6. The evaluator runs a static check, fits the candidate once on the fitting partition in a runner container, and
    predicts validation cases in batches holding at most one case per physical cyclone, each batch in a fresh
    container.
+   Before the fit and before each batch, the runner seeds Python's and NumPy's global generators and runs with a
+   fixed hash seed, so a refit of the same file reproduces the model the Ladder scored.
 7. The Ladder compares the candidate's per-case validation losses with the current best and releases either a new
    score or the unchanged best.
 8. The attempt is appended to the run log with its status, released score, rationale, timings, the hash of its
@@ -111,6 +113,9 @@ and frozen before either locked test is opened.
    baseline is substituted for it.
 10. When every run is finished, each selected candidate and the baseline are scored once on the locked test under
     an audited unlock and a ledger that refuses repeats.
+    Final scoring fits each candidate again, so validation scoring first compares each selected candidate's
+    per-case validation losses with the losses the Ladder stored for it, and the primary estimand reports whether
+    they matched.
 
 The scripted arm follows steps 6-10 with a seeded random draw from its frozen family in place of steps 3-5.
 
