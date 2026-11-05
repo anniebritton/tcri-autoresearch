@@ -888,3 +888,26 @@ with the subscription token redacted are released.
 * Release waits until every partition, including both 2026 analyses, has been scored, so no released file can
   inform a later scoring.
 
+## 2026-11-05: The Ten Agent Runs Are Read Side by Side
+
+**Status.** Decided by Annie Britton, study lead, on 5 November 2026.
+
+**Question.**
+Yad Konrad proposed (pull request #18) that the agent arm's result be the mean of the ten per-run primary estimands,
+with a cyclone-cluster interval, because ten correlated intervals read one at a time leave a choice for after the
+locked results are known.
+
+**Decision.**
+RQ2 is answered by the ten per-run primary estimands reported together, with their intervals; no mean or pooled test
+across runs is computed.
+How much the runs differ from one another is part of the result, and a mean would hide it.
+The choice that the proposal guards against is removed by fixing this reading now, before any locked scoring.
+
+**Alternatives rejected.**
+
+* The mean over runs with a cyclone-cluster interval (pull request #18): the interval is conditional on the runs
+  performed and the mean hides differences between runs.
+
+**Files changed.**
+`docs/protocol.md` (Run-To-Run Variation, decisions table).
+

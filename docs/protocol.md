@@ -427,6 +427,8 @@ without the eastern-Pacific 2023 cases whose best-track version differs from the
 The primary agent protocol runs ten times with the same configuration.
 All ten selected candidates are frozen before either untouched test is scored, every one is scored once, and all
 are reported together, so no run can be chosen for its test result.
+RQ2 is answered by the per-run primary estimands read side by side, including how much they differ between runs;
+no pooled summary or test across runs is computed.
 The report gives the distribution of validation and locked-test scores, score differences, and failed iterations,
 and designates one run by seed for single-model diagnostic figures.
 `tcri artifacts` describes each run's candidates without running them on validation or locked data: for every kept
@@ -729,6 +731,7 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | --- | --- |
 | Candidate measures | Every kept candidate is described by model family, lines of code, and numeric literals, and the selected candidate also by the iteration that released it and the predictors its predictions depend on (`tcri artifacts`); descriptive only. |
 | Leave-one-cyclone-out check | The primary estimand is reported with its range over single-cyclone removals, the number of sign changes, and the most influential cyclone; descriptive only. |
+| Reading the ten runs | RQ2 is answered by the per-run primary estimands side by side; no mean or pooled test across runs. |
 | Reproducible refits | The candidate runner seeds Python's and NumPy's global generators before every fit and prediction batch and runs with a fixed hash seed; final scoring records whether each refit reproduces the per-case losses the Ladder stored. |
 | External registration | The frozen protocol is registered outside the repository before any study run. |
 | Trace release | Code, attempt logs, prompts, candidate files, and redacted session transcripts are released after every partition has been scored. |
