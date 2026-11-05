@@ -807,3 +807,26 @@ Both are descriptive.
 * A candidate whose predictions are random, or depend on the other rows of the prediction batch, gets no predictor
   count.
 
+## 2026-11-05: External Registration and Release of Session Traces
+
+**Status.** Decided by Annie Britton, study lead, on 5 November 2026.
+
+**Question.**
+The freeze gate required only a time-stamped protocol in the study's own repository, and the protocol did not say
+whether the agent sessions would be released.
+Ding et al. (2026) find that 38 percent of the runnable autonomous-research systems they code release seeds or
+execution traces, and their reporting checklist asks for a time-stamped preregistration.
+
+**Decision.**
+The frozen protocol is registered outside the repository before any study run.
+After every partition has been scored, the code, attempt logs, prompts, candidate files, and session transcripts
+with the subscription token redacted are released.
+
+**Files changed.**
+`docs/protocol.md` (freeze gate, Expected Outputs, decisions table).
+
+**Heads-up for reviewers.**
+
+* Release waits until every partition, including both 2026 analyses, has been scored, so no released file can
+  inform a later scoring.
+

@@ -719,6 +719,8 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | --- | --- |
 | Candidate measures | Every kept candidate is described by model family, lines of code, and numeric literals, and the selected candidate also by the iteration that released it and the predictors its predictions depend on (`tcri artifacts`); descriptive only. |
 | Leave-one-cyclone-out check | The primary estimand is reported with its range over single-cyclone removals, the number of sign changes, and the most influential cyclone; descriptive only. |
+| External registration | The frozen protocol is registered outside the repository before any study run. |
+| Trace release | Code, attempt logs, prompts, candidate files, and redacted session transcripts are released after every partition has been scored. |
 
 ## Open Decisions And Freeze Gates
 
@@ -743,7 +745,8 @@ The prospective boundary is set by the agent model's training-data cutoff and mo
 * [ ] Locked-data access control is verified: no agent or runner container can reach the locked rows, and every
   unlock is recorded in the unlock audit and the final-scoring ledger.
 * [ ] The capture is run every Monday through the end of the season, and a second copy passes a restoration check.
-* [ ] The complete protocol artifact is frozen and time-stamped in a controlled repository.
+* [ ] The complete protocol artifact is frozen and time-stamped in a controlled repository and registered outside it
+  (for example OSF or AsPredicted).
 
 ## Schedule
 
@@ -769,3 +772,7 @@ intervals, SHIPS-RII results on the matched subset only, developmental-versus-re
 developmental release exists, and score changes after the final best-track revision.
 
 Every conclusion is scoped to the tested task, agent, model version, task text, data, and query budget.
+
+After every partition has been scored, the code, each run's attempt log, prompts, candidate files, and session
+transcripts with the subscription token redacted are released, so every agent session can be inspected and every
+reported measure recomputed.
