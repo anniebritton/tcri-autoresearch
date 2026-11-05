@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tcri import analysis, cli, config, final_scoring, shipsrii
+from tcri import agent_loop, analysis, cli, config, final_scoring, shipsrii
 from tcri.evaluator import Evaluator, LockedPartitionError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "final_scoring"
@@ -382,6 +382,59 @@ def test_cli_refuses_a_repeat_before_unlocking(tmp_path, monkeypatch):
     with pytest.raises(final_scoring.AlreadyScoredError):
         cli.cmd_score_final(args)
     assert config.UNLOCK_AUDIT_PATH.read_text() == audit_before
+
+
+# ------------------------------------------------- refit against the Ladder's losses
+
+
+def _run_dir_with_ladder_best(tmp_path: Path, evaluator, index: int = 7) -> tuple[Path, np.ndarray]:
+    """A run directory as a search leaves it: the kept candidate and the Ladder's stored losses."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    candidate = run_dir / f"candidate_{index:04d}.py"
+    candidate.write_text(MEAN_CANDIDATE.read_text())
+    scored = evaluator.score_candidate(candidate, isolation="process")
+    agent_loop.save_ladder_best(run_dir, index, scored.case_losses)
+    return candidate, scored.case_losses
+
+
+def test_validation_scoring_records_whether_a_refit_reproduces_the_ladder_losses(tmp_path):
+    evaluator = _open()
+    candidate, losses = _run_dir_with_ladder_best(tmp_path, evaluator)
+    candidates = {"baseline": BASELINE, "run1": candidate}
+
+    check = _score(evaluator, candidates, "validation")["ladder_reproduction"]["run1"]
+    assert check["reproduces"] is True
+    assert check["max_abs_difference"] == 0.0
+    assert check["stored_losses"] == str(candidate.parent / "ladder_best_0007.npy")
+
+    # Stored losses that the refit does not match in one case are flagged, with the size of the difference.
+    tampered = losses.copy()
+    tampered[3] += 0.01
+    agent_loop.save_ladder_best(candidate.parent, 7, tampered)
+    record = _score(evaluator, candidates, "validation")
+    assert record["ladder_reproduction"]["run1"]["reproduces"] is False
+    assert record["ladder_reproduction"]["run1"]["max_abs_difference"] == pytest.approx(0.01)
+    # A file outside a run directory, like the baseline, has no stored losses to check against.
+    assert "baseline" not in record["ladder_reproduction"]
+
+
+def test_primary_estimand_reports_whether_validation_scoring_reproduced_the_ladder(tmp_path, monkeypatch):
+    evaluator = _unlocked(monkeypatch)
+    candidate, losses = _run_dir_with_ladder_best(tmp_path, evaluator)
+    agent_loop.save_ladder_best(candidate.parent, 7, losses + 0.01)
+    outside = tmp_path / "outside.py"
+    outside.write_text(MEAN_CANDIDATE.read_text() + "\nX = 1\n")
+    candidates = {"baseline": BASELINE, "run1": candidate, "outside": outside}
+    val = Path(_score(evaluator, candidates, "validation")["output"] + ".npz")
+    locked_record = _score(evaluator, candidates, "locked_test")
+    # The Ladder's losses are validation losses; the locked test has nothing to compare them with.
+    assert locked_record["ladder_reproduction"] == {}
+    locked = Path(locked_record["output"] + ".npz")
+
+    result = final_scoring.primary_estimand(val, locked, n_resamples=20)
+    assert result["estimand"]["run1"]["reproduces_ladder"] is False
+    assert result["estimand"]["outside"]["reproduces_ladder"] is None
 
 
 # ------------------------------------------------------------ primary estimand

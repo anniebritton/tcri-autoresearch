@@ -47,6 +47,10 @@ Rules that make the locked result auditable:
 * Every partition, validation included, is scored in the runner container, so both
   halves of the primary estimand come from one boundary; `primary_estimand` refuses a
   pair that does not record it.
+* Every candidate is fitted again here. Validation scoring of the full fit compares each
+  kept candidate's per-case losses with the losses the Ladder stored for it
+  (`ladder_reproduction`), and `primary_estimand` reports whether they matched, so a
+  locked score is never silently attributed to a model the Ladder did not select.
 * The 25 and 35 kt sensitivity labels are always scored in the same pass as the 30 kt
   primary labels. The modern-era refit (fit seasons from `MODERN_ERA_START`) is a
   different fitted model and carries its own ledger key.
@@ -80,6 +84,7 @@ import getpass
 import hashlib
 import json
 import os
+import re
 import threading
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
@@ -98,6 +103,13 @@ SCORABLE_PARTITIONS = tuple(sorted({*config.PARTITIONS, *config.REALTIME_PARTITI
 # The only boundary final scoring uses. The tests substitute "process" to run the
 # same code without containers; nothing else changes it.
 ISOLATION = "docker"
+
+# A search keeps each attempt as `candidate_<index>.py` and, for an attempt that raised
+# the Ladder, its per-case validation losses as `ladder_best_<index>.npy` beside it.
+KEPT_CANDIDATE = re.compile(r"candidate_(\d{4})\.py")
+# Largest per-case difference between a refit's losses and the stored losses that still
+# counts as the same model; anything above floating-point noise is a different fit.
+LADDER_REPRODUCTION_TOLERANCE = 1e-12
 
 
 class AlreadyScoredError(RuntimeError):
@@ -485,6 +497,12 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
                 event = "final_scoring_scored" if status == "ok" else "final_scoring_failed"
                 _append({"event": event, "status": status, "utc": _utc(), **entry})
 
+    # The Ladder scored the full fit on the validation partition, so that is the one
+    # scoring a refit can be checked against.
+    reproduction = {}
+    if partition == "validation" and context["fit_variant"] == "full":
+        reproduction = ladder_reproduction(candidates, predictions, labels[config.RI_THRESHOLD_KT])
+
     # Every prediction is on disk before any analysis runs.
     scored_utc = _utc()
     rii = data.get("shipsrii")
@@ -498,6 +516,10 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
             failed=np.array(sorted(failures), dtype=str),
             clusters=clusters, basins=basins, seasons=seasons, reference=reference,
             candidate_hashes=np.array([f"{name}={sha}" for name, sha in sorted(hashes.items())]),
+            ladder_reproduced=np.array(
+                [f"{name}={'yes' if check['reproduces'] else 'no'}" for name, check in sorted(reproduction.items())],
+                dtype=str,
+            ),
             **({"shipsrii": rii["probability"], "shipsrii_cross_basin": rii["cross_basin"]} if rii else {}),
             **{f"labels_{t}kt": y for t, y in labels.items()},
             **{f"pred_{name}": p for name, p in predictions.items()},
@@ -550,6 +572,7 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
         "unlock_audit": str(config.UNLOCK_AUDIT_PATH),
         "unlock_utc": unlock_utc,
         "failures": failures,
+        "ladder_reproduction": reproduction,
         "reference": data["rates"],
         "bootstrap": {"resamples": n_resamples, "seed": config.BOOTSTRAP_SEED, "level": config.INTERVAL_LEVEL},
         "reliability_bin_edges": list(config.RELIABILITY_BIN_EDGES),
@@ -564,6 +587,39 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
     with stem.with_suffix(".json").open(mode) as handle:
         handle.write(json.dumps(record, indent=2, default=float) + "\n")
     return record
+
+
+def ladder_reproduction(candidates: dict[str, Path], predictions: dict[str, np.ndarray], y: np.ndarray) -> dict:
+    """Compare each refit's validation losses with the losses the Ladder stored for that file.
+
+    Final scoring fits every candidate again, so the model it scores is the model the Ladder
+    selected only if the fit reproduces. Equal per-case losses on the validation partition
+    show that it does; a difference means the locked test would score a different fit, and
+    is reported rather than silently accepted. Files without stored losses, such as the
+    baseline, are not checked.
+    """
+    out = {}
+    for name, path in candidates.items():
+        match = KEPT_CANDIDATE.fullmatch(Path(path).name)
+        stored_path = Path(path).parent / f"ladder_best_{match.group(1)}.npy" if match else None
+        if stored_path is None or not stored_path.exists() or name not in predictions:
+            continue
+        try:
+            stored = np.load(stored_path, allow_pickle=False)
+        except (OSError, ValueError) as exc:
+            # Recorded, never raised: this runs before the predictions are written.
+            out[name] = {"stored_losses": str(stored_path), "reproduces": False, "max_abs_difference": None,
+                         "reason": f"the stored losses could not be read: {exc}"[:200]}
+            continue
+        refit = (np.asarray(predictions[name], dtype=float) - np.asarray(y, dtype=float)) ** 2
+        if stored.shape != refit.shape:
+            out[name] = {"stored_losses": str(stored_path), "reproduces": False, "max_abs_difference": None,
+                         "reason": f"the Ladder stored {stored.size} case losses and the refit has {refit.size}"}
+            continue
+        difference = float(np.max(np.abs(refit - stored))) if refit.size else 0.0
+        out[name] = {"stored_losses": str(stored_path), "reproduces": difference <= LADDER_REPRODUCTION_TOLERANCE,
+                     "max_abs_difference": difference}
+    return out
 
 
 def shipsrii_comparison(p, rii, y, clusters, basins, **bootstrap) -> dict:
@@ -681,6 +737,11 @@ def primary_estimand(
 
     label = f"labels_{threshold_kt}kt"
     names = sorted({h.split("=", 1)[0] for h in val["candidate_hashes"].tolist()} - {"baseline"})
+    # Whether validation scoring reproduced the losses the Ladder stored; None where no
+    # stored losses existed or the output predates the check.
+    reproduced = {}
+    if "ladder_reproduced" in val.files:
+        reproduced = dict(item.split("=", 1) for item in val["ladder_reproduced"].tolist())
 
     def part(data, name, mask):
         return {"selected": data[f"pred_{name}"][mask], "baseline": data["pred_baseline"][mask],
@@ -695,6 +756,7 @@ def primary_estimand(
             continue
         out[name] = {"pooled": analysis.difference_in_differences(
             part(val, name, slice(None)), part(lock, name, slice(None)), n_resamples=n_resamples),
+            "reproduces_ladder": {"yes": True, "no": False}.get(reproduced.get(name)),
             "leave_one_cyclone_out": analysis.leave_one_cyclone_out(
                 part(val, name, slice(None)), part(lock, name, slice(None)))}
         for basin in sorted(set(val["basins"].tolist()) & set(lock["basins"].tolist())):

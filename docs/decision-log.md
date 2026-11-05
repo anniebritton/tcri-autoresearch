@@ -757,6 +757,64 @@ to the agent arm and the null-label runs; the scripted arm does not use feature 
 * Definitions follow the CIRA document's wording; the developmental definitions are given, because candidates are
   fitted and selected on developmental data.
 
+
+## 2026-11-04: Reproducible Refits Of Selected Candidates
+
+**Status.** Drafted on 2026-11-04 by Yad Konrad in a pull request; accepted by Annie Britton, study lead, on 5
+November 2026.
+
+**Raised by.** Yad Konrad, co-author, in a methods review of commit `3cf5572`.
+
+**Question.**
+Final scoring fits each selected candidate again, once for the validation partition (2016-2020) and once for the
+locked test partition (2021-2023), and the candidate runner set no random seed before calling candidate code.
+A candidate that draws from Python's or NumPy's global generator without a seed of its own, such as a random forest
+or a gradient-boosted model with `random_state` unset, therefore fits a different model each time, so the locked
+test could score a model other than the one the Ladder selected.
+The validation term of the primary estimand would also come from a fresh fit, which removes from the estimand any
+part of the selected candidate's validation advantage that came from a favourable fit.
+The scripted arm fixes `random_state=0`, so the effect is confined to the agent arm.
+
+**Evidence consulted.**
+With the runner's pinned scikit-learn 1.9.0 and synthetic data, default `HistGradientBoostingClassifier()` and
+`RandomForestClassifier()` gave different predictions on two refits in fresh processes, and identical predictions
+once Python's and NumPy's global generators were seeded before the fit.
+Fit and each prediction batch also run in separate processes, each with its own hash seed, so a candidate that orders
+columns by iterating a set of feature names can see a different column order in each process.
+The two synthetic fixtures added under `tests/fixtures/batched_prediction/` reproduce both effects through the
+production evaluator.
+
+**Decision drafted.**
+The runner seeds Python's and NumPy's global generators (`candidate_runner.SEED`) immediately before every fit and
+every prediction batch, and every candidate process runs with a fixed hash seed (`config.RUNNER_HASH_SEED`, set in
+the runner image and on the process path).
+Validation scoring of the full fit compares each kept candidate's per-case losses with the losses the Ladder stored
+for it (`ladder_best_<index>.npy`) and records whether they match, and the primary estimand reports the result for
+each selected candidate.
+
+**Alternatives rejected.**
+
+* Keeping each Ladder release's fitted model and predicting from it at final scoring.
+  It would also cover a candidate that seeds itself from the clock or from operating-system entropy, but it stores a
+  model for every release and changes the final-scoring path; the check above detects that case instead.
+* Refusing a selected candidate whose refit does not reproduce.
+  It would block the study on a file the agent was allowed to write; recording the mismatch leaves the decision to
+  the study lead.
+
+**Files changed.**
+`src/tcri/candidate_runner.py`, `src/tcri/evaluator.py`, `src/tcri/config.py`, `src/tcri/final_scoring.py`,
+`sandbox/Dockerfile`, `tests/test_batched_prediction.py`, `tests/test_final_scoring.py`, two fixtures under
+`tests/fixtures/batched_prediction/`, `docs/protocol.md`, and `docs/safeguards.md`.
+
+**Heads-up for reviewers.**
+
+* The runner image must be rebuilt with `tcri sandbox-build`; `require_current_runner` refuses the old image because
+  `candidate_runner.py` changed.
+* The tests that start containers (`TCRI_DOCKER_TESTS=1`) were not run for this draft, so the hash seed inside
+  containers rests on the image's `ENV` line until they are.
+* The change fixes which model an unseeded candidate fits; the task text, smoke test, and rendered history the agent
+  receives are unchanged.
+
 ## 2026-11-05: Candidate Measures and Leave-One-Cyclone-Out Check
 
 **Status.** Decided by Annie Britton, study lead, on 5 November 2026.

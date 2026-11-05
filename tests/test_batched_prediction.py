@@ -26,6 +26,8 @@ ROW_FUNCTION = FIXTURES / "row_function_candidate.py"
 STATE = FIXTURES / "state_candidate.py"
 BATCH_SIZE = FIXTURES / "batch_size_candidate.py"
 MODEL_WRITE = FIXTURES / "model_write_candidate.py"
+UNSEEDED_RANDOM = FIXTURES / "unseeded_random_candidate.py"
+HASH_ORDER = FIXTURES / "hash_order_candidate.py"
 FEATURES = ["day_of_year", "init_lat", "init_lon", "init_intensity_kt"]
 
 
@@ -227,3 +229,28 @@ def test_static_check_still_passes_every_candidate_the_study_writes(tmp_path):
         candidate = tmp_path / f"candidate_{number}.py"
         candidate.write_text(source)
         assert static_check(candidate) is None, source[:200]
+
+
+# ------------------------------------------------------------ reproducible refits
+#
+# Final scoring refits each selected candidate, once for the validation partition and once
+# for the locked test. A refit that differs from the fit the Ladder scored would put a
+# different model on the locked test from the one the search selected.
+
+
+def test_a_candidate_drawing_from_unseeded_global_generators_scores_identically_on_a_refit():
+    evaluator = _evaluator()
+    first = evaluator.score_candidate(UNSEEDED_RANDOM, isolation="process")
+    second = evaluator.score_candidate(UNSEEDED_RANDOM, isolation="process")
+    assert first.status == second.status == "ok"
+    assert np.array_equal(first.case_losses, second.case_losses), "a refit scored a different model"
+
+
+def test_a_candidate_depending_on_set_order_scores_identically_on_a_refit(monkeypatch):
+    # The fixed hash seed must come from the evaluator, not from the test's environment.
+    monkeypatch.delenv("PYTHONHASHSEED", raising=False)
+    evaluator = _evaluator()
+    first = evaluator.score_candidate(HASH_ORDER, isolation="process")
+    second = evaluator.score_candidate(HASH_ORDER, isolation="process")
+    assert first.status == second.status == "ok"
+    assert np.array_equal(first.case_losses, second.case_losses), "fit and prediction processes disagree on set order"

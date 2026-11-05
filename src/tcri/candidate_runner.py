@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import importlib.util
 import pickle
+import random
 import resource
 import sys
 from pathlib import Path
@@ -43,6 +44,18 @@ import numpy as np
 # predict process, so a class the candidate defines pickles and unpickles by the
 # same module path.
 MODULE_NAME = "tcri_candidate"
+
+# Seed for Python's and NumPy's global generators, set immediately before every fit and
+# every prediction batch. Final scoring refits each selected candidate, so a candidate
+# that draws from these generators without its own seed (a random forest or boosted
+# model with `random_state` unset) must refit to the model the Ladder scored. The
+# interpreter's hash seed is fixed by whatever starts this process (PYTHONHASHSEED).
+SEED = 20261104
+
+
+def _seed_global_generators() -> None:
+    random.seed(SEED)
+    np.random.seed(SEED)
 
 
 def _load_candidate(path: Path):
@@ -77,6 +90,7 @@ def main(argv: list[str]) -> int:
         bundle = np.load(bundle_path, allow_pickle=True)
         feature_names = [str(name) for name in bundle["feature_names"]]
         module = _load_candidate(Path(candidate_path))
+        _seed_global_generators()
         model = module.fit(bundle["fit_x"], bundle["fit_y"], feature_names)
         with open(model_path, "wb") as handle:
             pickle.dump(model, handle, protocol=pickle.HIGHEST_PROTOCOL)
@@ -91,6 +105,7 @@ def main(argv: list[str]) -> int:
         module = _load_candidate(Path(candidate_path))
         with open(model_path, "rb") as handle:
             model = pickle.load(handle)
+        _seed_global_generators()
         predictions = module.predict(model, bundle["x"], feature_names)
         predictions = np.asarray(predictions, dtype=np.float64).reshape(-1)
         np.save(output_path, predictions)

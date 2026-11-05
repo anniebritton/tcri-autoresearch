@@ -212,8 +212,12 @@ def _run_step(
         sys.executable, "-m", "tcri.candidate_runner", step[0], str(candidate_path),
         *(str(item) for item in step[1:]), str(memory_limit_mb),
     ]
+    # Fit and every prediction batch are separate processes; a fixed hash seed gives them
+    # one iteration order for sets of strings, as the runner image's ENV does in containers.
+    env = {**os.environ, "PYTHONHASHSEED": config.RUNNER_HASH_SEED}
     try:
-        completed = subprocess.run(command, cwd=workdir, capture_output=True, text=True, timeout=timeout_seconds)
+        completed = subprocess.run(command, cwd=workdir, capture_output=True, text=True, timeout=timeout_seconds,
+                                   env=env)
     except subprocess.TimeoutExpired:
         return "timeout", ""
     if completed.returncode != 0 or not produced.exists():

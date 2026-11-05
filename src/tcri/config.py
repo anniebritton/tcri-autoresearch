@@ -210,6 +210,12 @@ AGENT_CPUS = "2"
 # Per-candidate limits for the scoring container.
 RUNNER_CPUS = "4"
 
+# Interpreter hash seed for every candidate process, so fit and each prediction batch
+# iterate sets of strings in one order and a refit reproduces the scored model. The
+# runner image sets the same value (`sandbox/Dockerfile`); the generator seed is
+# `candidate_runner.SEED`.
+RUNNER_HASH_SEED = "0"
+
 # Shape of the synthetic smoke-test fixture. Its values are random draws and carry no
 # study information; only the column count matches the real bundle.
 SMOKE_FIT_ROWS = 2000

@@ -131,6 +131,8 @@ and frozen before either locked test is opened.
 6. The evaluator runs a static check, fits the candidate once on the fitting partition in a runner container, and
    predicts validation cases in batches holding at most one case per physical cyclone, each batch in a fresh
    container.
+   Before the fit and before each batch, the runner seeds Python's and NumPy's global generators and runs with a
+   fixed hash seed, so a refit of the same file reproduces the model the Ladder scored.
 7. The Ladder compares the candidate's per-case validation losses with the current best and releases either a new
    score or the unchanged best.
 8. The attempt is appended to the run log with its status, released score, rationale, timings, the hash of its
@@ -143,6 +145,9 @@ and frozen before either locked test is opened.
    baseline is substituted for it.
 10. When every run is finished, each selected candidate and the baseline are scored once on the locked test under
     an audited unlock and a ledger that refuses repeats.
+    Final scoring fits each candidate again, so validation scoring first compares each selected candidate's
+    per-case validation losses with the losses the Ladder stored for it, and the primary estimand reports whether
+    they matched.
 
 The scripted arm follows steps 6-10 with a seeded random draw from its frozen family in place of steps 3-5.
 
@@ -724,6 +729,7 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | --- | --- |
 | Candidate measures | Every kept candidate is described by model family, lines of code, and numeric literals, and the selected candidate also by the iteration that released it and the predictors its predictions depend on (`tcri artifacts`); descriptive only. |
 | Leave-one-cyclone-out check | The primary estimand is reported with its range over single-cyclone removals, the number of sign changes, and the most influential cyclone; descriptive only. |
+| Reproducible refits | The candidate runner seeds Python's and NumPy's global generators before every fit and prediction batch and runs with a fixed hash seed; final scoring records whether each refit reproduces the per-case losses the Ladder stored. |
 | External registration | The frozen protocol is registered outside the repository before any study run. |
 | Trace release | Code, attempt logs, prompts, candidate files, and redacted session transcripts are released after every partition has been scored. |
 
