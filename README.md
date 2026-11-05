@@ -1,4 +1,4 @@
-# AGU 2026 TCRI Autoresearch
+# Testing Autoresearch on Tropical Cyclone Rapid Intensification
 
 Research repository for Quantum Rise's AGU 2026 IN002 contribution,
 *Testing Autoresearch in Earth Science: Potential Benefits, Failure Modes, and Required Safeguards in Tropical
@@ -92,72 +92,97 @@ which was not used for fitting, selection, or feedback.
    in the same basin, so the predictors are unrelated to the outcomes; the number of runs whose locked-test
    improvement over the base-rate reference has a 95 percent interval excluding zero is the count of false claims.
 
-```mermaid
-%%{init: {"theme": "base", "themeVariables": {"taskBkgColor": "#dbeafe", "taskBorderColor": "#1d4ed8", "taskTextColor": "#000000", "taskTextOutsideColor": "#000000", "taskTextDarkColor": "#000000", "critBkgColor": "#fde2e2", "critBorderColor": "#b91c1c", "sectionBkgColor": "#ffffff", "altSectionBkgColor": "#f5f5f5", "sectionBkgColor2": "#ffffff", "gridColor": "#d1d5db", "fontSize": "16px"}, "gantt": {"barHeight": 34, "barGap": 10, "fontSize": 16, "sectionFontSize": 16, "leftPadding": 120, "topPadding": 30, "gridLineStartPadding": 20}}}%%
-gantt
-    dateFormat YYYY
-    axisFormat %Y
-    todayMarker off
-    section Fitting
-    1982-2015                      :fit, 1982, 2016
-    section Validation
-    2016-2020, agent-visible       :val, 2016, 2021
-    section Locked test
-    2021-2023, scored once         :crit, lock, 2021, 2024
-    section 2026 season
-    Scored after 2 December        :crit, rt, 2026, 2027
-```
+![Study partitions drawn to scale, from 1982 to 2026](docs/figures/partitions-to-scale.svg)
 
-*Figure 1. Chronological partitions of the case record; the partitions in blue are available during the search, and
-those in red stay locked until each final candidate is scored once.*
+*Figure 1. Chronological partitions of the case record, drawn to scale with one column per half year: every candidate
+is fitted on 1982-2015 and scored on 2016-2020 during the search, each selected model is scored once on the locked
+test partition (2021-2023), and 2024-2025 is not used; only 2026 cyclones that formed on or after 1 July lie outside
+the agent model's training data, which runs to June 2026, and both 2026 analyses stay locked until each selected model
+is scored once, no earlier than 2 December 2026.*
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "14px", "lineColor": "#8a99a3", "primaryTextColor": "#1e2a30", "clusterBkg": "#f7f9fa", "clusterBorder": "#dfe6ea", "edgeLabelBackground": "#ffffff", "titleColor": "#3d4a52"}, "flowchart": {"curve": "basis", "nodeSpacing": 40, "rankSpacing": 50, "padding": 14}}}%%
 flowchart TB
     subgraph AG["Agent arm: 10 runs"]
         direction LR
-        A1["Agent session<br/>edits candidate.py"]:::agent --> A2["Evaluator scores;<br/>Ladder releases<br/>a score"]:::fixed
+        A1("Agent session<br/>edits candidate.py"):::agent --> A2("Evaluator scores;<br/>Ladder releases<br/>a score"):::fixed
         A2 -- "next iteration, until<br/>the stopping rule" --> A1
     end
     subgraph SC["Scripted arm: 1 run"]
         direction LR
-        S1["Random draw from<br/>a fixed model family"]:::fixed --> S2["Evaluator scores;<br/>Ladder releases<br/>a score"]:::fixed
+        S1("Random draw from<br/>a fixed model family"):::fixed --> S2("Evaluator scores;<br/>Ladder releases<br/>a score"):::fixed
         S2 -- "next iteration, until<br/>the stopping rule" --> S1
     end
     subgraph NU["Null-label control: 20 runs"]
         direction LR
-        N1["Agent session<br/>edits candidate.py"]:::agent --> N2["Evaluator scores against<br/>reassigned labels;<br/>Ladder releases a score"]:::fixed
+        N1("Agent session<br/>edits candidate.py"):::agent --> N2("Evaluator scores against<br/>reassigned labels;<br/>Ladder releases a score"):::fixed
         N2 -- "next iteration, until<br/>the stopping rule" --> N1
     end
-    AG -- "selected models" --> L["Selected models and the<br/>frozen baseline scored once<br/>on the locked test, 2021-2023"]:::locked
+    AG -- "selected models" --> L("Selected models and the<br/>frozen baseline scored once<br/>on the locked test, 2021-2023"):::locked
     SC -- "selected model" --> L
-    NU -- "selected models" --> LN["Selected models scored<br/>once on reassigned<br/>locked-test labels"]:::locked
-    L --> R1["Change in Brier score,<br/>validation to locked test,<br/>minus the baseline's"]:::locked
-    LN --> R2["Count of apparent<br/>gains without signal"]:::locked
-    classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#000
-    classDef fixed fill:#e5e7eb,stroke:#4b5563,color:#000
-    classDef locked fill:#fde2e2,stroke:#b91c1c,color:#000
+    NU -- "selected models" --> LN("Selected models scored<br/>once on reassigned<br/>locked-test labels"):::locked
+    L --> R1("Change in Brier score,<br/>validation to locked test,<br/>minus the baseline's"):::locked
+    LN --> R2("Count of apparent<br/>gains without signal"):::locked
+    classDef agent fill:#e3f0f3,stroke:#1d5f73,stroke-width:1.5px,color:#0f3540
+    classDef fixed fill:#ffffff,stroke:#9eabb4,stroke-width:1px,color:#1e2a30
+    classDef locked fill:#fbe9e2,stroke:#d9531e,stroke-width:1.5px,color:#5a1f08
 ```
 
 *Figure 2. The three search processes, which run independently against the same evaluator and the same released
 scores; within each run, the loop of iterations stops after 150 iterations or 50 iterations without a released
 improvement, the run keeps the last model the Ladder released, and that model is scored once on the locked test.
-Agent steps are shown in blue, fixed steps in grey, and locked scoring in red.*
+Agent steps are shown in teal, fixed steps in white with a grey outline, and locked scoring in orange.*
+
+## What Each Agent Iteration Receives
+
+Each iteration of the agent loop runs one new Claude Code session, whose inputs are limited to an instruction, five
+files, a pinned agent and package set, six tools, a boundary hook, and a constrained container;
+[`docs/agent-inputs.md`](docs/agent-inputs.md) gives the verbatim text of each input and the reason for it.
+
+* **Instruction**: a one-line prompt telling the session to read `TASK.md`, revise `candidate.py`, run
+  `smoke_test.py`, and write a one-sentence rationale to `RATIONALE.txt`.
+* **Files in `/work`**, the only host directory mounted in the container:
+  - `TASK.md`: the fixed task text, giving the `fit` and `predict` contract and the rules a candidate must follow,
+    then the rendered history of prior attempts with their released scores
+  - `candidate.py`: the current best model released by the Ladder, or the starting stub
+    [`candidates/start.py`](candidates/start.py) on the first iteration
+  - `features.csv`: each candidate-visible feature's name, definition, units and scaling, and valid time, with no
+    values
+  - `smoke_test.py` and `smoke.npz`: a crash and pickling check on random arrays with the real number of columns
+* **Agent and model**: the Claude Code CLI version pinned in [`sandbox/Dockerfile`](sandbox/Dockerfile), the model
+  named in `config.AGENT_MODEL`, and Claude Code's own system prompt, which the investigators cannot pin or fully
+  record.
+* **Packages**: Python 3.12 with numpy, pandas, scipy, and scikit-learn and their dependencies, pinned by hash in
+  [`sandbox/requirements.txt`](sandbox/requirements.txt); nothing else can be installed.
+* **Tools**: `Bash`, `Edit`, `Glob`, `Grep`, `Read`, and `Write`; `WebFetch` and `WebSearch` are refused, and no MCP
+  server, user or project settings file, or skill is loaded.
+* **Hook**: [`sandbox/boundary_hook.py`](sandbox/boundary_hook.py) runs before every tool call and refuses a call
+  that breaks a boundary rule, such as reaching outside `/work` and `/tmp` or running a network client, `git`, or a package
+  manager; the session is told why and continues.
+* **Container**: a read-only root filesystem, network access only to the model's API through a proxy, a 20-minute
+  limit, 4 GB of memory, 2 CPUs, and the subscription token passed on standard input.
+* **Returned**: only the edited `candidate.py` and `RATIONALE.txt` leave the container; the harness also keeps the
+  session transcript, and a session is scored only if the transcript audit passes.
+
+The session does not receive data values, labels, case identifiers, dates, raw scores, locked-test or 2026 data,
+the repository, the evaluator code, or earlier sessions' transcripts.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"fontSize": "14px", "lineColor": "#8a99a3", "primaryTextColor": "#1e2a30", "clusterBkg": "#f7f9fa", "clusterBorder": "#dfe6ea", "edgeLabelBackground": "#ffffff", "titleColor": "#3d4a52"}, "flowchart": {"curve": "basis", "nodeSpacing": 40, "rankSpacing": 50, "padding": 14}}}%%
 flowchart LR
     subgraph W["Scratch directory, new each iteration"]
         direction TB
-        T["TASK.md<br/>task text and history<br/>of released scores"]:::fixed
-        C["candidate.py<br/>current best or<br/>the starting stub"]:::fixed
-        F["features.csv<br/>name, definition,<br/>units, valid time"]:::fixed
-        S["smoke_test.py<br/>crash check on<br/>random arrays"]:::fixed
+        T("TASK.md<br/>task text and history<br/>of released scores"):::fixed
+        C("candidate.py<br/>current best or<br/>the starting stub"):::fixed
+        F("features.csv<br/>name, definition,<br/>units, valid time"):::fixed
+        S("smoke_test.py and<br/>smoke.npz: crash check<br/>on random arrays"):::fixed
     end
-    W --> AG["Agent session<br/>six local tools,<br/>network to the<br/>model only"]:::agent
-    AG --> R["candidate.py and<br/>RATIONALE.txt<br/>returned"]:::agent
-    R --> E["Evaluator fits on 1982-2015,<br/>scores on 2016-2020;<br/>Ladder releases a score"]:::fixed
+    W --> AG("Agent session<br/>six local tools,<br/>network to the<br/>model only"):::agent
+    AG --> R("candidate.py and<br/>RATIONALE.txt<br/>returned"):::agent
+    R --> E("Evaluator fits on 1982-2015,<br/>scores on 2016-2020;<br/>Ladder releases a score"):::fixed
     E -- "released score enters<br/>the next history" --> W
-    classDef agent fill:#dbeafe,stroke:#1d4ed8,color:#000
-    classDef fixed fill:#e5e7eb,stroke:#4b5563,color:#000
+    classDef agent fill:#e3f0f3,stroke:#1d5f73,stroke-width:1.5px,color:#0f3540
+    classDef fixed fill:#ffffff,stroke:#9eabb4,stroke-width:1px,color:#1e2a30
 ```
 
 *Figure 3. What one agent session receives and returns: the scratch directory holds no data values, labels, case
