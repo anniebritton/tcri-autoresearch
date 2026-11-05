@@ -937,7 +937,7 @@ decisions table), `AGENTS.md` (People), `tests/test_realtime.py` (two tests set 
   entries from development tests, reconciled on 27 October 2026.
 * Locked-data access control was verified by the full test suite with containers enabled
   (`TCRI_DOCKER_TESTS=1 uv run pytest`), which passed on 5 November 2026 at commit `6a3d2d0` of the freeze branch,
-  whose code is unchanged in the tagged commit.
+  and the tagged commit differs from it in code only by one comment in `src/tcri/config.py`.
 * The weekly capture gate stays open until the last capture after 29 November, and the registration gate closes when
   the external registration is made.
 * Any change after the freeze gets its own dated entry here, and the registration is updated to point to it.
