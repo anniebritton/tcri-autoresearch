@@ -206,5 +206,5 @@ Write as a peer-reviewed earth-science paper would: implicit or informal phrasin
 ## People
 
 * Annie Britton (Quantum Rise): study lead and abstract author.
-* The predictor allowlist and case-eligibility rules are reviewed by the study lead before the protocol is frozen;
-  confirm with her before writing anything that implies the review is complete.
+* The study lead reviewed the predictor allowlist and case-eligibility rules before the protocol freeze on
+  5 November 2026; any later change to them needs her approval and a dated decision-log entry.

@@ -921,19 +921,23 @@ the primary estimand, reliability bins, and prospective floors were final, befor
 registered.
 
 **Decision.**
-The study lead confirmed both reviews as complete, and the protocol was frozen at 22 UTC on 5 November 2026
+The study lead confirmed both reviews as complete and decided the protocol freeze at 22 UTC on 5 November 2026
 (`config.PROSPECTIVE_FREEZE_UTC`).
-The frozen artifact is the repository at Git tag `protocol-freeze-2026-11-05`, which holds every item listed in the
-protocol's Prospective Procedure, and an archive of that tag is registered outside the repository before any study
-run.
+The frozen artifact and its time stamp are the merge commit tagged `protocol-freeze-2026-11-05`, which holds every
+item listed in the protocol's Prospective Procedure, and an archive of that tag is registered outside the repository
+before any study run.
 
 **Files changed.**
-`src/tcri/config.py` (`PROSPECTIVE_FREEZE_UTC`), `docs/protocol.md` (freeze gates, decisions table).
+`src/tcri/config.py` (`PROSPECTIVE_FREEZE_UTC`), `docs/protocol.md` (freeze gates, review statements, schedule,
+decisions table), `AGENTS.md` (People), `tests/test_realtime.py` (two tests set the unfrozen state explicitly).
 
 **Heads-up for reviewers.**
 
-* No locked-test or 2026 outcome had been read at the freeze: the final-scoring ledger and the unlock audit hold only
+* Locked-test and 2026 outcomes had not been read at the freeze: the final-scoring ledger and the unlock audit hold only
   entries from development tests, reconciled on 27 October 2026.
+* Locked-data access control was verified by the full test suite with containers enabled
+  (`TCRI_DOCKER_TESTS=1 uv run pytest`), which passed on 5 November 2026 at commit `6a3d2d0` of the freeze branch,
+  whose code is unchanged in the tagged commit.
 * The weekly capture gate stays open until the last capture after 29 November, and the registration gate closes when
   the external registration is made.
 * Any change after the freeze gets its own dated entry here, and the registration is updated to point to it.

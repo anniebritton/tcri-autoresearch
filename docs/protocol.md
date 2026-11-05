@@ -241,12 +241,13 @@ adopted, because it conditions the population on the outcome.
 A label requires a best-track fix 24 hours after initialization, which conditions the estimand on storm survival.
 That is forced rather than chosen, and the report states it.
 
-These rules must be reviewed before the protocol is frozen.
+The study lead reviewed these rules before the protocol freeze on 5 November 2026.
 
 ## Predictor Rule
 
 Candidate code may receive only information available at forecast issuance.
-The rule is implemented in `src/tcri/allowlist.py` and is reviewed before the protocol freeze.
+The rule is implemented in `src/tcri/allowlist.py`, and the study lead reviewed it before the protocol freeze on
+5 November 2026.
 It yields the environmental rows at t=0, positions 2-17 of the GOES infrared records `IRM1` and `IRM3` (described
 under Packed rows below), and the evaluator-derived fields `init_intensity_kt`, `intensity_6h_before_kt`, `intensity_12h_before_kt`, `init_lat`,
 `init_lon`, `day_of_year`, `basin_is_al`, and `distance_to_land_km`.
@@ -740,13 +741,13 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | Reproducible refits | The candidate runner seeds Python's and NumPy's global generators before every fit and prediction batch and runs with a fixed hash seed; final scoring records whether each refit reproduces the per-case losses the Ladder stored. |
 | External registration | The frozen protocol is registered outside the repository before any study run. |
 | Trace release | Code, attempt logs, prompts, candidate files, and redacted session transcripts are released after every partition has been scored. |
-| Protocol freeze | The study lead confirmed the predictor allowlist, case rules, primary estimand, reliability bins, and prospective floors as final, and the protocol was frozen at 22 UTC on 5 November 2026. |
+| Protocol freeze | The study lead confirmed the predictor allowlist, case rules, primary estimand, reliability bins, and prospective floors as final, and decided the protocol freeze at 22 UTC on 5 November 2026; the frozen artifact is the merge commit tagged `protocol-freeze-2026-11-05`. |
 
-## Open Decisions And Freeze Gates
+## Freeze Gates
 
-The protocol was frozen at 22 UTC on 5 November 2026 (`config.PROSPECTIVE_FREEZE_UTC`, Git tag
-`protocol-freeze-2026-11-05`), after the methods review and the study lead's review of the predictor allowlist and
-case rules.
+The study lead decided the protocol freeze at 22 UTC on 5 November 2026 (`config.PROSPECTIVE_FREEZE_UTC`), after the
+methods review and her review of the predictor allowlist and case rules; the frozen artifact and its time stamp are
+the merge commit tagged `protocol-freeze-2026-11-05`.
 
 No 2026 case is scored until every gate below is met.
 The prospective boundary is set by the agent model's training-data cutoff and moves only if the agent model changes.
@@ -773,8 +774,7 @@ The prospective boundary is set by the agent model's training-data cutoff and mo
 ## Schedule
 
 * **Week of 26 October 2026:** review of the methods, plans, predictor allowlist, and case rules.
-* **After that review:** close the gates above and freeze the protocol, on a date set by working back from the run
-  time needed before December.
+* **5 November 2026:** the protocol is frozen.
 * **After the freeze:** run the primary, null, and scripted arms from empty work directories.
 * **Through 29 November 18 UTC:** capture eligible 2026 cases without inspecting any aggregate result.
 * **No earlier than 2 December:** verify capture completeness and score both 2026 analyses once against the
