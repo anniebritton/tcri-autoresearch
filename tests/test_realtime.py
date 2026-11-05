@@ -235,7 +235,7 @@ def test_build_records_its_inputs_and_never_overwrites(tmp_path, at_sea, monkeyp
     root = _capture_root(tmp_path)
     summary = realtime.build(root=root, out=tmp_path / "builds")
     metadata = json.loads((Path(summary["build"]) / "build.json").read_text())
-    assert metadata["prospective_freeze_utc"] is None and metadata["as_of"] is None
+    assert metadata["prospective_freeze_utc"] == config.PROSPECTIVE_FREEZE_UTC and metadata["as_of"] is None
     assert metadata["last_eligible_init_utc"] == "2026-11-29T18:00:00Z"
     sha = hashlib.sha256(BDECK.read_bytes()).hexdigest()
     assert metadata["inputs"][f"btk/{BDECK.name}"] == sha
@@ -272,6 +272,7 @@ def test_unlocked_read_aligns_features_and_checks_the_freeze(tmp_path, at_sea, m
     evaluator._features = ["SHRD_h+000", "NAGE_h+000", "init_intensity_kt"]
 
     # No 2026 read of any kind before the freeze, or before 2 December.
+    monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", None)
     for partition in ("full_season_2026", "prospective"):
         with pytest.raises(LockedPartitionError, match="PROSPECTIVE_FREEZE_UTC"):
             Evaluator.matrices(evaluator, partition)

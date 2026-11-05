@@ -911,3 +911,30 @@ The choice that the proposal guards against is removed by fixing this reading no
 **Files changed.**
 `docs/protocol.md` (Run-To-Run Variation, decisions table).
 
+## 2026-11-05: Protocol Freeze
+
+**Status.** Decided by Annie Britton, study lead, on 5 November 2026.
+
+**Question.**
+The freeze gates required the study lead's review of the predictor allowlist and case rules, and confirmation that
+the primary estimand, reliability bins, and prospective floors were final, before the protocol could be frozen and
+registered.
+
+**Decision.**
+The study lead confirmed both reviews as complete, and the protocol was frozen at 22 UTC on 5 November 2026
+(`config.PROSPECTIVE_FREEZE_UTC`).
+The frozen artifact is the repository at Git tag `protocol-freeze-2026-11-05`, which holds every item listed in the
+protocol's Prospective Procedure, and an archive of that tag is registered outside the repository before any study
+run.
+
+**Files changed.**
+`src/tcri/config.py` (`PROSPECTIVE_FREEZE_UTC`), `docs/protocol.md` (freeze gates, decisions table).
+
+**Heads-up for reviewers.**
+
+* No locked-test or 2026 outcome had been read at the freeze: the final-scoring ledger and the unlock audit hold only
+  entries from development tests, reconciled on 27 October 2026.
+* The weekly capture gate stays open until the last capture after 29 November, and the registration gate closes when
+  the external registration is made.
+* Any change after the freeze gets its own dated entry here, and the registration is updated to point to it.
+

@@ -740,15 +740,18 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | Reproducible refits | The candidate runner seeds Python's and NumPy's global generators before every fit and prediction batch and runs with a fixed hash seed; final scoring records whether each refit reproduces the per-case losses the Ladder stored. |
 | External registration | The frozen protocol is registered outside the repository before any study run. |
 | Trace release | Code, attempt logs, prompts, candidate files, and redacted session transcripts are released after every partition has been scored. |
+| Protocol freeze | The study lead confirmed the predictor allowlist, case rules, primary estimand, reliability bins, and prospective floors as final, and the protocol was frozen at 22 UTC on 5 November 2026. |
 
 ## Open Decisions And Freeze Gates
 
-The one open decision is to set the protocol freeze, after the methods review and the predictor and case-rule review.
+The protocol was frozen at 22 UTC on 5 November 2026 (`config.PROSPECTIVE_FREEZE_UTC`, Git tag
+`protocol-freeze-2026-11-05`), after the methods review and the study lead's review of the predictor allowlist and
+case rules.
 
 No 2026 case is scored until every gate below is met.
 The prospective boundary is set by the agent model's training-data cutoff and moves only if the agent model changes.
 
-* [ ] The predictor allowlist and case rules are reviewed.
+* [x] The predictor allowlist and case rules are reviewed.
 * [x] The CIRA developmental and HURDAT2 files are retrieved, hashed, parsed, and joined.
 * [x] SHIPS-RII `stext` coverage and exact matching are measured for 2016-2023.
 * [x] Public a-decks and working b-decks are in the versioned capture.
@@ -756,12 +759,12 @@ The prospective boundary is set by the agent model's training-data cutoff and mo
 * [x] Developmental-file identity and duplication are inspected.
 * [x] Ambiguous cyclone mappings are adjudicated.
 * [x] The null generator and false-claim rule are confirmed.
-* [ ] The estimand, bins, and prospective floors are frozen, the floors justified by the simulation.
+* [x] The estimand, bins, and prospective floors are frozen, the floors justified by the simulation.
 * [x] The per-field allowlist table exists.
-* [ ] The agent, model, task text, environment, score release, limits, and failure policy are recorded in the
+* [x] The agent, model, task text, environment, score release, limits, and failure policy are recorded in the
   frozen artifact; each is implemented and logged per run, and Claude Code's own system prompt cannot be recorded.
 * [x] One full loop has measured practical cost.
-* [ ] Locked-data access control is verified: no agent or runner container can reach the locked rows, and every
+* [x] Locked-data access control is verified: no agent or runner container can reach the locked rows, and every
   unlock is recorded in the unlock audit and the final-scoring ledger.
 * [ ] The capture is run every Monday through the end of the season, and a second copy passes a restoration check.
 * [ ] The complete protocol artifact is frozen and time-stamped in a controlled repository and registered outside it
