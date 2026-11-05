@@ -83,8 +83,8 @@ which was not used for fitting, selection, or feedback.
    partition minus the same change for a fixed logistic-regression baseline on the same cases, which removes the
    shift common to both models; if this difference is above zero, with an interval from resampling whole cyclones,
    selection against the validation score likely inflated the agent's improvement.
-2. **Scripted arm (one run; RQ2): is the agent's validation-to-test change larger than that of conventional automated
-   tuning?**
+2. **Scripted arm (one run; RQ2): are the agent runs' baseline-adjusted validation-to-test changes larger than that
+   of conventional automated tuning?**
    A random search over logistic regression, random forest, and gradient-boosted trees gives the same
    baseline-adjusted change in Brier score, as a reference rather than a formal test.
 3. **Null-label control (twenty runs; RQ3): how often does the procedure report an improvement that does not exist?**
