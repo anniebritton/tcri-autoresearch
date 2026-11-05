@@ -748,6 +748,8 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 The study lead decided the protocol freeze at 22 UTC on 5 November 2026 (`config.PROSPECTIVE_FREEZE_UTC`), after the
 methods review and her review of the predictor allowlist and case rules; the frozen artifact and its time stamp are
 the merge commit tagged `protocol-freeze-2026-11-05`.
+An archive of that commit was registered on OSF on 5 November 2026 as an OSF Preregistration
+([osf.io/wz4k2](https://osf.io/wz4k2/)).
 
 No 2026 case is scored until every gate below is met.
 The prospective boundary is set by the agent model's training-data cutoff and moves only if the agent model changes.
@@ -768,7 +770,7 @@ The prospective boundary is set by the agent model's training-data cutoff and mo
 * [x] Locked-data access control is verified: no agent or runner container can reach the locked rows, and every
   unlock is recorded in the unlock audit and the final-scoring ledger.
 * [ ] The capture is run every Monday through the end of the season, and a second copy passes a restoration check.
-* [ ] The complete protocol artifact is frozen and time-stamped in a controlled repository and registered outside it
+* [x] The complete protocol artifact is frozen and time-stamped in a controlled repository and registered outside it
   (for example OSF or AsPredicted).
 
 ## Schedule
