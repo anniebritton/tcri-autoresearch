@@ -627,7 +627,7 @@ rate before the rule against reporting locked statistics existed; no candidate h
 
 ## Limitations
 
-There are five main limitations.
+There are six main limitations.
 First, developmental predictors are analyses along the final best track while real-time predictors use operational
 tracks and forecast fields, so the prospective result cannot by itself isolate overfitting.
 Second, the agent's model and system prompt cannot be pinned exactly, so results describe a time-bounded evaluation
@@ -636,6 +636,11 @@ Third, labels require a best-track fix 24 hours after initialization, which cond
 survival.
 Fourth, the harness and the task text were written with Claude Code, the agent product under test; the frozen task
 text, the boundary tests, and the per-session transcript audit limit what that authorship could change.
+Fifth, the agent's model was trained on data through June 2026 and may hold information about the 2016-2023
+cyclones, such as NHC tropical cyclone reports, published RI case studies, and SHIPS-RII verification, so a selected
+model may suit the locked test partition (2021-2023) through what the agent recalls rather than through what the
+search found; this would make the locked-test result, and the primary estimand, look better than the search alone
+warrants, and only the prospective test is free of it.
 Lastly, the null count, the run-to-run summary, and the prospective test rest on few replicates or events and are
 interpreted descriptively.
 
