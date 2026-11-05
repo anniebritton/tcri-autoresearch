@@ -51,9 +51,9 @@ REALTIME_PARTITIONS = ("full_season_2026", "prospective")
 # any returned statistic.
 LOCKED_PARTITIONS = frozenset({"locked_test", "prospective", "full_season_2026"})
 
-# Protocol-freeze timestamp, ISO UTC. Unset until the protocol is frozen and
-# time-stamped; no 2026 case can be scored while it is unset. Never backdate it.
-PROSPECTIVE_FREEZE_UTC: str | None = None
+# Protocol-freeze decision time, ISO UTC, set at the freeze (docs/decision-log.md, 2026-11-05);
+# no 2026 case can be scored while it is unset. Never backdate it.
+PROSPECTIVE_FREEZE_UTC: str | None = "2026-11-05T22:00:00Z"
 
 # Prospective boundary, ISO UTC: the end of the training-data cutoff month of AGENT_MODEL
 # (June 2026 for claude-opus-5-5, per the "Training data cutoff" in Anthropic's Claude Opus 5.5
