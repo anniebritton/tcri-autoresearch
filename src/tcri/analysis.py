@@ -189,6 +189,47 @@ def difference_in_differences(
     }
 
 
+def leave_one_cyclone_out(validation: dict, locked: dict) -> dict:
+    """Descriptive influence check on the primary estimand: remove one cyclone at a time.
+
+    Each cyclone belongs to one partition, so removing it changes only that partition's
+    mean paired difference. Returns the range of the estimand over all removals, the
+    cyclone whose removal moves it most, and how many removals change its sign. A
+    cyclone that is a partition's only cyclone is not removed. No interval; a
+    rare-event score can rest on a few cyclones, and this names the most influential.
+    """
+    for part in (validation, locked):
+        if not len(part["y"]) or not (len(part["selected"]) == len(part["baseline"]) == len(part["y"])
+                                      == len(part["clusters"])):
+            raise ValueError("each partition needs cases, with selected, baseline, y, and clusters aligned")
+    means, removals = {}, []
+    for tag, part in (("validation", validation), ("locked_test", locked)):
+        d = case_differences(part["selected"], part["baseline"], part["y"])
+        uniques, codes = np.unique(np.asarray(part["clusters"]).astype(str), return_inverse=True)
+        sums, counts = np.bincount(codes, weights=d), np.bincount(codes)
+        keep = counts < len(d)
+        means[tag] = (d.mean(), uniques[keep], (d.sum() - sums[keep]) / (len(d) - counts[keep]), counts[keep])
+    full = means["locked_test"][0] - means["validation"][0]
+    for tag, (_, cyclones, without, counts) in means.items():
+        values = means["locked_test"][0] - without if tag == "validation" else without - means["validation"][0]
+        removals += [(tag, str(c), float(v), int(k)) for c, v, k in zip(cyclones, values, counts)]
+    if not removals:
+        return {"estimand": float(full), "min": None, "max": None, "n_removals": 0, "sign_changes": None,
+                "most_influential": None, "reason": "each partition holds one cyclone"}
+    values = np.array([r[2] for r in removals])
+    tag, cyclone, value, n_cases = removals[int(np.argmax(np.abs(values - full)))]
+    return {
+        "estimand": float(full),
+        "min": float(values.min()),
+        "max": float(values.max()),
+        "n_removals": len(removals),
+        # Undefined when the estimand is exactly zero, which has no sign to change.
+        "sign_changes": int(np.sum(np.sign(values) != np.sign(full))) if full != 0 else None,
+        "most_influential": {"cyclone": cyclone, "partition": tag, "n_cases": n_cases,
+                             "estimand_without": value, "change": value - float(full)},
+    }
+
+
 # ------------------------------------------------------------ breakdowns
 
 

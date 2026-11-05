@@ -247,3 +247,51 @@ def test_floor_is_unchanged_when_the_tables_are_reloaded_from_json():
     table = {k: {"mean_half_width": w, "mc_se": 0.0} for k, w in widths.items()}
     reloaded = json.loads(json.dumps(table))
     assert floor_simulation.floor([table]) == floor_simulation.floor([reloaded]) == 100
+
+
+def test_leave_one_cyclone_out_matches_recomputation_and_names_the_most_influential_cyclone():
+    val, locked = _partition("V", 1), _partition("L", 2, shift=0.05)
+    # One locked cyclone with a large selected-model error dominates the estimand.
+    heavy = locked["clusters"] == locked["clusters"][0]
+    locked["selected"] = np.where(heavy, 1.0 - locked["y"], locked["selected"])
+    out = analysis.leave_one_cyclone_out(val, locked)
+    full = analysis.difference_in_differences(val, locked, n_resamples=10)["estimand"]
+    assert out["estimand"] == pytest.approx(full)
+    keep = ~heavy
+    by_hand = analysis.difference_in_differences(
+        val, {k: v[keep] for k, v in locked.items()}, n_resamples=10)["estimand"]
+    top = out["most_influential"]
+    assert (top["cyclone"], top["partition"]) == (str(locked["clusters"][0]), "locked_test")
+    assert top["estimand_without"] == pytest.approx(by_hand)
+    assert out["min"] <= top["estimand_without"] <= out["max"]
+    assert out["n_removals"] == len(np.unique(val["clusters"])) + len(np.unique(locked["clusters"]))
+
+
+def test_leave_one_cyclone_out_removing_a_validation_cyclone_changes_only_the_validation_term():
+    val, locked = _partition("V", 3), _partition("L", 4)
+    first = val["clusters"][0]
+    out = analysis.leave_one_cyclone_out(val, locked)
+    keep = val["clusters"] != first
+    expected = analysis.difference_in_differences({k: v[keep] for k, v in val.items()}, locked,
+                                                  n_resamples=10)["estimand"]
+    d_val = analysis.case_differences(val["selected"], val["baseline"], val["y"])
+    d_locked = analysis.case_differences(locked["selected"], locked["baseline"], locked["y"])
+    assert expected == pytest.approx(d_locked.mean() - d_val[keep].mean())
+    assert out["min"] <= expected <= out["max"]
+
+
+def test_leave_one_cyclone_out_counts_sign_changes_and_handles_one_cyclone_per_partition():
+    def part(prefix, d_by_cyclone):
+        y = np.zeros(2 * len(d_by_cyclone))
+        baseline = np.full(len(y), 0.5)
+        # Squared error of selected minus baseline equals d on each case of that cyclone.
+        selected = np.sqrt(np.repeat(np.asarray(d_by_cyclone) + 0.25, 2))
+        return {"selected": selected, "baseline": baseline, "y": y,
+                "clusters": np.repeat([f"{prefix}{i}" for i in range(len(d_by_cyclone))], 2)}
+    # Locked mean 0.01, validation mean 0: removing the locked cyclone at +0.05 flips the sign.
+    out = analysis.leave_one_cyclone_out(part("V", [0.0, 0.0]), part("L", [0.05, -0.01, -0.01]))
+    assert out["estimand"] == pytest.approx(0.01)
+    assert out["sign_changes"] == 1
+    assert out["most_influential"]["cyclone"] == "L0"
+    single = analysis.leave_one_cyclone_out(part("V", [0.0]), part("L", [0.05]))
+    assert single["n_removals"] == 0 and single["most_influential"] is None

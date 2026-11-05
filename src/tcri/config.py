@@ -139,6 +139,11 @@ PREDICT_BATCH_SEED = 20260819
 # Prediction batches run concurrently, each in its own process or container.
 PREDICT_WORKERS = 6
 
+# Predictor-dependence measure (`tcri.artifacts.predictors_used`): fitting-partition rows
+# sampled, and the seed for the sample and the column permutations.
+ARTIFACT_SAMPLE_ROWS = 300
+ARTIFACT_SEED = 20261105
+
 # Environment variable that must carry a non-empty justification before any locked
 # partition can be materialized. A keyword argument is not an access control: the
 # agent can read the source that defines it.

@@ -64,6 +64,7 @@ uv run python -m tcri.cli score candidates/baseline.py --isolation docker
 uv run python -m tcri.cli scripted-search --budget 150
 uv run python -m tcri.cli agent-loop --iterations 10 --backend stub
 uv run python -m tcri.cli agent-loop --iterations 10 --backend headless --workdir runs/<name>
+uv run python -m tcri.cli artifacts --workdir runs/<name>  # candidate size, family, literals, predictors used
 uv run python -m tcri.cli split-demo       # fixed baseline under three splits of the fitting period
 uv run python -m tcri.cli floor-simulation # prospective floors from fitting data only
 uv run python -m tcri.cli capture          # versioned retrieval of the NHC real-time sources
