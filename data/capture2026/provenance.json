@@ -23,6 +23,18 @@
       "finished_utc": "2026-10-27T00:35:35Z",
       "ok": true,
       "run_id": "2026-10-27T00:33:43Z"
+    },
+    {
+      "counts": {
+        "absent_upstream": 2,
+        "changed": 4,
+        "new": 25,
+        "unchanged": 2526
+      },
+      "failures": 0,
+      "finished_utc": "2026-11-02T14:27:23Z",
+      "ok": true,
+      "run_id": "2026-11-02T14:25:33Z"
     }
   ],
   "sources": {
@@ -45,7 +57,28 @@
       "root": "/Users/anniebritton/Documents/qr-dev/agu26-tcri-autoresearch/data/capture2026",
       "verified_utc": "2026-10-26T23:32:07Z",
       "versions_checked": 2374
+    },
+    {
+      "kind": "verify",
+      "ok": true,
+      "root": "/Users/anniebritton/Documents/qr-dev/agu26-tcri-autoresearch/data/capture2026",
+      "verified_utc": "2026-10-27T00:35:51Z",
+      "versions_checked": 2546
+    },
+    {
+      "kind": "verify",
+      "ok": true,
+      "root": "/Users/anniebritton/Library/CloudStorage/OneDrive-QuantumRise/QR Agents - Documents/Science/capture2026",
+      "verified_utc": "2026-10-29T18:39:39Z",
+      "versions_checked": 2546
+    },
+    {
+      "kind": "verify",
+      "ok": true,
+      "root": "/private/tmp/claude-502/-Users-anniebritton-Documents-qr-dev-agu26-tcri-autoresearch/9fc97a59-9742-4008-bee4-be9dce594966/scratchpad/restore/capture2026",
+      "verified_utc": "2026-10-29T18:40:08Z",
+      "versions_checked": 2546
     }
   ],
-  "versions_retained": 2546
+  "versions_retained": 2579
 }

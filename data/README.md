@@ -185,14 +185,17 @@ uv run tcri capture --verify --root D  # verify another copy, which may be read-
 
 ### Restoration Test
 
-The protocol requires two storage locations and a recorded restoration check after each dated archive; only one
-location exists today.
+The protocol requires two storage locations and a recorded restoration check after each dated archive.
+The second location is the Quantum Rise OneDrive folder
+`~/Library/CloudStorage/OneDrive-QuantumRise/QR Agents - Documents/Science`, which holds one dated zip archive per
+capture run, named `capture2026-YYYY-MM-DD.zip`; earlier archives are kept.
+After each `tcri capture` run:
 
-1. Copy the collection to the second location, for example
-   `rsync -a data/capture2026/ /Volumes/<backup>/capture2026/`.
-2. Run `uv run tcri capture --verify --root /Volumes/<backup>/capture2026`.
+1. From `data/`, write the archive: `zip -qr -X "<second location>/capture2026-YYYY-MM-DD.zip" capture2026`.
+2. Unzip it into an empty scratch directory and run `uv run tcri capture --verify --root <scratch>/capture2026`.
 3. Confirm `"ok": true` and that `versions_checked` equals the primary's latest count; the record lands in the
    primary's `verifications.jsonl`.
+   Delete the scratch copy.
 
 ## Manual 2026 Snapshot
 
