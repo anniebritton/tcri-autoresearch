@@ -144,6 +144,8 @@ These are not peer reviewed; they are cited as documented operational practice.
 
 Cited for context only.
 
+* Allen, A., W. P. Bruinsma, M. Maier-Gerber, H. Cook, M. Chantry, and R. E. Turner, 2026: AIFS-TC: A simple
+  correction competitive with the operational frontier for tropical cyclone intensity forecasting. arXiv:2608.09959.
 * Askarbekuly, N., M. Al Mdfaa, A. Helaly, G. Ferrer, and M. Mazzara, 2026: Autoresearch with coding agents:
   Generalizers and metric-maximizers on Quran recitation data. arXiv:2607.18064.
 * Baker, B., and Coauthors, 2025: Monitoring reasoning models for misbehavior and the risks of promoting obfuscation.
