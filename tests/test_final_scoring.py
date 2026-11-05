@@ -453,6 +453,9 @@ def test_primary_estimand_combines_validation_and_locked_runs(tmp_path, monkeypa
     pooled = result["estimand"]["agent_run1"]["pooled"]
     assert pooled["estimand"] == pytest.approx(pooled["locked_difference"] - pooled["validation_difference"])
     assert {"AL", "EP"} <= set(result["estimand"]["agent_run1"])
+    influence = result["estimand"]["agent_run1"]["leave_one_cyclone_out"]
+    assert influence["estimand"] == pytest.approx(pooled["estimand"])
+    assert influence["min"] <= influence["most_influential"]["estimand_without"] <= influence["max"]
 
 
 def test_primary_estimand_refuses_inputs_that_do_not_define_it(tmp_path, monkeypatch):

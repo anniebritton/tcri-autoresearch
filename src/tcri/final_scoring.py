@@ -756,7 +756,9 @@ def primary_estimand(
             continue
         out[name] = {"pooled": analysis.difference_in_differences(
             part(val, name, slice(None)), part(lock, name, slice(None)), n_resamples=n_resamples),
-            "reproduces_ladder": {"yes": True, "no": False}.get(reproduced.get(name))}
+            "reproduces_ladder": {"yes": True, "no": False}.get(reproduced.get(name)),
+            "leave_one_cyclone_out": analysis.leave_one_cyclone_out(
+                part(val, name, slice(None)), part(lock, name, slice(None)))}
         for basin in sorted(set(val["basins"].tolist()) & set(lock["basins"].tolist())):
             out[name][basin] = analysis.difference_in_differences(
                 part(val, name, val["basins"] == basin), part(lock, name, lock["basins"] == basin),
