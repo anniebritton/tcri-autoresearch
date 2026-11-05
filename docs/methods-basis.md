@@ -79,7 +79,7 @@ Status labels:
 
 | Method | Our use | Basis | Status | Note |
 |---|---|---|---|---|
-| Adaptive reuse of a holdout | The study's subject | Dwork et al. 2015; Blum & Hardt 2015; Cawley & Talbot 2010; Varma & Simon 2006 | Supported | Cite for the problem, not the remedy; we add no noise. |
+| Adaptive reuse of a holdout | The study's subject | Dwork et al. 2015; Blum & Hardt 2015; Cawley & Talbot 2010; Varma & Simon 2006; Ding et al. 2026 | Supported | Cite for the problem, not the remedy; we add no noise. Ding et al. (preprint survey) list validating that a closed loop's internal metric tracks scientific validity as an open problem for autonomous research agents, and find no LLM-era system in their corpus with an externally validated in-loop check. |
 | Size of adaptive overfitting in practice | Expectation-setting | Recht et al. 2019; Roelofs et al. 2019; Schneider, Bischl & Feurer 2025 | Partial | Recht and Roelofs find little pure adaptive overfitting, which motivates the baseline-differenced estimand. Schneider et al. find tuning selects a configuration worse than default in about a tenth of cases, the closest analog to the scripted arm. |
 | Random-search comparator | 150 queries over a frozen family | Bergstra & Bengio 2012; Li & Talwalkar 2019 | Supported | We use it as a divergence reference, not an efficiency baseline; state that. |
 | Repeated runs | Ten agent runs, all frozen before scoring | Bouthillier et al. 2021; Henderson et al. 2018; Kapoor et al. 2025 | Partial | The first two support this by analogy; Kapoor et al. address agent evaluation directly. |

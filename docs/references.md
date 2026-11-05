@@ -155,6 +155,8 @@ Cited for context only.
   autonomous ML engineering? arXiv:2609.40303.
 * Cheng, A., and Coauthors, 2025: Let the barbarians in: How AI can accelerate systems performance research.
   arXiv:2512.14806.
+* Ding, T., A. Nannapaneni, B. Liu, and L. Zhang, 2026: Autonomous research agents: A survey of AI scientists and
+  the verification gap. arXiv:2608.05179.
 * Hambardzumyan, K., and Coauthors, 2026: AIRA2: Overcoming bottlenecks in AI research agents. arXiv:2603.26499.
 * Jiang, Z., and Coauthors, 2025: AIDE: AI-driven exploration in the space of code. arXiv:2502.13138.
 * Karpathy, A., 2026: autoresearch. Code repository, https://github.com/karpathy/autoresearch.
