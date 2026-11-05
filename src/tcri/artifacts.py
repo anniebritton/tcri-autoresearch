@@ -1,0 +1,245 @@
+"""Descriptive measures of the candidate files one agent run produced.
+
+The protocol ("Run-To-Run Variation") reports, for every kept candidate of a run,
+its model family, its lines of code, and its count of numeric literals, and for the
+selected candidate the iteration that released it and the number of predictors its
+predictions depend on. The static measures read source only and never run it. The
+predictor count fits the candidate in the runner container and predicts on a fixed
+sample of fitting-partition rows, so it reads no validation or locked data.
+"""
+
+from __future__ import annotations
+
+import ast
+import io
+import json
+import tokenize
+from pathlib import Path
+
+import numpy as np
+
+from tcri import config
+from tcri.agent_loop import Attempt, check_kept_candidates, ladder_best
+from tcri.provenance import read_jsonl
+
+# A testable column with fewer observed values than this in the sample is reported as sparse.
+SPARSE_ROWS = 5
+
+# scikit-learn subpackages whose classes are predictive models rather than
+# preprocessing, selection, or utilities.
+ESTIMATOR_MODULES = frozenset({
+    "calibration", "discriminant_analysis", "dummy", "ensemble", "gaussian_process", "isotonic",
+    "kernel_ridge", "linear_model", "naive_bayes", "neighbors", "neural_network", "semi_supervised", "svm", "tree",
+})
+
+
+def _imports(tree: ast.Module) -> dict[str, str]:
+    """Map each name an import binds to the dotted path it stands for."""
+    bound = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    bound[alias.asname] = alias.name
+                else:
+                    root = alias.name.split(".")[0]
+                    bound[root] = root
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for alias in node.names:
+                bound[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return bound
+
+
+def _dotted(node: ast.AST) -> list[str] | None:
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    return [node.id, *reversed(parts)]
+
+
+def library_references(tree: ast.Module, root: str) -> list[str]:
+    """Sorted dotted paths under `root` that the source refers to, resolved through imports."""
+    bound = _imports(tree)
+    found = set()
+    for node in ast.walk(tree):
+        # The outermost attribute chain only; `a.b.C` is one reference, not three.
+        if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(getattr(node, "ctx", None), ast.Load):
+            parts = _dotted(node)
+            if parts and parts[0] in bound:
+                path = ".".join([bound[parts[0]], *parts[1:]])
+                if path.split(".")[0] == root:
+                    found.add(path)
+    # Drop prefixes of longer references, which are the same chain seen part-way.
+    return sorted(p for p in found if not any(q.startswith(p + ".") for q in found))
+
+
+def model_classes(tree: ast.Module) -> list[str]:
+    """scikit-learn model classes the source refers to, such as `LogisticRegression`."""
+    out = set()
+    for path in library_references(tree, "sklearn"):
+        parts = path.split(".")
+        if len(parts) >= 3 and parts[1] in ESTIMATOR_MODULES and parts[-1][:1].isupper():
+            out.add(parts[-1])
+    return sorted(out)
+
+
+def _docstring_lines(tree: ast.Module) -> set[int]:
+    lines = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+            first = node.body[0]
+            first_value = getattr(first, "value", None)
+            if isinstance(first, ast.Expr) and isinstance(first_value, ast.Constant) and isinstance(first_value.value, str):
+                lines.update(range(first.lineno, first.end_lineno + 1))
+    return lines
+
+
+def lines_of_code(source: str, tree: ast.Module) -> int:
+    """Lines holding code: not blank, not only a comment, and not part of a docstring."""
+    skip = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT,
+            tokenize.ENCODING, tokenize.ENDMARKER}
+    lines = set()
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type not in skip:
+            lines.update(range(token.start[0], token.end[0] + 1))
+    return len(lines - _docstring_lines(tree))
+
+
+def numeric_literals(tree: ast.Module) -> list[float]:
+    """Every int, float, or complex literal other than 0 and 1; booleans are not numbers here."""
+    values = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float, complex) and node.value not in (0, 1):
+            values.append(node.value)
+    return values
+
+
+def static_measures(source: str) -> dict:
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        return {"parsed": False, "error": f"SyntaxError: {exc.msg} (line {exc.lineno})"}
+    literals = numeric_literals(tree)
+    classes = model_classes(tree)
+    return {
+        "parsed": True,
+        "model_classes": classes,
+        "model_family": "+".join(classes) if classes else "no scikit-learn model class",
+        "uses_scipy_optimize": any(p.startswith("scipy.optimize") for p in library_references(tree, "scipy")),
+        "lines_of_code": lines_of_code(source, tree),
+        "numeric_literals": len(literals),
+        "distinct_numeric_literals": len({repr(v) for v in literals}),
+    }
+
+
+def predictors_used(evaluator, candidate_path: Path, isolation: str = "docker",
+                    n_rows: int = config.ARTIFACT_SAMPLE_ROWS, seed: int = config.ARTIFACT_SEED) -> dict:
+    """How many predictors the fitted candidate's predictions depend on.
+
+    The candidate is fitted on the full fitting partition, as in scoring. A fixed
+    sample of fitting rows is then predicted twice unchanged and once with each column
+    permuted within the sample. A column is used when permuting it changes any
+    prediction of the sample. A column with fewer than two distinct values in the
+    sample, a missing value counting as one value, is untestable rather than unused,
+    and a column with fewer than `SPARSE_ROWS` observed values in the sample is counted
+    as sparse, since a dependence that shows only on its few rows is easily missed.
+
+    Each prediction batch holds one version of every sample row, so batches are the
+    size of the sample, about the size of a scoring batch. If the two unchanged copies
+    differ, the candidate's predictions are not a function of the row alone (random,
+    or dependent on the rest of the batch), no count is defined, and the status says so.
+    The sample rows are rows the model was fitted on; a model that memorizes its
+    training rows may depend on predictors differently out of sample.
+    """
+    fit_x, fit_y, _ = evaluator.matrices("fit")
+    rng = np.random.default_rng(seed)
+    sample = fit_x[np.sort(rng.choice(len(fit_x), size=min(n_rows, len(fit_x)), replace=False))]
+    n, p = sample.shape
+    blocks, untestable, sparse = [sample, sample], [], []
+    for j in range(p):
+        column = sample[:, j]
+        observed = column[~np.isnan(column)]
+        if len(np.unique(observed)) + int(len(observed) < n) < 2:
+            untestable.append(j)
+        elif len(observed) < SPARSE_ROWS:
+            sparse.append(j)
+        shuffled = sample.copy()
+        for _ in range(20):  # a permutation that happens to leave the column unchanged tests nothing
+            shuffled[:, j] = column[rng.permutation(n)]
+            if j in untestable or not np.array_equal(shuffled[:, j], column, equal_nan=True):
+                break
+        blocks.append(shuffled)
+    target = np.vstack(blocks)
+    # Group = sample row: `cyclone_batches` then puts one version of each row in each batch.
+    groups = np.tile(np.arange(n), p + 2)
+    predictions, failure = evaluator.predict(candidate_path, fit_x, fit_y, target, groups, isolation=isolation)
+    if failure is not None:
+        return {"status": failure.status, "detail": failure.detail}
+    copies = predictions.reshape(p + 2, n)
+    out = {"n_predictors_offered": p, "n_untestable": len(untestable), "n_sparse": len(sparse), "sample_rows": n}
+    if not np.array_equal(copies[0], copies[1]):
+        return {"status": "nondeterministic", "n_predictors_used": None, **out}
+    changed = np.any(copies[2:] != copies[0], axis=1)
+    used = [j for j in range(p) if changed[j] and j not in untestable]
+    names = evaluator.features
+    return {"status": "ok", "n_predictors_used": len(used), **out, "used": [names[j] for j in used]}
+
+
+def read_attempts(workdir: Path) -> list[Attempt]:
+    """The run's attempt records, refusing a log too old to identify its candidates."""
+    records = read_jsonl(Path(workdir) / "attempts.jsonl")
+    if not records:
+        raise ValueError(f"{workdir} holds no attempts.jsonl records")
+    if any("ladder_improved" not in r for r in records):
+        raise ValueError("the log predates Ladder records; its selected candidate cannot be identified")
+    known = set(Attempt.__dataclass_fields__)
+    return [Attempt(**{k: v for k, v in r.items() if k in known}) for r in records]
+
+
+def null_replicate_of(workdir: Path) -> int | None:
+    """The run's null-label replicate, from every attempt record and the manifest, which must agree."""
+    values = {a.null_replicate for a in read_attempts(workdir)}
+    values |= {m.get("null_replicate") for m in read_jsonl(Path(workdir) / "manifests.jsonl")}
+    if len(values) != 1:
+        raise ValueError(f"attempt records and manifests disagree on the null replicate: {sorted(values, key=str)}")
+    return values.pop()
+
+
+def run_measures(workdir: Path, evaluator=None, every_iteration: bool = False, isolation: str = "docker") -> dict:
+    """Static measures for every kept candidate of one agent run; the predictor count
+    for the selected candidate, or for every scored candidate with `every_iteration`.
+
+    `evaluator` is needed only for the predictor count; without one it is skipped.
+    Attempt indices start at 0.
+    """
+    workdir = Path(workdir)
+    attempts = read_attempts(workdir)
+    codes = check_kept_candidates(workdir, attempts)  # refuses a kept file whose hash is missing or wrong
+    selected = ladder_best(attempts)
+    rows = []
+    for attempt in attempts:
+        if attempt.index not in codes:
+            continue  # a session that failed before returning code kept no file
+        row = {"index": attempt.index, "status": attempt.status, "ladder_improved": attempt.ladder_improved,
+               **static_measures(codes[attempt.index])}
+        wanted = attempt.status == "ok" and (every_iteration or (selected and attempt.index == selected.index))
+        if evaluator is not None and wanted:
+            row["predictors"] = predictors_used(evaluator, workdir / f"candidate_{attempt.index:04d}.py", isolation)
+        rows.append(row)
+    return {
+        "workdir": str(workdir),
+        "selected_index": selected.index if selected else None,
+        "iterations_logged": len(attempts),
+        "candidates": rows,
+    }
+
+
+def write(result: dict, out: Path | None) -> None:
+    text = json.dumps(result, indent=2) + "\n"
+    if out is None:
+        print(text, end="")
+    else:
+        Path(out).write_text(text)

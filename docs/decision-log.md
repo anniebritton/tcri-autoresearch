@@ -757,3 +757,53 @@ to the agent arm and the null-label runs; the scripted arm does not use feature 
 * Definitions follow the CIRA document's wording; the developmental definitions are given, because candidates are
   fitted and selected on developmental data.
 
+## 2026-11-05: Candidate Measures and Leave-One-Cyclone-Out Check
+
+**Status.** Decided by Annie Britton, study lead, on 5 November 2026.
+
+**Question.**
+The protocol reported only the model family of each selected candidate, so it could not say whether candidates grow
+in size or complexity across iterations, or whether a selected model leans on constants tuned against the released
+score.
+It also gave no check on whether the primary estimand rests on a few cyclones, although RI is a rare event.
+
+**Evidence consulted.**
+Askarbekuly et al. (2026, arXiv:2607.18064), sections 5.1, 5.3, 6, and 8.3.
+Their main evidence was a mechanical count over the final solution files (hard-coded answer identifiers), which
+anyone can recompute, rather than their hypothesis tests on three runs per arm.
+Their fifth design rule asks that a scalar score be reported with its components, because the entire held-out
+difference between their arms came from one abstention error on a split with two such rows.
+
+**Decision.**
+`tcri artifacts` reports, for every kept candidate of a run, its model family, lines of code, and numeric literals
+other than 0 and 1, and for the selected candidate the iteration that released it and the number of predictors whose
+permutation within a fixed sample of fitting-partition rows changes its predictions.
+`tcri estimand` reports, beside each primary estimand, its range over single-cyclone removals, the number of
+removals that change its sign, and the most influential cyclone.
+Both are descriptive.
+
+**Alternatives rejected.**
+
+* Counting predictors from the names in the source: a candidate can select columns by pattern or use all of them, so
+  the count would not be defined.
+* Counting predictors on validation rows: fitting-partition rows give the same dependence without reading the
+  partition the score is computed on.
+* A test or interval on either measure: with ten runs and one estimand per run, they are reported as values.
+
+**Files changed.**
+`src/tcri/artifacts.py`, `src/tcri/analysis.py` (`leave_one_cyclone_out`), `src/tcri/final_scoring.py`,
+`src/tcri/cli.py`, `src/tcri/config.py` (`ARTIFACT_SAMPLE_ROWS`, `ARTIFACT_SEED`), `tests/test_artifacts.py`,
+`tests/test_analysis.py`, `tests/test_final_scoring.py`, `docs/protocol.md`, `docs/methods-basis.md`,
+`docs/references.md`, and `AGENTS.md`.
+
+**Heads-up for reviewers.**
+
+* Numeric literals count constants of every kind, including hyperparameters chosen without the score; the count
+  bounds tuned constants from above.
+* The predictor count reflects the fitted model on a sample of fitting rows; a predictor that matters only on rows
+  outside the sample, or only through rare missing-value patterns, can be missed, and the sampled rows are rows the
+  model was fitted on, so a model that memorizes its training rows may depend on predictors differently out of
+  sample.
+* A candidate whose predictions are random, or depend on the other rows of the prediction batch, gets no predictor
+  count.
+

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from tcri import capture, config, dataset, identity, provenance, realtime, sandbox, scripted_search, shipsrii
+from tcri import artifacts, capture, config, dataset, identity, provenance, realtime, sandbox, scripted_search, shipsrii
 from tcri import agent_loop as loop_module
 from tcri.evaluator import Evaluator
 
@@ -141,6 +141,17 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
     if scored:
         best = min(scored, key=lambda item: item.score)
         print(f"best score: {best.score} at attempt {best.index}")
+
+
+def cmd_artifacts(args: argparse.Namespace) -> None:
+    workdir = Path(args.workdir)
+    evaluator = None
+    if not args.static_only:
+        sandbox.require_current_runner()
+        evaluator = Evaluator(null_replicate=artifacts.null_replicate_of(workdir))
+        evaluator.prepare()
+    result = artifacts.run_measures(workdir, evaluator, every_iteration=args.every_iteration)
+    artifacts.write(result, Path(args.out) if args.out else None)
 
 
 def cmd_rii_coverage(args: argparse.Namespace) -> None:
@@ -384,6 +395,15 @@ def build_parser() -> argparse.ArgumentParser:
     floor.add_argument("--resamples", type=int, default=2000)
     floor.add_argument("--out", default=None)
     floor.set_defaults(func=cmd_floor_simulation)
+
+    measures = subparsers.add_parser(
+        "artifacts", help="model family, size, numeric literals, and predictors used, for one agent run's candidates")
+    measures.add_argument("--workdir", required=True, help="an agent-loop run directory")
+    measures.add_argument("--every-iteration", action="store_true",
+                          help="count predictors used for every scored candidate, not only the selected one")
+    measures.add_argument("--static-only", action="store_true", help="skip the predictor count; no container runs")
+    measures.add_argument("--out", default=None)
+    measures.set_defaults(func=cmd_artifacts)
 
     build_sandbox = subparsers.add_parser("sandbox-build", help="build the sandbox images and start the egress proxy")
     build_sandbox.set_defaults(func=cmd_sandbox_build)

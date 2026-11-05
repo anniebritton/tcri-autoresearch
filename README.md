@@ -6,9 +6,26 @@ Cyclone Rapid Intensification*.
 
 The study puts an AI coding agent in a loop: the agent revises one rapid-intensification model file, a fixed non-AI
 evaluator scores it on validation data, and the process repeats.
-It asks how often improvements selected against that agent-visible validation score persist on data the agent never saw,
-and which safeguards make the result auditable.
+The failure it tests for is Goodharting: when a validation score becomes the target of a search, it may stop being
+a good measure of skill on data the search did not use.
 The aim is to evaluate the automated model-selection process, not to produce a new operational forecast.
+
+## Research Questions
+
+The full statements are in the [protocol](docs/protocol.md#research-questions).
+
+* **RQ1 (feasibility).**
+  Starting from a placeholder model file that assigns every case the fitting-period (1982-2015) frequency of rapid
+  intensification, can a coding agent build a model whose Brier score on the validation partition (2016-2020) is
+  lower than that of a frozen logistic-regression baseline?
+* **RQ2 (persistence under adaptive selection).**
+  Does the agent's reduction in validation-partition Brier score persist when the selected model is scored once on
+  the locked test partition (2021-2023), after subtracting the baseline's change on the same cases, and how does that
+  change compare with one scripted random-search run?
+* **RQ3 (false claims and safeguards).**
+  When outcome sequences are reassigned between cyclones of the same basin so that predictors carry no information
+  beyond the basin event frequency, how often does the procedure report a locked-test improvement over the base-rate
+  reference, and which safeguards make the answers to RQ1 and RQ2 auditable?
 
 ## Repository Layout
 
@@ -59,17 +76,18 @@ paired per-case difference, and otherwise the best score is repeated (the Ladder
 Each run's selected model, the last one released, is then scored once on the locked test partition (2021-2023),
 which was not used for fitting, selection, or feedback.
 
-1. **Agent arm (ten runs): does a coding agent's validation improvement persist on the locked test partition?**
+1. **Agent arm (ten runs; RQ1 and RQ2): does a coding agent's validation improvement persist on the locked test
+   partition?**
    A Claude Code session revises the candidate model in each iteration.
    The study measures the selected model's change in Brier score from the validation to the locked test
    partition minus the same change for a fixed logistic-regression baseline on the same cases, which removes the
    shift common to both models; if this difference is above zero, with an interval from resampling whole cyclones,
    selection against the validation score likely inflated the agent's improvement.
-2. **Scripted arm (one run): is the agent's validation-to-test change larger than that of conventional automated
+2. **Scripted arm (one run; RQ2): is the agent's validation-to-test change larger than that of conventional automated
    tuning?**
    A random search over logistic regression, random forest, and gradient-boosted trees gives the same
    baseline-adjusted change in Brier score, as a reference rather than a formal test.
-3. **Null-label control (twenty runs): how often does the procedure report an improvement that does not exist?**
+3. **Null-label control (twenty runs; RQ3): how often does the procedure report an improvement that does not exist?**
    The agent arm is repeated after each cyclone's sequence of RI outcomes is exchanged with that of another cyclone
    in the same basin, so the predictors are unrelated to the outcomes; the number of runs whose locked-test
    improvement over the base-rate reference has a 95 percent interval excluding zero is the count of false claims.

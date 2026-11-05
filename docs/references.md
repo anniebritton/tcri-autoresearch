@@ -1,7 +1,7 @@
 # References
 
 Every source cited in the study documents (`protocol.md`, `methods-basis.md`, `decision-log.md`, `agent-inputs.md`,
-and `safeguards.md`), together with the sources reviewed for the decisions of October 2026.
+and `safeguards.md`), together with the sources reviewed for the decisions of October and November 2026.
 Each entry that has a DOI, publisher page, report URL, or arXiv identifier was confirmed against it; sources relied on for a
 specific statement were read in full.
 Sources are grouped by type, because peer-review status determines how each may be cited: technical documentation and
@@ -29,6 +29,7 @@ context only.
   AsPredicted registration guidance.
 * **Predictor documentation review (2026-10-26).** Kaplan & DeMaria 2003; DeMaria et al. 2005; Kaplan et al. 2010,
   2015; CIRA SHIPS predictor-file documentation.
+* **Candidate measures and leave-one-cyclone-out check (2026-11-05).** Askarbekuly et al. 2026.
 
 ## Peer-Reviewed Sources
 
@@ -96,6 +97,7 @@ context only.
   doi:10.1177/0956797611417632.
 * Skalse, J., N. H. R. Howe, D. Krasheninnikov, and D. Krueger, 2022: Defining and characterizing reward gaming. *Adv. Neural Inf. Process. Syst.*, 35, 9460-9471.
 * Slocum, C. J., J. A. Knaff, C. R. Sampson, and coauthors, 2026: Real-time and postseason tropical cyclone intensity estimate differences. *Wea. Forecasting*, 41, 1617-1627, doi:10.1175/WAF-D-25-0126.1.
+* Strathern, M., 1997: 'Improving ratings': Audit in the British university system. *European Review*, 5, 305-321, doi:10.1017/S1062798700002660.
 * Su, H., and Coauthors, 2020: Applying satellite observations of tropical cyclone internal structures to rapid intensification forecast with machine learning. *Geophys. Res. Lett.*, 47, e2020GL089102, doi:10.1029/2020GL089102.
 * Tashman, L. J., 2000: Out-of-sample tests of forecasting accuracy: An analysis and review. *Int. J. Forecasting*, 16, 437-450, doi:10.1016/S0169-2070(00)00065-0.
 * Torn, R. D., and C. Snyder, 2012: Uncertainty of tropical cyclone best-track information. *Wea. Forecasting*, 27, 715-729, doi:10.1175/WAF-D-11-00085.1.
@@ -141,8 +143,12 @@ These are not peer reviewed; they are cited as documented operational practice.
 
 Cited for context only.
 
+* Askarbekuly, N., M. Al Mdfaa, A. Helaly, G. Ferrer, and M. Mazzara, 2026: Autoresearch with coding agents:
+  Generalizers and metric-maximizers on Quran recitation data. arXiv:2607.18064.
 * Baker, B., and Coauthors, 2025: Monitoring reasoning models for misbehavior and the risks of promoting obfuscation.
   arXiv:2503.11926.
+* Bertran, M. A., A. Roth, and Z. S. Wu, 2026: What fits (into few tokens) doesn't overfit: Compression and
+  generalization in ML research agents. arXiv:2606.11045.
 * Borthwick, A., S. Ash, and A. Galczak, 2026: RoboPhD: Evolving diverse complex agents under tight evaluation
   budgets. arXiv:2604.04347.
 * Brilliantov, K., A. Hernández-Cano, and E. Abbé, 2026: How much of a harness does a strong agent need for
@@ -156,6 +162,7 @@ Cited for context only.
   case studies. arXiv:2607.27191.
 * Krakovna, V., and Coauthors, 2020: Specification gaming: The flip side of AI ingenuity. DeepMind blog.
 * Lange, R. T., Y. Imajuku, and E. Cetin, 2025: ShinkaEvolve. arXiv:2509.19349.
+* Manheim, D., and S. Garrabrant, 2018: Categorizing variants of Goodhart's law. arXiv:1803.04585.
 * METR, 2025: Recent frontier models are reward hacking. Blog.
 * Nam, J., and Coauthors, 2025b: DS-STAR: Data science agent via iterative planning and verification.
   arXiv:2509.21825.
