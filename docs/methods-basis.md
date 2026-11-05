@@ -15,7 +15,7 @@ Status labels:
 
 | Method | Our use | Basis | Status | Note |
 |---|---|---|---|---|
-| Rapid-intensification threshold | Max wind rises at least 30 kt in 24 h, Atlantic and eastern Pacific | Kaplan & DeMaria 2003; Kaplan, DeMaria & Knaff 2010 | Partial | Kaplan & DeMaria 2003 derived it from the Atlantic only, 1989-2000, as approximately the 95th percentile; Kaplan et al. 2010 place 30 kt at the 94th percentile in the Atlantic and the 92nd in the eastern Pacific. Write "the conventional 30 kt in 24 h threshold", not "the 95th percentile". |
+| Rapid-intensification threshold | Max wind rises at least 30 kt in 24 h, Atlantic and eastern Pacific | Kaplan & DeMaria 2003; Kaplan, DeMaria & Knaff 2010; Alet et al. 2026 | Partial | Kaplan & DeMaria 2003 derived it from the Atlantic only, 1989-2000, as approximately the 95th percentile; Kaplan et al. 2010 place 30 kt at the 94th percentile in the Atlantic and the 92nd in the eastern Pacific. Write "the conventional 30 kt in 24 h threshold", not "the 95th percentile". Alet et al. 2026 verify the RI forecasts of an operational AI weather model (WeatherNext Cyclones) against the same definition, with precision-recall curves and a reliability diagram, against deterministic numerical models but not SHIPS-RII. |
 | Probabilistic target | Probability of rapid intensification | Kaplan et al. 2010; Kaplan et al. 2015; Rozoff & Kossin 2011 | Supported | Operational RII is probabilistic and verified with the Brier skill score. |
 | Labels from final best track | HURDAT2 is the sole label source | Landsea & Franklin 2013 | Supported | Carries 8-14 kt per-fix intensity uncertainty; 25 and 35 kt sensitivity analyses are reported. Most eastern-Pacific intensities are satellite-based (DeMaria & Kaplan 1999). |
 | Working versus final labels | Score 2026 on working b-decks, then final best track | Slocum et al. 2026 | Supported | Only 29-38 percent of cases have consistent real-time and postseason intensity during extreme intensity change, so rapid-intensification cases are the least stable labels. |
@@ -46,7 +46,7 @@ Status labels:
 
 | Method | Our use | Basis | Status | Note |
 |---|---|---|---|---|
-| Chronological partitions | Fit 1982-2015; validation 2016-2020; locked test 2021-2023; prospective 2026 | Tashman 2000; Cerqueira, Torgo & Mozetič 2020 | Supported | Cerqueira et al. find out-of-sample holdout best for non-stationary series. Tashman favors multiple origins; a single split is defensible for an adaptive-reuse study but is a stated limit. |
+| Chronological partitions | Fit 1982-2015; validation 2016-2020; locked test 2021-2023; prospective 2026 | Tashman 2000; Cerqueira, Torgo & Mozetič 2020; Alet et al. 2026 | Supported | Cerqueira et al. find out-of-sample holdout best for non-stationary series. Tashman favors multiple origins; a single split is defensible for an adaptive-reuse study but is a stated limit. Alet et al. froze every design choice on a 2022 validation year, then scored 2023-2025 with the model retrained through the end of the preceding year, the same freeze-then-test order applied to a tropical cyclone model. |
 | One cyclone, one partition | Grouping by physical cyclone | Roberts et al. 2017 | Supported | Block wherever dependence exists. |
 | 2026 handling | Prospective test plus full-season secondary | See [`protocol.md`](protocol.md) | Choice | Floors from the fitting-period subsampling simulation. |
 

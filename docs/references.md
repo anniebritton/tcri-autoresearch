@@ -34,6 +34,7 @@ context only.
 ## Peer-Reviewed Sources
 
 * Aberson, S. D., and M. DeMaria, 1994: Verification of a nested barotropic hurricane track forecast model (VICBAR). *Mon. Wea. Rev.*, 122, 2804-2815, doi:10.1175/1520-0493(1994)122<2804:VOANBH>2.0.CO;2.
+* Alet, F., T. R. Andersson, I. Price, S. Markou, and Coauthors, 2026: Operational tropical cyclone forecasting with AI. *Nature*, 657, 680-688, doi:10.1038/s41586-026-10953-2.
 * Aygün, E., A. Belyaeva, G. Comanici, and Coauthors, 2026: An AI system to help scientists write expert-level empirical software. *Nature*, 654, 909-916, doi:10.1038/s41586-026-10658-6.
 * Bergstra, J., and Y. Bengio, 2012: Random search for hyper-parameter optimization. *J. Mach. Learn. Res.*, 13, 281-305.
 * Blum, A., and M. Hardt, 2015: The Ladder: A reliable leaderboard for machine learning competitions. *Proc. 32nd ICML*, PMLR 37, 1006-1014.

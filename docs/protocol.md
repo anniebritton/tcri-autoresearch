@@ -776,7 +776,9 @@ The 2026 analysis reports eligible cyclone, case, and event counts, paired Brier
 intervals, SHIPS-RII results on the matched subset only, developmental-versus-real-time field comparisons when a
 developmental release exists, and score changes after the final best-track revision.
 
-Every conclusion is scoped to the tested task, agent, model version, task text, data, and query budget.
+Every conclusion is scoped to the tested task, agent, model version, task text, data, and query budget, and to the
+candidate toolset: Python with scikit-learn, NumPy, SciPy, and pandas at the versions pinned in
+`sandbox/requirements.txt`.
 
 After every partition has been scored, the code, each run's attempt log, prompts, candidate files, and session
 transcripts with the subscription token redacted are released, so every agent session can be inspected and every
