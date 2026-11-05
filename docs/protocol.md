@@ -427,10 +427,15 @@ without the eastern-Pacific 2023 cases whose best-track version differs from the
 The primary agent protocol runs ten times with the same configuration.
 All ten selected candidates are frozen before either untouched test is scored, every one is scored once, and all
 are reported together, so no run can be chosen for its test result.
+A run whose selected candidate fails final scoring on the validation partition (2016-2020) or the locked test
+partition (2021-2023), or whose refit does not reproduce the per-case validation losses the Ladder stored for it,
+stays among the ten as reported, marked failed or flagged as unreproduced, and no other candidate from that run is
+substituted for it.
 RQ2 is answered by the per-run primary estimands read side by side, including how much they differ between runs;
 no pooled summary or test across runs is computed.
-The report gives the distribution of validation and locked-test scores, score differences, and failed iterations,
-and designates one run by seed for single-model diagnostic figures.
+The report gives the distribution of validation and locked-test scores, score differences, and failed iterations.
+The run shown in single-model diagnostic figures is the first primary agent run started, fixed before any locked
+scoring.
 `tcri artifacts` describes each run's candidates without running them on validation or locked data: for every kept
 candidate, the scikit-learn model classes it refers to (its model family), its lines of code excluding blanks,
 comments, and docstrings, and its count of numeric literals other than 0 and 1, which includes constants tuned
@@ -648,7 +653,7 @@ cyclones, such as NHC tropical cyclone reports, published RI case studies, and S
 model may suit the locked test partition (2021-2023) through what the agent recalls rather than through what the
 search found; this would make the locked-test result, and the primary estimand, look better than the search alone
 warrants, and only the prospective test is free of it.
-Lastly, the null count, the run-to-run summary, and the prospective test rest on few replicates or events and are
+Lastly, the null count, the ten per-run estimands, and the prospective test rest on few replicates or events and are
 interpreted descriptively.
 
 ## Compute And Budget
