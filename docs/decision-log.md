@@ -942,3 +942,90 @@ decisions table), `AGENTS.md` (People), `tests/test_realtime.py` (two tests set 
   the external registration is made.
 * Any change after the freeze gets its own dated entry here, and the registration is updated to point to it.
 
+## 2026-11-06: Restart of Primary Run 1 After a Host Disk Failure
+
+**Status.** Decided by Annie Britton, study lead, on 6 November 2026, before any locked-partition outcome was read.
+
+**Raised by.** Annie Britton, study lead, after the first primary agent run stopped.
+
+**Question.**
+The first primary agent run was started at 22:45 UTC on 5 November 2026 from commit `7c3bd7a`, which differs from
+the frozen tag `protocol-freeze-2026-11-05` (`3643d23`) only by the OSF registration record in `docs/protocol.md`.
+Attempts are numbered from 0.
+Attempts 32 to 43 were logged with status `error` and `OSError: [Errno 28] No space left on device`, raised while the
+harness staged fit data or a fitted model for the runner container or, in one attempt, inside that container,
+because the disk of the host computer had filled.
+The harness then ended without writing `stopped.json` and without a console message, because its console log could
+not be written, after writing the prompt for attempt 44.
+The rendered history that each later session receives shows these attempts as failed, without the error text, so
+the sessions after attempt 32 could not tell a full disk from a defect in their own code.
+The protocol keeps a run among the ten when its selected candidate fails final scoring or does not reproduce its
+stored losses, but it does not say how to treat a run that stops because the host computer fails before the run
+reaches its stopping rule.
+
+**Evidence consulted.**
+The stopped run's `attempts.jsonl` and `manifests.jsonl`, the restarted run's manifest, the images' Dockerfile and
+requirements hashes, and the diagnosis of the disk failure: free disk space fell while the run was going, `du` and
+`lsof +L1` (both also run with `sudo`) did not show where, and stopping colima returned the space.
+
+**Decision.**
+A run is not a primary run, and is restarted from an empty work directory under the frozen protocol, only when its
+attempt log records an operating-system error on the host computer (such as `ENOSPC`, a full disk, or `EIO`, an
+input/output error), or when the harness process ends without writing `stopped.json` before the run reaches its
+stopping rule.
+Each use of this rule gets its own dated entry in this log, committed before the replacement run releases its first
+score, and every stopped run is reported in full: its validation-partition (2016-2020) trajectory, its failed attempts
+among the observed evaluator defects, and its traces in the trace release.
+A stopped run's selected candidate is not scored on the locked test partition (2021-2023) or on any 2026 partition,
+so each primary run slot still receives exactly one locked scoring.
+This decision amends the protocol rule that the single-model diagnostic figures use the first primary agent run
+started: they use the restarted primary run 1, because the stopped run is not a primary run.
+It does not change the rule that a primary run whose selected candidate fails final scoring stays among the ten,
+because that rule covers a run that reached its stopping rule and produced a selected candidate under the protocol,
+and a stopped run did neither.
+
+The stopped run is archived at `~/.tcri/archive/primary-01-disk-full-2026-11-06`; its `SHA256SUMS` file lists every
+archived file and has the SHA-256 `4f51713ce7120f60f6f95c9127ff091cce24c71d3ef04bcac7e7416724f0cac7`, and the
+archived `attempts.jsonl` has the SHA-256 `f25edd18b73464ab921516a95b3738e8bd9b30c95d6551b05b53cfa029da463c`.
+Primary run 1 was restarted in `runs/primary-01` at 03:43 UTC on 6 November 2026 from commit `7c3bd7a`.
+The study lead approved the restart before the restarted run began, after the stopped run's validation-partition
+scores through attempt 31 had been released, and this entry was first committed in `4610bcb` at 03:47 UTC, after the
+restarted run's first attempt; locked-partition outcomes had not been read.
+
+**Alternatives rejected.**
+
+* Keeping the stopped run as primary run 1, marked failed: its final attempts measure the host's free disk space, not
+  the agent, and its later sessions searched with failures they could not tell from their own errors.
+* Resuming the stopped run after freeing space: the failed attempts would stay in the run's Ladder history and in the
+  history every later session receives.
+* Truncating the log at attempt 31 and resuming: the attempt log is append-only by design, and editing it would break
+  the audit trail.
+* Leaving the trigger to the study lead's judgment: the study lead could see validation-partition scores before
+  deciding, so a rule without an objective trigger could be used to discard a run for its results.
+* Scoring the stopped run's selected candidate once on the locked test as a descriptive row: it would add a locked
+  scoring outside the ten runs for a search that did not finish.
+
+**Files changed.**
+`docs/protocol.md` (run status, Run-To-Run Variation, decisions table), `docs/safeguards.md` (Open).
+
+**Heads-up for reviewers.**
+
+* The harness records a host operating-system error during scoring as a failed candidate (`status: error`), and the
+  three-failure stopping rule counts only failed agent sessions (`agent_error`), so it did not stop the run; the code
+  is frozen and was not changed.
+* The disk filled because the colima virtual machine that runs the containers held host disk space while it ran,
+  which file listings did not show; stopping colima on 6 November 2026 returned that space.
+  Before each run, colima is restarted and at least 150 GiB of host disk must be free, and free disk space is watched
+  during the run; that a full 150-round run fits within that margin is expected from the stopped and restarted runs
+  but not demonstrated.
+* The colima Docker store reported input/output errors after the disk filled, so the sandbox images were rebuilt from
+  the same commit before the restart; the Dockerfile and requirements hashes, the Claude Code version (2.1.285), and
+  the pinned package versions are unchanged, while the image identifiers differ from those in the stopped run's
+  manifest.
+* Both runs' manifests record `git_uncommitted_changes: true` because the provenance check counts untracked files,
+  and each run's own new files under `runs/` were untracked when its manifest was written; tracked files matched
+  `7c3bd7a`.
+* The scripted comparator run ran at the same time on the same colima virtual machine, finished before the disk
+  filled, and logged no errors.
+* The archive is a single local copy until the trace release.
+* The OSF registration ([osf.io/wz4k2](https://osf.io/wz4k2/)) is updated to point to this entry once it is merged.

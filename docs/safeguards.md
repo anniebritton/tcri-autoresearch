@@ -104,6 +104,10 @@ The two 2026-10-15 entries with reason `test` are reconciled
   consecutive failed sessions end the run.
 * Requirement 6 is met only in part: the locked rows remain on the computer that runs the evaluator, so investigator
   access is recorded by the unlock audit and the final-scoring ledger rather than prevented.
+* A host operating-system error during scoring, such as a full disk, is logged as a failed candidate rather than
+  stopping the run, and the rendered history does not show the error text; on 5-6 November 2026 a full disk ended the
+  first attempt at primary run 1 this way (decision log, 2026-11-06).
+  The code is frozen, so colima is restarted and free disk space checked before each run instead.
 * `score --isolation process` is a development tool: on that path batches of one scoring can share files, and
   writers the static check does not list, such as `shelve`, remain open; the container is the only boundary.
 

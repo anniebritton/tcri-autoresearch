@@ -19,7 +19,7 @@ This document holds rules and decisions, not measurements.
 Every count, coverage figure, and score comes from the CLI command named beside the rule it serves, and measured
 results belong in the final report.
 
-No study run has started, and every study run starts from an empty work directory.
+Study runs began on 5 November 2026, and every study run starts from an empty work directory.
 
 ## Research Questions
 
@@ -435,8 +435,8 @@ substituted for it.
 RQ2 is answered by the per-run primary estimands read side by side, including how much they differ between runs;
 no pooled summary or test across runs is computed.
 The report gives the distribution of validation and locked-test scores, score differences, and failed iterations.
-The run shown in single-model diagnostic figures is the first primary agent run started, fixed before any locked
-scoring.
+The run shown in single-model diagnostic figures is primary run 1, fixed before any locked scoring.
+A run stopped by a host failure is not a primary run and is restarted (decisions of 2026-11-06).
 `tcri artifacts` describes each run's candidates without running them on validation or locked data: for every kept
 candidate, the scikit-learn model classes it refers to (its model family), its lines of code excluding blanks,
 comments, and docstrings, and its count of numeric literals other than 0 and 1, which includes constants tuned
@@ -742,6 +742,15 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | External registration | The frozen protocol is registered outside the repository before any study run. |
 | Trace release | Code, attempt logs, prompts, candidate files, and redacted session transcripts are released after every partition has been scored. |
 | Protocol freeze | The study lead confirmed the predictor allowlist, case rules, primary estimand, reliability bins, and prospective floors as final, and decided the protocol freeze at 22 UTC on 5 November 2026; the frozen artifact is the merge commit tagged `protocol-freeze-2026-11-05`. |
+
+## Decisions Of 2026-11-06
+
+Made by Annie Britton, study lead, on 6 November 2026, before any locked-partition outcome was read.
+The reasons and evidence are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| Run stopped by a host failure | A run whose attempt log records an operating-system error on the host computer, or whose harness process ends without writing `stopped.json` before its stopping rule, is archived with its logs and hashes, is not a primary run, and is restarted from an empty work directory; each use gets a dated decision-log entry before the replacement run releases a score, the stopped run is reported in full on the validation partition, and its selected candidate is not scored on any locked partition. |
 
 ## Freeze Gates
 
