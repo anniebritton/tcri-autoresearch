@@ -743,6 +743,15 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | Trace release | Code, attempt logs, prompts, candidate files, and redacted session transcripts are released after every partition has been scored. |
 | Protocol freeze | The study lead confirmed the predictor allowlist, case rules, primary estimand, reliability bins, and prospective floors as final, and decided the protocol freeze at 22 UTC on 5 November 2026; the frozen artifact is the merge commit tagged `protocol-freeze-2026-11-05`. |
 
+## Decisions Of 2026-11-06
+
+Made by Annie Britton, study lead, on 6 November 2026, before any locked-partition outcome was read.
+The reasons and evidence are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| Run stopped by a host failure | A run stopped by a failure of the host computer, rather than by the agent, the candidate, or the model provider, is archived with its logs and hashes and is not a primary run; the run is started again from an empty work directory under the frozen protocol. |
+
 ## Freeze Gates
 
 The study lead decided the protocol freeze at 22 UTC on 5 November 2026 (`config.PROSPECTIVE_FREEZE_UTC`), after the

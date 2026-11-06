@@ -942,3 +942,51 @@ decisions table), `AGENTS.md` (People), `tests/test_realtime.py` (two tests set 
   the external registration is made.
 * Any change after the freeze gets its own dated entry here, and the registration is updated to point to it.
 
+
+## 2026-11-06: Restart of Primary Run 1 After a Host Disk Failure
+
+**Status.** Decided by Annie Britton, study lead, on 6 November 2026, before any locked-partition outcome was read.
+
+**Question.**
+The first primary agent run, started at 22:45 UTC on 5 November 2026 from the frozen commit (`7c3bd7a`), stopped at
+iteration 44 because the disk of the host computer filled.
+Every iteration from 32 onward failed with `OSError: [Errno 28] No space left on device` while the harness copied fit
+data and fitted models between the host and the runner container, and the agent sessions after iteration 32 received
+those failures in their rendered history.
+The protocol keeps a run among the ten when its selected candidate fails final scoring or does not reproduce its
+stored losses, but it does not say how to treat a run stopped by a failure of the host computer before the run
+reached its stopping rule.
+
+**Decision.**
+A run stopped by a failure of the host computer, rather than by the agent, the candidate, or the model provider, is
+not a primary run: it is archived with its logs and hashes, and the primary run is started again from an empty work
+directory under the frozen protocol.
+The stopped run is archived at `~/.tcri/archive/primary-01-disk-full-2026-11-06` with a `SHA256SUMS` file, and
+primary run 1 was restarted in `runs/primary-01` at 03:43 UTC on 6 November 2026 from commit `7c3bd7a`.
+The restarted run is the first primary agent run started for the protocol's single-model diagnostic figures.
+The study lead had decided, before the stopped run began, that it would count as primary run 1 unless something went
+drastically wrong, and this rule was set before any locked-partition score of any candidate existed, so it cannot be
+chosen on locked results.
+
+**Alternatives rejected.**
+
+* Keeping the stopped run as primary run 1, marked failed: its final iterations measure the host's free disk space,
+  not the agent, and its later sessions searched with infrastructure errors in their history.
+* Resuming the stopped run after freeing space: the failed iterations would stay in the run's Ladder history and in
+  the history every later session receives.
+* Truncating the log at iteration 31 and resuming: the attempt log is append-only by design, and editing it would
+  break the audit trail.
+
+**Files changed.**
+`docs/protocol.md` (decisions table).
+
+**Heads-up for reviewers.**
+
+* The harness records a host input/output error as a failed candidate (`status: error`) rather than as a provider
+  failure, so the three-failure stopping rule did not stop the run; the code is frozen and was not changed, and free
+  disk space on the host is checked before each run instead.
+* The colima Docker store reported input/output errors after the disk filled, so the sandbox images were rebuilt from
+  the same commit before the restart; the Dockerfile and requirements hashes, the Claude Code version (2.1.285), and
+  the pinned package versions are unchanged, while the image identifiers differ from those in the stopped run's
+  manifest.
+* The scripted comparator run of 5 November 2026 finished before the disk filled and is unaffected.
