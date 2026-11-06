@@ -983,8 +983,10 @@ chosen on locked results.
 **Heads-up for reviewers.**
 
 * The harness records a host input/output error as a failed candidate (`status: error`) rather than as a provider
-  failure, so the three-failure stopping rule did not stop the run; the code is frozen and was not changed, and free
-  disk space on the host is checked before each run instead.
+  failure, so the three-failure stopping rule did not stop the run; the code is frozen and was not changed.
+* The disk filled because the colima virtual machine that runs the containers held host disk space while it ran, which
+  file listings did not show; stopping colima on 6 November 2026 returned that space.
+  Colima is therefore restarted, and free disk space on the host checked, before each run.
 * The colima Docker store reported input/output errors after the disk filled, so the sandbox images were rebuilt from
   the same commit before the restart; the Dockerfile and requirements hashes, the Claude Code version (2.1.285), and
   the pinned package versions are unchanged, while the image identifiers differ from those in the stopped run's
