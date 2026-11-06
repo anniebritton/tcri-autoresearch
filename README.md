@@ -49,6 +49,8 @@ The full statements are in the [protocol](docs/protocol.md#research-questions).
 ├── candidates/
 │   ├── start.py              the contract-only stub every agent run starts from
 │   └── baseline.py           the frozen logistic-regression baseline
+├── experiments/
+│   └── memorization-probe/   RES-54: asks the agent model, outside the study loop, what it remembers of 2016-2023 storms
 ├── tests/                    protocol tests; the default run starts no containers and makes no network calls
 └── runs/                     study run logs, created by the first study run
 ```
