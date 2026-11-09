@@ -1,0 +1,22 @@
+2026-11-06T16:14:36Z run 2 resumed at 16:13 UTC from attempt 18 (same images, commit 592e81c); chain for 03-05 restarted
+2026-11-07T01:52:29Z runs/primary-02 finished:      109 attempts; {"stopped_at_index":109,"reason":"50consecutiveroundswithoutaLadderimprovement"}
+2026-11-07T01:53:53Z started runs/primary-03 (177 GiB free at start)
+2026-11-07T04:29:29Z runs/primary-03 finished:       65 attempts; {"stopped_at_index":65,"reason":"50consecutiveroundswithoutaLadderimprovement"}
+2026-11-07T04:30:50Z started runs/primary-04 (176 GiB free at start)
+2026-11-07T15:35:00Z runs/primary-04 finished:       97 attempts; {"stopped_at_index":97,"reason":"50consecutiveroundswithoutaLadderimprovement"}
+2026-11-07T15:36:23Z started runs/primary-05 (179 GiB free at start)
+2026-11-07T18:18:52Z study lead asked to continue to run 10; chain for 06-10 started (waits for primary-05)
+2026-11-08T04:33:31Z runs/primary-05 finished:      150 attempts; 
+2026-11-08T04:33:42Z runs/primary-05 finished:      150 attempts; 
+2026-11-08T04:33:42Z CHAIN DONE: primary runs 2-5 finished; nothing further started
+2026-11-08T04:34:57Z started runs/primary-06 (177 GiB free at start)
+2026-11-08T10:03:18Z runs/primary-06 finished:       98 attempts; {"stopped_at_index":98,"reason":"50consecutiveroundswithoutaLadderimprovement"}
+2026-11-08T10:04:41Z started runs/primary-07 (177 GiB free at start)
+2026-11-08T17:48:06Z runs/primary-07 finished:       71 attempts; {"stopped_at_index":71,"reason":"50consecutiveroundswithoutaLadderimprovement"}
+2026-11-08T17:49:30Z started runs/primary-08 (177 GiB free at start)
+2026-11-08T19:23:35Z runs/primary-08 finished:       58 attempts; {"stopped_at_index":58,"reason":"50consecutiveroundswithoutaLadderimprovement"}
+2026-11-08T19:24:59Z started runs/primary-09 (177 GiB free at start)
+2026-11-08T23:28:15Z runs/primary-09 finished:       73 attempts; {"stopped_at_index":73,"reason":"50consecutiveroundswithoutaLadderimprovement"}
+2026-11-08T23:29:37Z started runs/primary-10 (176 GiB free at start)
+2026-11-09T02:41:47Z runs/primary-10 finished:       60 attempts; {"stopped_at_index":60,"reason":"50consecutiveroundswithoutaLadderimprovement"}
+2026-11-09T02:41:47Z CHAIN DONE: primary runs 6-10 finished; nothing further started

@@ -376,7 +376,7 @@ benchmark, and every transcript records the CLI version, the resolved model, and
 
 Only `candidate.py` and `RATIONALE.txt` leave the container, each read without following links and under a size
 cap.
-The transcript is kept outside Git and hashed into the attempt record.
+The transcript is kept outside Git, hashed into the attempt record, and archived with the run.
 The boundary hook (`sandbox/boundary_hook.py`) refuses, before it runs, a call that uses a tool outside the six
 offered; passes a path outside `/work` or `/tmp`, or writes into a `.claude` directory; runs a network client,
 `git`, `claude`, `node`, a package manager, `docker`, or a privilege or tracing tool; installs a package or reads

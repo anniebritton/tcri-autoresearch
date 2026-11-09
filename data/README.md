@@ -187,8 +187,8 @@ uv run tcri capture --verify --root D  # verify another copy, which may be read-
 
 The protocol requires two storage locations and a recorded restoration check after each dated archive.
 The second location is the Quantum Rise OneDrive folder
-`~/Library/CloudStorage/OneDrive-QuantumRise/QR Agents - Documents/Science`, which holds one dated zip archive per
-capture run, named `capture2026-YYYY-MM-DD.zip`; earlier archives are kept.
+`~/Library/CloudStorage/OneDrive-QuantumRise/QR Agents - Documents/Research/tcri-autoresearch/capture2026-weekly`,
+which holds one dated zip archive per capture run, named `capture2026-YYYY-MM-DD.zip`; earlier archives are kept.
 After each `tcri capture` run:
 
 1. From `data/`, write the archive: `zip -qr -X "<second location>/capture2026-YYYY-MM-DD.zip" capture2026`.

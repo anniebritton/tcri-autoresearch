@@ -30,13 +30,15 @@ data/nhc-archive-stext/fetch.log
 # Derived tables, rebuildable with `tcri build-dataset` and `tcri resolve-identity`
 data/derived/
 
-# Run artifacts. Candidate files and prompts are bulky and reproducible from the
-# logs; the append-only JSONL logs are the record of a run and stay tracked.
-runs/**/candidate_*.py
+# Run artifacts. The append-only JSONL logs, the candidate files (the only copy of each
+# attempt's code, needed for final scoring), and the Ladder's stored case losses are the
+# record of a run and stay tracked. Prompts are rendered from the log and the candidate
+# files, so they are reproducible and stay out of Git.
 runs/**/prompt_*.txt
-# Headless session transcripts are the audit evidence, but they are bulky and can
-# carry anything a session printed. Each is hashed into its attempt record; retain the
-# files outside Git alongside the run.
+# Headless session transcripts are the audit evidence but are bulky, so they stay outside
+# Git: each is hashed into its attempt record, runs/transcripts.sha256 lists them, and a
+# dated archive is kept in the Quantum Rise OneDrive folder
+# QR Agents - Documents/Research/tcri-autoresearch/run-transcripts.
 runs/**/transcripts/
 runs/*.log
 
