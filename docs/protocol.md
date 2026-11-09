@@ -443,16 +443,17 @@ candidate, the scikit-learn model classes it refers to (its model family), its l
 comments, and docstrings, and its count of numeric literals other than 0 and 1, which includes constants tuned
 against the released score; and for the selected candidate, the iteration that released it (counted from 0) and the
 number of predictors its predictions depend on.
-Which predictors the candidates use across iterations is described in two steps, both descriptive only (decision of
-2026-11-09).
-First, the predictors and engineered features of each candidate along primary run 1's chain of Ladder releases are
-coded by hand from the candidate files.
-Second, for every kept candidate of every primary run, the predictors its predictions depend on are found by the same
-procedure `tcri artifacts` uses for the selected candidate: a refit on the fitting partition (1982-2015) and
-permutation within a fixed sample of fitting-partition rows, never with validation-partition labels or locked data.
 A predictor counts as used when permuting it within a fixed sample of fitting-partition rows changes any prediction
 of the candidate fitted on the fitting partition; a predictor with fewer than two distinct values in the sample is
 untestable, and a candidate whose predictions for unchanged rows differ between two passes has no count.
+Which predictors the candidates use across iterations is described in two steps, both descriptive only (decision of
+2026-11-09).
+First, for each candidate released along primary run 1's chain of Ladder releases, the allowlisted columns it reads
+and each quantity it computes from them are listed from its file.
+Second, every scored candidate (status `ok`) of every primary run is described by the predictors its predictions
+depend on, by the procedure above (`tcri artifacts --every-iteration`); a candidate whose refit or prediction fails,
+or whose predictions are nondeterministic, is reported with that status and no predictor list.
+No validation-partition label or locked-partition row enters either step.
 The per-iteration measures show whether candidates grow in size or complexity as a run proceeds; they are
 descriptive and carry no test.
 This variation is specific to the recorded agent and protocol, not a property of coding agents in general.
@@ -768,7 +769,7 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 
 | Topic | Decision |
 | --- | --- |
-| Predictors across iterations | Primary run 1's chain of Ladder releases is coded by hand for predictors and engineered features, and every kept candidate of every primary run is described by the predictors its predictions depend on, by the `tcri artifacts` permutation procedure on fitting-partition rows; descriptive only, and the second step is not conditional on any result. |
+| Predictors across iterations | Each candidate released along primary run 1's chain is listed by the columns it reads and the quantities it computes, and every scored candidate of every primary run is described by the predictors its predictions depend on (`tcri artifacts --every-iteration`, fitting-partition rows only); descriptive only, and the second step is not conditional on any result. |
 
 ## Freeze Gates
 

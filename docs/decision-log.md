@@ -1085,13 +1085,14 @@ The candidate measures in `tcri artifacts` and the Run-To-Run Variation section 
 
 **Decision.**
 Two descriptive steps.
-First, the predictors and engineered features of each candidate along primary run 1's chain of Ladder releases are
-coded by hand from the candidate files.
-Second, every kept candidate of every primary run is described by the predictors its predictions depend on, found
-by the permutation procedure `tcri artifacts` already uses for the selected candidate: a refit on the fitting
-partition (1982-2015) and permutation within a fixed sample of fitting-partition rows.
-Neither step uses validation-partition (2016-2020) labels or any locked partition, and neither enters a hypothesis
-test.
+First, for each candidate released along primary run 1's chain of Ladder releases, the allowlisted columns it reads
+and each quantity it computes from them are listed from its file.
+Second, every scored candidate of every primary run is described by the predictors its predictions depend on, found
+by the permutation procedure `tcri artifacts` already uses for the selected candidate (`--every-iteration`): a refit
+on the fitting partition (1982-2015) and permutation within a fixed sample of fitting-partition rows.
+A candidate whose refit or prediction fails, or whose predictions are nondeterministic, is reported with that status.
+No validation-partition (2016-2020) label or locked-partition row enters either step, and neither enters a
+hypothesis test.
 
 **Alternatives rejected.**
 Running the second step only if the selected models lose more of their validation improvement on the locked test
@@ -1103,4 +1104,5 @@ partition (2021-2023) than the baseline does: that would make the analysis depen
 **Heads-up for reviewers.**
 Before this decision the study lead had seen a summary of primary run 1 (the attempts at which the Ladder released a
 new best score, the model families of the released candidates, and that domain features were added early) and the
-release indices of all ten runs, but not which predictors any run's candidates use.
+release indices and attempt counts of all ten runs, but no validation score and, beyond that summary, not which
+predictors any run's candidates use.
