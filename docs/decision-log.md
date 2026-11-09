@@ -1065,3 +1065,44 @@ changed.
 
 **Heads-up for reviewers.**
 This entry was committed after the ten runs had stopped, later than the rule now requires.
+
+## 2026-11-09: Predictors Across Iterations
+
+**Status.** Decided by Annie Britton, study lead, on 9 November 2026, after all ten primary runs had stopped and
+before any locked-partition outcome was read.
+
+**Raised by.** Annie Britton, study lead.
+
+**Question.**
+The frozen protocol describes each kept candidate by model family, lines of code, and numeric literals, and the
+selected candidate also by the number of predictors its predictions depend on, but not which predictors candidates
+use or when predictors enter and leave a run.
+The study lead asked to add that description, declared before the analysis is done so that it cannot be read as
+chosen after the locked results.
+
+**Evidence consulted.**
+The candidate measures in `tcri artifacts` and the Run-To-Run Variation section of the protocol.
+
+**Decision.**
+Two descriptive steps.
+First, for each candidate released along primary run 1's chain of Ladder releases, the allowlisted columns it reads
+and each quantity it computes from them are listed from its file.
+Second, every scored candidate of every primary run is described by the predictors its predictions depend on, found
+by the permutation procedure `tcri artifacts` already uses for the selected candidate (`--every-iteration`): a refit
+on the fitting partition (1982-2015) and permutation within a fixed sample of fitting-partition rows.
+A candidate whose refit or prediction fails, or whose predictions are nondeterministic, is reported with that status.
+No validation-partition (2016-2020) label or locked-partition row enters either step, and neither enters a
+hypothesis test.
+
+**Alternatives rejected.**
+Running the second step only if the selected models lose more of their validation improvement on the locked test
+partition (2021-2023) than the baseline does: that would make the analysis depend on a locked result.
+
+**Files changed.**
+`docs/protocol.md` (Run-To-Run Variation, decisions table).
+
+**Heads-up for reviewers.**
+Before this decision the study lead had seen a summary of primary run 1 (the attempts at which the Ladder released a
+new best score, the model families of the released candidates, and that domain features were added early) and the
+release indices and attempt counts of all ten runs, but no validation score and, beyond that summary, not which
+predictors any run's candidates use.

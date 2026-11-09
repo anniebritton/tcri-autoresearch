@@ -446,6 +446,14 @@ number of predictors its predictions depend on.
 A predictor counts as used when permuting it within a fixed sample of fitting-partition rows changes any prediction
 of the candidate fitted on the fitting partition; a predictor with fewer than two distinct values in the sample is
 untestable, and a candidate whose predictions for unchanged rows differ between two passes has no count.
+Which predictors the candidates use across iterations is described in two steps, both descriptive only (decision of
+2026-11-09).
+First, for each candidate released along primary run 1's chain of Ladder releases, the allowlisted columns it reads
+and each quantity it computes from them are listed from its file.
+Second, every scored candidate (status `ok`) of every primary run is described by the predictors its predictions
+depend on, by the procedure above (`tcri artifacts --every-iteration`); a candidate whose refit or prediction fails,
+or whose predictions are nondeterministic, is reported with that status and no predictor list.
+No validation-partition label or locked-partition row enters either step.
 The per-iteration measures show whether candidates grow in size or complexity as a run proceeds; they are
 descriptive and carry no test.
 This variation is specific to the recorded agent and protocol, not a property of coding agents in general.
@@ -753,6 +761,15 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | --- | --- |
 | Run stopped by a host failure | A run whose attempt log records an operating-system error on the host computer, or whose harness process ends without writing `stopped.json` before its stopping rule other than by a pause recorded under the row below, is archived with its logs and hashes, is not a primary run, and is restarted from an empty work directory; each use gets a dated decision-log entry before the replacement run releases a score, the stopped run is reported in full on the validation partition, and its selected candidate is not scored on any locked partition. |
 | Run paused by the study lead | A stop the study lead makes by hand is a pause: the run is resumed with `--resume` from the same commit and images and never restarted or discarded; a pause may not be prompted by validation scores and gets a dated decision-log entry before the resumed run's next released score; without that entry, or if the resume checks refuse, the host-failure rule applies. |
+
+## Decisions Of 2026-11-09
+
+Made by Annie Britton, study lead, on 9 November 2026, before any locked-partition outcome was read.
+The reasons and evidence are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| Predictors across iterations | Each candidate released along primary run 1's chain is listed by the columns it reads and the quantities it computes, and every scored candidate of every primary run is described by the predictors its predictions depend on (`tcri artifacts --every-iteration`, fitting-partition rows only); descriptive only, and the second step is not conditional on any result. |
 
 ## Freeze Gates
 
