@@ -20,6 +20,8 @@ Every count, coverage figure, and score comes from the CLI command named beside 
 results belong in the final report.
 
 Study runs began on 5 November 2026, and every study run starts from an empty work directory.
+The ten primary runs ended on 9 November 2026, their selected candidates were scored once on the locked test
+partition (2021-2023) on 9 November 2026, and the null-label runs began the same day.
 
 ## Research Questions
 
@@ -648,7 +650,8 @@ investigators may have seen them.
 eligibility counts.
 
 The August 2026 version of the pilot report, retained in Git history, listed the locked test's case count and event
-rate before the rule against reporting locked statistics existed; no candidate has been scored on the locked test.
+rate before the rule against reporting locked statistics existed; no candidate was scored on the locked test before
+the one-time scoring of 9 November 2026.
 
 ## Limitations
 
