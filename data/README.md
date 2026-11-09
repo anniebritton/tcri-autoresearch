@@ -193,8 +193,9 @@ After each `tcri capture` run:
 
 1. From `data/`, write the archive: `zip -qr -X "<second location>/capture2026-YYYY-MM-DD.zip" capture2026`.
 2. Unzip it into an empty scratch directory and run `uv run tcri capture --verify --root <scratch>/capture2026`.
-3. Confirm `"ok": true` and that `versions_checked` equals the primary's latest count; the record lands in the
-   primary's `verifications.jsonl`.
+3. Confirm `"ok": true` and that `versions_checked` equals the count from `tcri capture --verify` run on the
+   primary (not the number of entries in `latest.json`, which lists only the latest version of each file); each
+   verification is recorded in the primary's `verifications.jsonl`.
    Delete the scratch copy.
 
 ## Manual 2026 Snapshot
