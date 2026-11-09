@@ -777,6 +777,15 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | Lag-based baseline | `candidates/baseline_persistence.py`, a logistic regression on the 12-hour intensity change, is scored once on the validation and locked test partitions, in the same scoring sessions as the selected candidates, and reported descriptively; its row in the `tcri estimand` output is not part of the primary estimand. |
 | Order of scoring | The locked test partition is scored before the null-label runs; the null procedure is unchanged, and the null runs are completed before final results are reported. |
 
+## Decisions Of 2026-11-09, After Locked Scoring
+
+Made by Annie Britton, study lead, on 9 November 2026, after the locked test partition was scored and while the null-label runs were in progress.
+The reasons and evidence are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| Pauses for host disk space during the null-label runs | While the null-label runs are in progress, a run is paused whenever free host disk falls below 60 GiB: the harness is stopped after the next logged attempt (or at once below 36 GiB), colima is restarted, the commit and sandbox image IDs are confirmed unchanged, and the run is resumed with `--resume`; each such stop is a pause under the row of 2026-11-06, triggered by free disk alone, and logged in `runs/chain-nulls.log`. |
+
 ## Freeze Gates
 
 The study lead decided the protocol freeze at 22 UTC on 5 November 2026 (`config.PROSPECTIVE_FREEZE_UTC`), after the

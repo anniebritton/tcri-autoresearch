@@ -1142,3 +1142,45 @@ The importance measure was chosen after the study lead saw that the selected can
 vary.
 The null-label runs, and any decision about them, follow the study lead's view of the locked-test results.
 The OSF registration is not updated before the locked test is scored.
+
+## 2026-11-09: Pauses for Host Disk Space During the Null-Label Runs
+
+**Status.** Decided by Annie Britton, study lead, on 9 November 2026 at about 23:00 UTC, after the locked test was
+scored and while null-label replicate 0 was running; recorded before the paused run was resumed.
+
+**Raised by.** The assistant running the null-label chain, after free host disk fell from 176 GiB at the start of
+replicate 0 to 46 GiB in about four hours.
+
+**Question.**
+The space is held by the colima virtual machine that runs the sandbox containers: trimming its disk recovered only
+part of it, and only a colima restart returns the rest (as on 2026-11-06).
+A null-label run can last over ten hours, so a run would fill the disk before its stopping rule, and a full disk
+falls under the [host-failure rule](#2026-11-06-restart-of-primary-run-1-after-a-host-disk-failure).
+Under the [pause rule](#2026-11-06-resumption-of-primary-run-2-after-a-pause-by-the-study-lead), each stop needs the
+study lead and a dated entry, which an unattended chain of twenty runs cannot meet.
+
+**Evidence consulted.**
+Free disk in `runs/chain-nulls.log` and `~/.tcri/trim-colima.log` (outside the repository), the size of the colima
+disk images, and the resume checks in `src/tcri/agent_loop.py`.
+
+**Decision.**
+While the null-label runs are in progress, a run is paused whenever free host disk falls below 60 GiB: the chain
+stops the harness after the next attempt is logged (or at once if free disk falls below 36 GiB first), restarts
+colima, confirms that the commit and the sandbox image IDs are unchanged, and resumes the run with `--resume`.
+Each such stop is a pause under the rule of 2026-11-06, is triggered by free disk alone and never by scores, and is
+logged with its time and free disk in `runs/chain-nulls.log`; this entry covers every such pause.
+The first pause stopped replicate 0 at 23:21 UTC on 9 November 2026, after attempt 38 was logged, while the session
+for attempt 39 had just started.
+
+**Alternatives rejected.**
+One entry per pause, which would stop the chain until the study lead was available; letting runs reach the low-disk
+stop, which would end them under the host-failure rule.
+
+**Files changed.**
+`docs/protocol.md` (decisions table).
+
+**Heads-up for reviewers.**
+The rule was adopted after the study lead had seen the locked-test results, and it changes only when a run stops and
+resumes, not what is scored.
+A paused attempt is logged as `interrupted` and shown in later attempts' history as a failed attempt, as in primary
+run 2, which is a small difference in what the agent receives.
