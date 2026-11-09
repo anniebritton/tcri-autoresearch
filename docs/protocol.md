@@ -436,7 +436,8 @@ RQ2 is answered by the per-run primary estimands read side by side, including ho
 no pooled summary or test across runs is computed.
 The report gives the distribution of validation and locked-test scores, score differences, and failed iterations.
 The run shown in single-model diagnostic figures is primary run 1, fixed before any locked scoring.
-A run stopped by a host failure is not a primary run and is restarted (decisions of 2026-11-06).
+A run stopped by a host failure is not a primary run and is restarted,
+while a run paused by the study lead is resumed (decisions of 2026-11-06).
 `tcri artifacts` describes each run's candidates without running them on validation or locked data: for every kept
 candidate, the scikit-learn model classes it refers to (its model family), its lines of code excluding blanks,
 comments, and docstrings, and its count of numeric literals other than 0 and 1, which includes constants tuned
@@ -750,7 +751,8 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 
 | Topic | Decision |
 | --- | --- |
-| Run stopped by a host failure | A run whose attempt log records an operating-system error on the host computer, or whose harness process ends without writing `stopped.json` before its stopping rule, is archived with its logs and hashes, is not a primary run, and is restarted from an empty work directory; each use gets a dated decision-log entry before the replacement run releases a score, the stopped run is reported in full on the validation partition, and its selected candidate is not scored on any locked partition. |
+| Run stopped by a host failure | A run whose attempt log records an operating-system error on the host computer, or whose harness process ends without writing `stopped.json` before its stopping rule other than by a pause recorded under the row below, is archived with its logs and hashes, is not a primary run, and is restarted from an empty work directory; each use gets a dated decision-log entry before the replacement run releases a score, the stopped run is reported in full on the validation partition, and its selected candidate is not scored on any locked partition. |
+| Run paused by the study lead | A stop the study lead makes by hand, with no operating-system error on the host computer in the run's attempt log, is a pause: the run is resumed with `--resume` from the same commit and sandbox images and is never restarted or discarded; a pause may not be prompted by the run's validation scores, and each gets a dated decision-log entry, committed before the resumed run releases its next score, giving the stop and resumption times and the interrupted attempt; a stop without that entry, or a run the resume checks refuse, falls under the host-failure rule. |
 
 ## Freeze Gates
 
