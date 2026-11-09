@@ -450,9 +450,12 @@ Which predictors the candidates use across iterations is described in two steps,
 2026-11-09).
 First, for each candidate released along primary run 1's chain of Ladder releases, the allowlisted columns it reads
 and each quantity it computes from them are listed from its file.
-Second, every scored candidate (status `ok`) of every primary run is described by the predictors its predictions
-depend on, by the procedure above (`tcri artifacts --every-iteration`); a candidate whose refit or prediction fails,
-or whose predictions are nondeterministic, is reported with that status and no predictor list.
+Second, every scored candidate (status `ok`) of every primary run is described by permutation importance within the
+fitting partition (decision of 2026-11-09, replacing the count of predictors used): it is fitted on the 1982-2010
+seasons and predicts the 2011-2015 cases (split by season, so each cyclone stays on one side) in the runner
+container in cyclone batches, and for each candidate-visible predictor the increase in mean Brier score on the
+30 kt labels over the unpermuted predictions is averaged over five permutations of that predictor across those
+cases, seeded with `config.ARTIFACT_SEED`; a candidate whose refit or prediction fails is reported with that status.
 No validation-partition label or locked-partition row enters either step.
 The per-iteration measures show whether candidates grow in size or complexity as a run proceeds; they are
 descriptive and carry no test.
@@ -769,7 +772,10 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 
 | Topic | Decision |
 | --- | --- |
-| Predictors across iterations | Each candidate released along primary run 1's chain is listed by the columns it reads and the quantities it computes, and every scored candidate of every primary run is described by the predictors its predictions depend on (`tcri artifacts --every-iteration`, fitting-partition rows only); descriptive only, and the second step is not conditional on any result. |
+| Predictors across iterations | Each candidate released along primary run 1's chain is listed by the columns it reads and the quantities it computes, and every scored candidate of every primary run is described by permutation importance within the fitting partition (row below); descriptive only, and the second step is not conditional on any result. |
+| Predictor importance | The second step of the predictors-across-iterations analysis uses permutation importance (fit on 1982-2010, mean Brier increase on the 2011-2015 cases over five permutations) instead of the count of predictors used; descriptive only. |
+| Lag-based baseline | `candidates/baseline_persistence.py`, a logistic regression on the 12-hour intensity change, is scored once on the validation and locked test partitions, in the same scoring sessions as the selected candidates, and reported descriptively; its row in the `tcri estimand` output is not part of the primary estimand. |
+| Order of scoring | The locked test partition is scored before the null-label runs; the null procedure is unchanged, and the null runs are completed before final results are reported. |
 
 ## Freeze Gates
 
