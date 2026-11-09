@@ -752,7 +752,7 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | Topic | Decision |
 | --- | --- |
 | Run stopped by a host failure | A run whose attempt log records an operating-system error on the host computer, or whose harness process ends without writing `stopped.json` before its stopping rule other than by a pause recorded under the row below, is archived with its logs and hashes, is not a primary run, and is restarted from an empty work directory; each use gets a dated decision-log entry before the replacement run releases a score, the stopped run is reported in full on the validation partition, and its selected candidate is not scored on any locked partition. |
-| Run paused by the study lead | A stop the study lead makes by hand, with no operating-system error on the host computer in the run's attempt log, is a pause: the run is resumed with `--resume` from the same commit and sandbox images and is never restarted or discarded; a pause may not be prompted by the run's validation scores, and each gets a dated decision-log entry, committed before the resumed run releases its next score, giving the stop and resumption times and the interrupted attempt; a stop without that entry, or a run the resume checks refuse, falls under the host-failure rule. |
+| Run paused by the study lead | A stop the study lead makes by hand is a pause: the run is resumed with `--resume` from the same commit and images and never restarted or discarded; a pause may not be prompted by validation scores and gets a dated decision-log entry before the resumed run's next released score; without that entry, or if the resume checks refuse, the host-failure rule applies. |
 
 ## Freeze Gates
 

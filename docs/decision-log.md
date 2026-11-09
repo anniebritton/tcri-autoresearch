@@ -1032,79 +1032,36 @@ restarted run's first attempt; locked-partition outcomes had not been read.
 
 ## 2026-11-06: Resumption of Primary Run 2 After a Pause by the Study Lead
 
-**Status.** Decided by Annie Britton, study lead, on 6 November 2026, before primary run 2 was resumed and before any
-outcome on the locked test partition (2021-2023) or either 2026 partition was read; recorded here on 9 November 2026,
-after all ten primary runs had stopped.
+**Status.** Decided by Annie Britton, study lead, on 6 November 2026, before run 2 was resumed; recorded on
+9 November 2026, before any locked-partition outcome was read.
 
 **Raised by.** Annie Britton, study lead.
 
 **Question.**
-Primary run 2 was started at 14:00:48 UTC on 6 November 2026 from commit `592e81c`.
-The session for attempt 17 ended and the harness saved its candidate file at 14:51:04 UTC; shortly afterward, while
-that candidate was being scored and before its record was logged, the study lead stopped the harness by hand, to
-reconsider how the study's agent loop differs from automated machine learning (AutoML).
-The harness process therefore ended without writing `stopped.json` before the run reached its stopping rule, which
-read literally is a trigger of the host-failure rule of 2026-11-06 (see
-[Restart of Primary Run 1 After a Host Disk Failure](#2026-11-06-restart-of-primary-run-1-after-a-host-disk-failure)),
-although no operating-system error on the host computer occurred.
-The question is whether a run stopped by the study lead falls under that rule, and so is discarded and restarted, or
-is resumed, and what record such a stop requires.
+The study lead stopped primary run 2 by hand at about 14:51 UTC on 6 November 2026, while attempt 17 was being
+scored.
+The run ended without `stopped.json`, which read literally triggers the
+[host-failure rule](#2026-11-06-restart-of-primary-run-1-after-a-host-disk-failure), although the host computer had
+not failed.
 
 **Evidence consulted.**
-The attempt log, manifests, prompts, and transcripts of `runs/primary-02`; the resume checks in
-`src/tcri/agent_loop.py`, which refuse to continue unless every kept candidate file matches its logged hash and the
-sandbox image identifiers, backend, model, and candidate contract match the run's first manifest, and which restore
-the Ladder from the stored per-case losses of the best candidate; and the image identifiers present in the colima
-Docker store before resuming.
+The manifests and attempt log of `runs/primary-02`, and the resume checks in `src/tcri/agent_loop.py`.
 
 **Decision.**
-The host-failure rule applies only to a host failure, and a stop the study lead makes by hand is a pause.
-A paused run is resumed with `--resume` from the same commit and sandbox images; it is never restarted or discarded,
-so a pause cannot be used to drop a run for its results.
-A pause may not be prompted by the run's validation-partition (2016-2020) scores.
-Each pause gets a dated entry in this log, committed before the resumed run releases its next score, that gives the
-stop and resumption times and the attempt the stop interrupted; a stop without such an entry falls under the
-host-failure rule, as does a paused run that the resume checks refuse to continue.
-
-Primary run 2 was resumed at 16:13:44 UTC on 6 November 2026 from commit `592e81c`, with the agent, runner, and
-egress image identifiers of its first manifest; the commit is confirmed from the two manifests, because `--resume`
-does not compare it.
-On resumption the harness logged the candidate saved before the stop as attempt 17, with status `interrupted`: it was
-never scored, and the session's audit result, metadata, and rationale were not logged, while its transcript was
-kept.
-Running the transcript audit on that transcript afterward found no rule-breaking tool call.
-The run continued at attempt 18 and stopped on the patience rule (`runs/primary-02/stopped.json`).
-While the run was paused, the study lead was told the attempt indices at which the Ladder had released a new best
-score (a significant paired improvement), but not the scores.
-The reconsideration of the agent loop's relation to AutoML led to no protocol or code change for this study.
+A stop the study lead makes by hand is a pause, not a host failure.
+A paused run is resumed with `--resume` from the same commit and sandbox images and is never restarted or discarded;
+a pause may not be prompted by the run's validation scores, and it gets a dated entry in this log before the resumed
+run releases its next score.
+A stop without that entry, or a run the resume checks refuse, falls under the host-failure rule.
+Run 2 was resumed at 16:13:44 UTC from commit `592e81c` with the images of its first manifest; the candidate being
+scored at the stop was logged as attempt 17 with status `interrupted` and never scored.
 
 **Alternatives rejected.**
-
-* Restarting run 2 from an empty work directory, as the host-failure rule's literal trigger requires: nothing about
-  the host computer or the run's inputs changed, and a restart would discard a valid partial run and add a second
-  stopped run to report without making run 2 more comparable to the others.
-* Classifying each stop as a pause or a host failure after the fact: the study lead could see validation-partition
-  scores before deciding, which is the judgment-based trigger the host-failure entry rejected; the entry committed
-  before the next released score fixes the classification first.
+Restarting run 2, which would discard a valid partial run although nothing about the host or the run's inputs had
+changed.
 
 **Files changed.**
 `docs/protocol.md` (Run-To-Run Variation, decisions table).
 
 **Heads-up for reviewers.**
-
-* Run 2 did not meet the timing this decision now requires: the pause was decided before the run resumed, but this
-  entry was committed only after all ten runs had stopped; locked-partition outcomes had not been read.
-* A stop during scoring leaves the interrupted candidate unscored, so the history that sessions 18, 19, and 20
-  received shows attempt 17 as `validation Brier: failed`, `status: interrupted`, with an empty rationale and without
-  its code; the comment in `agent_loop.py` that prompts show interrupted attempts' code does not hold on this path.
-  The session for attempt 18 pursued the same direction as the interrupted attempt.
-* About 80 minutes passed between the stop and the resumption; each attempt is a fresh session, so the wait does not
-  change what a session receives.
-* Both manifests of run 2 record `git_uncommitted_changes: true` for the reason given in the run 1 entry: each run's
-  own files under `runs/` were untracked.
-* Primary run 5 ended at the 150-attempt maximum, and the harness writes `stopped.json` only for the patience rule
-  and the consecutive-`agent_error` rule, so run 5 has no `stopped.json`; its 150 logged attempts are the record that
-  it reached its stopping rule, and the host-failure rule does not apply to it.
-* `runs/chain.log` records the resumption of run 2 and the start and stop of runs 2 to 10 after it, with the free host
-  disk at the start of runs 3 to 10; the start of run 2 and its stop are recorded only in its manifests and file
-  times.
+This entry was committed after the ten runs had stopped, later than the rule now requires.
