@@ -1,0 +1,129 @@
+"""Rapid-intensification probability: blend of gradient boosting and logistic regression.
+
+Both models see the raw SHIPS-style predictors plus a few physically motivated derived
+features (intensity trend, potential intensity headroom, shear, inner-core convection).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+
+def _col(x, names, name):
+    if name in names:
+        return x[:, names.index(name)]
+    return np.full(len(x), np.nan)
+
+
+def _features(x, feature_names):
+    names = list(feature_names)
+    x = np.asarray(x, dtype=np.float64)
+    v0 = _col(x, names, "init_intensity_kt")
+    v6 = _col(x, names, "intensity_6h_before_kt")
+    v12 = _col(x, names, "intensity_12h_before_kt")
+    vmpi = _col(x, names, "VMPI_h+000")
+    shdc = _col(x, names, "SHDC_h+000") / 10.0
+    shrd = _col(x, names, "SHRD_h+000") / 10.0
+    rhlo = _col(x, names, "RHLO_h+000")
+    rhmd = _col(x, names, "RHMD_h+000")
+    ohc = _col(x, names, "NOHC_h+000")
+    sst = _col(x, names, "DSST_h+000") / 10.0
+    ir_sd = _col(x, names, "IRM1_p03") / 10.0
+    ir_cold = _col(x, names, "IRM1_p09")
+    pw = _col(x, names, "PW01_h+000") / 10.0
+    land = _col(x, names, "distance_to_land_km")
+    doy = _col(x, names, "day_of_year")
+    lat = _col(x, names, "init_lat")
+    ir3_sd = _col(x, names, "IRM3_p03") / 10.0
+    ir3_cold = _col(x, names, "IRM3_p09")
+    shgc = _col(x, names, "SHGC_h+000") / 10.0
+
+    pot = vmpi - v0
+    d6 = v0 - v6
+    d12 = v0 - v12
+    extra = np.column_stack([
+        pot,
+        np.clip(pot, 0, None) / np.maximum(vmpi, 1.0),
+        d6,
+        d12,
+        np.where(np.isnan(d12), d6 * 2.0, d12),
+        shdc * pot,
+        np.log1p(np.clip(shdc, 0, None)),
+        np.log1p(np.clip(shrd, 0, None)),
+        rhmd - rhlo,
+        np.log1p(np.clip(ohc, 0, None)),
+        sst,
+        ir_sd,
+        ir_cold,
+        pw,
+        np.log1p(np.clip(land, 0, None)),
+        (v0 >= 35) & (v0 <= 110),
+        np.sin(2 * np.pi * doy / 365.25),
+        np.cos(2 * np.pi * doy / 365.25),
+        np.abs(lat),
+        ir3_sd,
+        ir3_cold,
+        np.log1p(np.clip(shgc, 0, None)),
+        shdc * (rhmd - rhlo),
+    ]).astype(np.float64)
+    return np.hstack([x, extra])
+
+
+def _make_gbm(seed):
+    return HistGradientBoostingClassifier(
+        learning_rate=0.04,
+        max_iter=350,
+        max_leaf_nodes=15,
+        min_samples_leaf=40,
+        l2_regularization=1.0,
+        max_features=0.5,
+        random_state=seed,
+    )
+
+
+def _make_lr():
+    return make_pipeline(
+        SimpleImputer(strategy="median", add_indicator=True, keep_empty_features=True),
+        StandardScaler(),
+        LogisticRegression(C=0.05, max_iter=3000),
+    )
+
+
+def _blend_weight(z, y):
+    """Choose the GBM share of the blend by out-of-fold Brier score."""
+    if y.sum() < 10 or (len(y) - y.sum()) < 10:
+        return 0.6
+    oof_g = np.zeros(len(y))
+    oof_l = np.zeros(len(y))
+    folds = StratifiedKFold(n_splits=5, shuffle=True, random_state=0)
+    for tr, te in folds.split(z, y):
+        oof_g[te] = _make_gbm(0).fit(z[tr], y[tr]).predict_proba(z[te])[:, 1]
+        oof_l[te] = _make_lr().fit(z[tr], y[tr]).predict_proba(z[te])[:, 1]
+    grid = np.linspace(0.0, 1.0, 21)
+    scores = [np.mean((w * oof_g + (1 - w) * oof_l - y) ** 2) for w in grid]
+    # Shrink toward the previous fixed 0.6 to limit noise in the choice.
+    return 0.5 * float(grid[int(np.argmin(scores))]) + 0.5 * 0.6
+
+
+def fit(fit_x, fit_y, feature_names):
+    z = _features(fit_x, feature_names)
+    y = np.asarray(fit_y).astype(int)
+
+    w = _blend_weight(z, y)
+    gbms = [_make_gbm(seed).fit(z, y) for seed in range(5)]
+    lr = _make_lr().fit(z, y)
+    return {"gbms": gbms, "lr": lr, "w": w}
+
+
+def predict(model, x, feature_names):
+    z = _features(x, feature_names)
+    p_gbm = np.mean([g.predict_proba(z)[:, 1] for g in model["gbms"]], axis=0)
+    w = model["w"]
+    p = w * p_gbm + (1 - w) * model["lr"].predict_proba(z)[:, 1]
+    return np.clip(p, 0.0, 1.0)

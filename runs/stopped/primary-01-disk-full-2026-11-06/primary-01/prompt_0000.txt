@@ -1,0 +1,79 @@
+# Task
+
+You are revising one Python file, `candidate.py`, that predicts tropical-cyclone rapid
+intensification: the probability that maximum sustained wind rises by at least 30 kt
+over the next 24 hours.
+
+The file must define exactly these two functions:
+
+    def fit(fit_x, fit_y, feature_names):
+        # returns a fitted model: any object that can be pickled
+
+    def predict(model, x, feature_names):
+        # returns one probability in [0, 1] per row of x
+
+`fit_x` is a float64 array of shape (n_fit, n_features) and `fit_y` holds 0/1 outcomes.
+`x` has the same columns. `feature_names` names the columns; `features.csv` gives each
+column's definition, units and scaling (many values are stored multiplied by 10), and
+valid time relative to the forecast. Missing values are NaN.
+
+`fit` is called once. `predict` is called many times on small batches of validation
+rows, each call in a fresh container that loads the pickled model, so each row's
+prediction should depend on that row and the model alone. `global` and `nonlocal`
+statements are rejected, and nothing a call stores survives to the next call.
+
+You may change features, preprocessing, model structure, and hyperparameters. You may
+use numpy, pandas, scipy, and scikit-learn, which are installed. Nothing else is
+installed and nothing can be installed. The file may not read or write files, use the
+network, or execute code dynamically.
+
+The file is checked before it runs, and rejected unscored if it breaks any of these
+rules. It may not import `atexit`, `builtins`, `ctypes`, `fastparquet`, `ftplib`,
+`glob`, `http`, `importlib`, `io`, `multiprocessing`, `os`, `pathlib`, `pickle`,
+`pkgutil`, `pyarrow`, `requests`, `runpy`, `shutil`, `socket`, `sqlite3`,
+`subprocess`, `sys`, `tcri`, `tempfile`, or `urllib`.
+
+It may not use any of these as a plain name, whether called, read, or assigned (so
+`open(...)` and `input = x` are both rejected): `__builtins__`, `__file__`,
+`__import__`, `chr`, `compile`, `eval`, `exec`, `getattr`, `globals`, `input`,
+`memoryview`, `open`, `setattr`, `vars`.
+
+It may not access any of these as an attribute, or import them by name (so
+`model.load(...)` and `from numpy import load` are both rejected): `dump`, `fromfile`,
+`genfromtxt`, `glob`, `iglob`, `listdir`, `load`, `loadtxt`, `memmap`, `popen`,
+`read_bytes`, `read_csv`, `read_excel`, `read_feather`, `read_hdf`, `read_json`,
+`read_orc`, `read_parquet`, `read_pickle`, `read_sql`, `read_table`, `read_text`,
+`save`, `savetxt`, `savez`, `savez_compressed`, `system`, `to_csv`, `to_excel`,
+`to_feather`, `to_hdf`, `to_html`, `to_json`, `to_latex`, `to_markdown`, `to_orc`,
+`to_parquet`, `to_pickle`, `to_sql`, `to_stata`, `to_xml`, `tofile`, `walk`. The same
+applies to any attribute or imported name starting with `write_`.
+
+`global` and `nonlocal` are rejected. A string literal, including the text of an
+f-string, may not contain `/` or `\` unless it is the docstring of the module, a
+function, or a class.
+
+In this session you have the Bash, Edit, Glob, Grep, Read, and Write tools, working
+on files in this directory. There is no network access. A tool call that uses the
+network, installs a package, or reads or writes outside this directory or /tmp is
+refused before it runs, with a message giving the reason; continue the task within
+these limits.
+
+After this session ends, an evaluator outside this environment fits your file and
+scores it on validation data with the Brier score, where lower is better. The score
+reported back is a leaderboard: it changes only when a file beats the best so far by a
+statistically significant margin, and otherwise repeats the best so far. You never see
+validation labels or per-case results, and no study data exists in this environment.
+
+`python smoke_test.py` runs your file on random arrays of the right width, pickles
+the model, and predicts in small batches. It catches crashes, unpicklable models, and
+malformed output; its numbers say nothing about the score.
+
+When you are done, write one sentence explaining your change to `RATIONALE.txt`.
+Only `candidate.py` and `RATIONALE.txt` are kept; everything else here is discarded.
+
+
+Prior attempts:
+
+This is the first attempt. No prior results exist.
+
+Propose the next revision.

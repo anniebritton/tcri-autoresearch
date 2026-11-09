@@ -46,8 +46,11 @@ It evaluates the automated model-selection process, not a new operational foreca
 * `candidates/baseline.py`: the frozen logistic reference in the primary estimand; never shown to the agent.
 * `tests/`: protocol tests, one file per area, checking the claims the report will make.
   Tests that start containers or reach the network run only with `TCRI_DOCKER_TESTS=1`.
-* `runs/`: study run logs, empty until the first study run; the development pilots are archived at
-  `~/.tcri/archive/pilot-runs-2026`.
+* `runs/`: study runs; each run's logs, manifests, candidate files, and the per-case validation Brier losses of the
+  Ladder's best candidate are tracked, while prompts and console logs stay outside Git.
+  Session transcripts are archived in the Quantum Rise OneDrive folder
+  `QR Agents - Documents/Research/tcri-autoresearch/run-transcripts` and listed in `runs/transcripts.sha256`.
+  The development pilots are archived at `~/.tcri/archive/pilot-runs-2026`.
 
 ## Running It
 

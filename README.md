@@ -50,7 +50,7 @@ The full statements are in the [protocol](docs/protocol.md#research-questions).
 │   ├── start.py              the contract-only stub every agent run starts from
 │   └── baseline.py           the frozen logistic-regression baseline
 ├── tests/                    protocol tests; the default run starts no containers and makes no network calls
-└── runs/                     study run logs, created by the first study run
+└── runs/                     study runs: logs, manifests, candidate files, Ladder case losses
 ```
 
 Raw data payloads are not tracked in Git; each collection's URLs and checksums are, and
