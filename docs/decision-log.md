@@ -1121,8 +1121,8 @@ a weak reference, and the locked test partition (2021-2023) is ready to score be
 `tcri artifacts` for the selected candidates, and `tcri score-final --partition validation`.
 
 **Decision.**
-The second step of the predictors-across-iterations analysis uses permutation importance: fit on 1982-2010, mean
-Brier increase on the 2011-2015 cases over five permutations.
+The second step of the predictors-across-iterations analysis uses permutation importance: fit on the 1982-2010
+seasons, mean Brier increase on the 2011-2015 cases over five seeded permutations of each predictor.
 A lag-based baseline (`candidates/baseline_persistence.py`) is scored once on the validation and locked test
 partitions and reported descriptively; the frozen baseline stays the reference in the primary estimand.
 The locked test is scored before the null-label runs, which are completed before final results are reported.
@@ -1132,8 +1132,13 @@ Replacing the frozen baseline in the primary estimand: any fixed, untuned baseli
 adaptive overfitting.
 
 **Files changed.**
-`docs/protocol.md` (Run-To-Run Variation, decisions table), `candidates/baseline_persistence.py`.
+`docs/protocol.md` (Run-To-Run Variation, decisions table including the predictors-across-iterations row),
+`candidates/baseline_persistence.py`.
 
 **Heads-up for reviewers.**
-The lag-based baseline was added after the study lead had seen validation-partition (2016-2020) scores, so it is
-descriptive only; the OSF registration was not yet updated when the locked test was scored.
+The lag-based baseline was added after the study lead had seen the validation-partition (2016-2020) scores of the
+selected candidates and the frozen baseline, so it is descriptive only.
+The importance measure was chosen after the study lead saw that the selected candidates' predictor counts did not
+vary.
+The null-label runs, and any decision about them, follow the study lead's view of the locked-test results.
+The OSF registration is not updated before the locked test is scored.
