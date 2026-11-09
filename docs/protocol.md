@@ -784,7 +784,7 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 
 | Topic | Decision |
 | --- | --- |
-| Pauses for host disk space during the null-label runs | While the null-label runs are in progress, a run is paused whenever free host disk falls below 60 GiB: the harness is stopped after the next logged attempt (or at once below 36 GiB), colima is restarted, the commit and sandbox image IDs are confirmed unchanged, and the run is resumed with `--resume`; each such stop is a pause under the row of 2026-11-06, triggered by free disk alone, and logged in `runs/chain-nulls.log`. |
+| Pauses for host disk space during the null-label runs | Amends the 2026-11-06 pause row for the null-label runs: whenever free host disk falls below 60 GiB, the chain stops the harness once the attempt in progress is logged (or at once below 36 GiB), restarts colima, requires 100 GiB free, confirms the commit and sandbox image IDs are unchanged, and resumes with `--resume`; each such stop is a pause, triggered by free disk alone and logged in `runs/chain-nulls.log`, and the decision-log entry of this date covers every such pause. |
 
 ## Freeze Gates
 

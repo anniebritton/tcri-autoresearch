@@ -1145,44 +1145,56 @@ The OSF registration is not updated before the locked test is scored.
 
 ## 2026-11-09: Pauses for Host Disk Space During the Null-Label Runs
 
-**Status.** Decided by Annie Britton, study lead, on 9 November 2026 at about 23:00 UTC, after the locked test was
-scored and while null-label replicate 0 was running; recorded before the paused run was resumed.
+**Status.** Decided by Annie Britton, study lead, on 9 November 2026, after the locked test was scored and while
+null-label replicate 0 was running; committed to this pull request at 23:23:12 UTC, before the paused run was
+resumed at 23:23:50 UTC.
+This entry amends the pause rule of 2026-11-06.
 
-**Raised by.** The assistant running the null-label chain, after free host disk fell from 176 GiB at the start of
-replicate 0 to 46 GiB in about four hours.
+**Raised by.** The assistant running the null-label chain, the script that runs the twenty null-label replicates one
+after another and logs each start, finish, and pause in `runs/chain-nulls.log`.
 
 **Question.**
-The space is held by the colima virtual machine that runs the sandbox containers: trimming its disk recovered only
-part of it, and only a colima restart returns the rest (as on 2026-11-06).
-A null-label run can last over ten hours, so a run would fill the disk before its stopping rule, and a full disk
-falls under the [host-failure rule](#2026-11-06-restart-of-primary-run-1-after-a-host-disk-failure).
-Under the [pause rule](#2026-11-06-resumption-of-primary-run-2-after-a-pause-by-the-study-lead), each stop needs the
-study lead and a dated entry, which an unattended chain of twenty runs cannot meet.
+While the sandbox containers run, the colima virtual machine holds host disk space that only a colima restart
+returns; trimming the machine's disk every 20 minutes returned almost none of it.
+Free host disk fell fast enough that a null-label run, which can last over ten hours, would fill the disk before its
+stopping rule, and a full disk falls under the
+[host-failure rule](#2026-11-06-restart-of-primary-run-1-after-a-host-disk-failure).
+The [pause rule](#2026-11-06-resumption-of-primary-run-2-after-a-pause-by-the-study-lead) covers only stops the study
+lead makes by hand, each with its own entry, which an unattended chain of twenty runs cannot meet.
 
 **Evidence consulted.**
-Free disk in `runs/chain-nulls.log` and `~/.tcri/trim-colima.log` (outside the repository), the size of the colima
-disk images, and the resume checks in `src/tcri/agent_loop.py`.
+Free host disk in `runs/chain-nulls.log` and in the trim log `~/.tcri/trim-colima.log` (outside the repository), the
+colima disk images, and the resume logic in `src/tcri/agent_loop.py`.
 
 **Decision.**
-While the null-label runs are in progress, a run is paused whenever free host disk falls below 60 GiB: the chain
-stops the harness after the next attempt is logged (or at once if free disk falls below 36 GiB first), restarts
-colima, confirms that the commit and the sandbox image IDs are unchanged, and resumes the run with `--resume`.
-Each such stop is a pause under the rule of 2026-11-06, is triggered by free disk alone and never by scores, and is
-logged with its time and free disk in `runs/chain-nulls.log`; this entry covers every such pause.
-The first pause stopped replicate 0 at 23:21 UTC on 9 November 2026, after attempt 38 was logged, while the session
-for attempt 39 had just started.
+The pause rule of 2026-11-06 is amended for the null-label runs: a stop made by the chain under the rule below is a
+pause, and this entry is the dated entry for every such pause.
+While the null-label runs are in progress, a run is paused whenever free host disk falls below 60 GiB: the chain stops
+the harness once the attempt in progress is logged (or at once if free disk falls below 36 GiB first), stops the
+run's agent containers, restarts colima, requires at least 100 GiB free, confirms that the checkout commit equals the
+run's first manifest and that the sandbox image IDs are unchanged, and resumes the run with `--resume`.
+Each pause is triggered by free disk alone, never by scores, and is logged with its time and free disk in
+`runs/chain-nulls.log`.
+The first pause, made by hand under this rule, stopped replicate 0 at 23:21:53 UTC on 9 November 2026, after attempt
+38 was logged at 23:21:39 UTC; the run was resumed at 23:23:50 UTC from commit `81ccfae` with the images of its first
+manifest.
 
 **Alternatives rejected.**
-One entry per pause, which would stop the chain until the study lead was available; letting runs reach the low-disk
-stop, which would end them under the host-failure rule.
+One entry per pause, which would stop the chain until the study lead was available; letting a run continue until
+free disk ran out, which would end it under the host-failure rule.
 
 **Files changed.**
 `docs/protocol.md` (decisions table).
 
 **Heads-up for reviewers.**
-The rule was adopted after the study lead had seen the locked-test results, and it changes only when a run stops and
-resumes, not what is scored.
-If the stopped session had already written its candidate, the harness logs the attempt as `interrupted`, never
-scores it, and shows it in later attempts' history as a failed attempt, as in primary run 2; otherwise the attempt is
-rerun from its start in a fresh session, as for attempt 39 of replicate 0, whose stopped session had run for about a
-minute and left no transcript or candidate.
+The rule was adopted after the study lead had seen the locked-test results; it changes when a run stops and resumes,
+not what is scored.
+A stop that falls after an agent session has returned, while its candidate is being scored, leaves the candidate
+logged as `interrupted`, never scored, and shown in later attempts' history as a failed attempt, as in primary run 2.
+A stop during a session leaves no transcript, because transcripts are written only when a session returns, and the
+attempt is rerun from its start in a fresh session with the same prompt.
+That happened to attempt 39 of replicate 0: its stopped session ran until the colima restart, with no transcript or
+candidate recorded; its working folder, holding a prompt identical to the rerun's and an unedited candidate file, is
+kept at `~/.tcri/archive/null-00-paused-session-0039`.
+The resumed run's manifest records uncommitted changes, from the untracked `runs/null-00` folder, where the first
+manifest records none.
