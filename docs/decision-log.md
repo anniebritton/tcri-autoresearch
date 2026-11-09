@@ -1029,3 +1029,39 @@ restarted run's first attempt; locked-partition outcomes had not been read.
   filled, and logged no errors.
 * The archive is a single local copy until the trace release.
 * The OSF registration ([osf.io/wz4k2](https://osf.io/wz4k2/)) is updated to point to this entry once it is merged.
+
+## 2026-11-06: Resumption of Primary Run 2 After a Pause by the Study Lead
+
+**Status.** Decided by Annie Britton, study lead, on 6 November 2026, before run 2 was resumed; recorded on
+9 November 2026, before any locked-partition outcome was read.
+
+**Raised by.** Annie Britton, study lead.
+
+**Question.**
+The study lead stopped primary run 2 by hand at about 14:51 UTC on 6 November 2026, while attempt 17 was being
+scored.
+The run ended without `stopped.json`, which read literally triggers the
+[host-failure rule](#2026-11-06-restart-of-primary-run-1-after-a-host-disk-failure), although the host computer had
+not failed.
+
+**Evidence consulted.**
+The manifests and attempt log of `runs/primary-02`, and the resume checks in `src/tcri/agent_loop.py`.
+
+**Decision.**
+A stop the study lead makes by hand is a pause, not a host failure.
+A paused run is resumed with `--resume` from the same commit and sandbox images and is never restarted or discarded;
+a pause may not be prompted by the run's validation scores, and it gets a dated entry in this log before the resumed
+run releases its next score.
+A stop without that entry, or a run the resume checks refuse, falls under the host-failure rule.
+Run 2 was resumed at 16:13:44 UTC from commit `592e81c` with the images of its first manifest; the candidate being
+scored at the stop was logged as attempt 17 with status `interrupted` and never scored.
+
+**Alternatives rejected.**
+Restarting run 2, which would discard a valid partial run although nothing about the host or the run's inputs had
+changed.
+
+**Files changed.**
+`docs/protocol.md` (Run-To-Run Variation, decisions table).
+
+**Heads-up for reviewers.**
+This entry was committed after the ten runs had stopped, later than the rule now requires.
