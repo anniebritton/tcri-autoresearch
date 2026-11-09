@@ -443,6 +443,13 @@ candidate, the scikit-learn model classes it refers to (its model family), its l
 comments, and docstrings, and its count of numeric literals other than 0 and 1, which includes constants tuned
 against the released score; and for the selected candidate, the iteration that released it (counted from 0) and the
 number of predictors its predictions depend on.
+Which predictors the candidates use across iterations is described in two steps, both descriptive only (decision of
+2026-11-09).
+First, the predictors and engineered features of each candidate along primary run 1's chain of Ladder releases are
+coded by hand from the candidate files.
+Second, for every kept candidate of every primary run, the predictors its predictions depend on are found by the same
+procedure `tcri artifacts` uses for the selected candidate: a refit on the fitting partition (1982-2015) and
+permutation within a fixed sample of fitting-partition rows, never with validation-partition labels or locked data.
 A predictor counts as used when permuting it within a fixed sample of fitting-partition rows changes any prediction
 of the candidate fitted on the fitting partition; a predictor with fewer than two distinct values in the sample is
 untestable, and a candidate whose predictions for unchanged rows differ between two passes has no count.
@@ -753,6 +760,15 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | --- | --- |
 | Run stopped by a host failure | A run whose attempt log records an operating-system error on the host computer, or whose harness process ends without writing `stopped.json` before its stopping rule other than by a pause recorded under the row below, is archived with its logs and hashes, is not a primary run, and is restarted from an empty work directory; each use gets a dated decision-log entry before the replacement run releases a score, the stopped run is reported in full on the validation partition, and its selected candidate is not scored on any locked partition. |
 | Run paused by the study lead | A stop the study lead makes by hand is a pause: the run is resumed with `--resume` from the same commit and images and never restarted or discarded; a pause may not be prompted by validation scores and gets a dated decision-log entry before the resumed run's next released score; without that entry, or if the resume checks refuse, the host-failure rule applies. |
+
+## Decisions Of 2026-11-09
+
+Made by Annie Britton, study lead, on 9 November 2026, before any locked-partition outcome was read.
+The reasons and evidence are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| Predictors across iterations | Primary run 1's chain of Ladder releases is coded by hand for predictors and engineered features, and every kept candidate of every primary run is described by the predictors its predictions depend on, by the `tcri artifacts` permutation procedure on fitting-partition rows; descriptive only, and the second step is not conditional on any result. |
 
 ## Freeze Gates
 
