@@ -1182,5 +1182,7 @@ stop, which would end them under the host-failure rule.
 **Heads-up for reviewers.**
 The rule was adopted after the study lead had seen the locked-test results, and it changes only when a run stops and
 resumes, not what is scored.
-A paused attempt is logged as `interrupted` and shown in later attempts' history as a failed attempt, as in primary
-run 2, which is a small difference in what the agent receives.
+If the stopped session had already written its candidate, the harness logs the attempt as `interrupted`, never
+scores it, and shows it in later attempts' history as a failed attempt, as in primary run 2; otherwise the attempt is
+rerun from its start in a fresh session, as for attempt 39 of replicate 0, whose stopped session had run for about a
+minute and left no transcript or candidate.
