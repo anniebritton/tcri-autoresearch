@@ -20,8 +20,10 @@ Every count, coverage figure, and score comes from the CLI command named beside 
 results belong in the final report.
 
 Study runs began on 5 November 2026, and every study run starts from an empty work directory.
-The ten primary runs ended on 9 November 2026, their selected candidates were scored once on the locked test
-partition (2021-2023) on 9 November 2026, and the null-label runs began the same day.
+The ten primary runs ended between 6 and 9 November 2026.
+Their ten selected candidates, the scripted comparator, the frozen baseline, and the lag-based baseline were scored
+once on the locked test partition (2021-2023), in a single session under one unlock on 9 November 2026, and the
+null-label runs began after that session ended.
 
 ## Research Questions
 
