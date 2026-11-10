@@ -1198,3 +1198,42 @@ candidate recorded; its working folder, holding a prompt identical to the rerun'
 kept at `~/.tcri/archive/null-00-paused-session-0039`.
 The resumed run's manifest records uncommitted changes, from the untracked `runs/null-00` folder, where the first
 manifest records none.
+
+## 2026-11-10: Resumption of Null-Label Replicate 0 After a Host Restart
+
+**Status.** Decided by Annie Britton, study lead, on 10 November 2026 (UTC), while null-label replicate 0 was stopped
+and before it was resumed.
+
+**Raised by.** The assistant running the null-label chain, after the host computer restarted.
+
+**Question.**
+The host computer shut down and restarted at about 02:19 UTC on 10 November 2026, in an orderly shutdown that the
+study lead did not make as a pause, while null-label replicate 0 was running.
+The harness ended without `stopped.json` after 58 logged attempts (0 to 57); the agent session of attempt 58 had
+returned at 02:18:46 UTC, and its candidate was being fitted.
+Read literally, the
+[host-failure rule](#2026-11-06-restart-of-primary-run-1-after-a-host-disk-failure) makes this a host failure,
+which discards the run and restarts it from an empty work directory.
+
+**Evidence consulted.**
+`runs/null-00/attempts.jsonl` (no host operating-system error), the run's first manifest, the sandbox image IDs after
+colima was started again, the checkout commit, free host disk, and the macOS shutdown-stall report and update history.
+
+**Decision.**
+For the null-label runs, a stop caused by a restart of the host computer is a pause, not a host failure, when the
+attempt log records no host operating-system error, the checkout commit equals the run's first manifest, and the
+sandbox image IDs are unchanged; the run is resumed with `--resume`, and this entry covers every such stop, each
+logged with its time in `runs/chain-nulls.log`.
+Replicate 0 was resumed from commit `81ccfae` with the images of its first manifest; attempt 58 is logged as
+`interrupted` and never scored.
+
+**Alternatives rejected.**
+Restarting replicate 0 from an empty work directory, which would discard 58 valid attempts although nothing about
+the run's inputs had changed.
+
+**Files changed.**
+`docs/protocol.md` (decisions table).
+
+**Heads-up for reviewers.**
+The cause of the shutdown is not recorded beyond the shutdown-stall report; the macOS update history shows no update
+installed that day.
