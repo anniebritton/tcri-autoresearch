@@ -1201,28 +1201,32 @@ manifest records none.
 
 ## 2026-11-10: Resumption of Null-Label Replicate 0 After a Host Restart
 
-**Status.** Decided by Annie Britton, study lead, on 10 November 2026 (UTC), while null-label replicate 0 was stopped
-and before it was resumed.
+**Status.** Decided by Annie Britton, study lead, on 10 November 2026 (UTC), while null-label replicate 0 was stopped;
+committed at 03:23:02 UTC, before the run was resumed at 03:23:44 UTC, and after the study lead had seen replicate 0's
+validation scores through attempt 57.
+This entry amends the host-failure rule and the pause rule of 2026-11-06 for the null-label runs.
 
 **Raised by.** The assistant running the null-label chain, after the host computer restarted.
 
 **Question.**
 The host computer shut down and restarted at about 02:19 UTC on 10 November 2026, in an orderly shutdown that the
-study lead did not make as a pause, while null-label replicate 0 was running.
+study lead did not start, while null-label replicate 0 was running.
 The harness ended without `stopped.json` after 58 logged attempts (0 to 57); the agent session of attempt 58 had
-returned at 02:18:46 UTC, and its candidate was being fitted.
+returned at 02:18:46 UTC, and its candidate had not yet been logged.
 Read literally, the
 [host-failure rule](#2026-11-06-restart-of-primary-run-1-after-a-host-disk-failure) makes this a host failure,
 which discards the run and restarts it from an empty work directory.
 
 **Evidence consulted.**
 `runs/null-00/attempts.jsonl` (no host operating-system error), the run's first manifest, the sandbox image IDs after
-colima was started again, the checkout commit, free host disk, and the macOS shutdown-stall report and update history.
+colima was started again, the checkout commit, free host disk, `last reboot`, the shutdown-stall report
+`/Library/Logs/DiagnosticReports/shutdown_stall_2026-11-09-211926_AnnieBrittonMac.shutdownStall`, and
+`softwareupdate --history`.
 
 **Decision.**
 For the null-label runs, a stop caused by a restart of the host computer is a pause, not a host failure, when the
-attempt log records no host operating-system error, the checkout commit equals the run's first manifest, and the
-sandbox image IDs are unchanged; the run is resumed with `--resume`, and this entry covers every such stop, each
+attempt log records no host operating-system error, the checkout commit equals the run's first manifest, the
+sandbox image IDs are unchanged, and at least 100 GiB of host disk is free after colima starts; the run is resumed with `--resume`, and this entry covers every such stop, each
 logged with its time in `runs/chain-nulls.log`.
 Replicate 0 was resumed from commit `81ccfae` with the images of its first manifest; attempt 58 is logged as
 `interrupted` and never scored.
@@ -1235,5 +1239,7 @@ the run's inputs had changed.
 `docs/protocol.md` (decisions table).
 
 **Heads-up for reviewers.**
-The cause of the shutdown is not recorded beyond the shutdown-stall report; the macOS update history shows no update
-installed that day.
+The cause of the shutdown is not recorded beyond the shutdown-stall report; `softwareupdate --history` lists no install
+after 2 November 2026, and a software-update diagnostic report was written at 23:03 UTC on 9 November.
+A restart during an agent session leaves no transcript or candidate; the attempt is rerun in a fresh session with the
+same prompt, and its working folder under the sandbox scratch root is archived as for attempt 39.
