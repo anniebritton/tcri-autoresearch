@@ -1243,3 +1243,37 @@ The cause of the shutdown is not recorded beyond the shutdown-stall report; `sof
 after 2 November 2026, and a software-update diagnostic report was written at 23:03 UTC on 9 November.
 A restart during an agent session leaves no transcript or candidate; the attempt is rerun in a fresh session with the
 same prompt, and its working folder under the sandbox scratch root is archived as for attempt 39.
+
+## 2026-11-11: Null-Label Replicate 4 Ended by the Subscription's Usage Limit
+
+**Status.** Decided by Annie Britton, study lead, on 11 November 2026, after replicate 4 stopped and before the next
+replicate started; the replicate's locked null test had not been scored.
+
+**Raised by.** The assistant running the null-label chain, which stopped when replicate 4 ended on agent errors.
+
+**Question.**
+Null-label replicate 4 logged 20 scored attempts (0 to 19); attempts 20 to 22 then failed at once with the Claude
+subscription's message "You've hit your session limit · resets 8pm (UTC)", and the harness ended the run under the
+stopping rule of three consecutive provider failures, writing `stopped.json` at index 23.
+The rule was written for provider outages, and the frozen code cannot resume past it, because a resumed run stops
+again at once on the same three logged failures.
+
+**Evidence consulted.**
+`runs/null-04/attempts.jsonl`, `runs/null-04/stopped.json`, `runs/chain-nulls.log`, and the stopping logic in
+`src/tcri/agent_loop.py`.
+
+**Decision.**
+The stopping rule is applied as written: replicate 4 is a finished null-label run of 23 attempts, its selected
+candidate is its last Ladder improvement, and it is scored once on its locked null test like every other replicate.
+
+**Alternatives rejected.**
+Archiving replicate 4 and running it again from an empty work directory at the same commit and seed; resuming it,
+which would need a code change after the null-label runs began.
+
+**Files changed.**
+None.
+
+**Heads-up for reviewers.**
+Replicate 4's search was shorter than those of replicates 0 to 3 (72 to 150 attempts), which gives it fewer chances
+to produce a false claim; the report gives each replicate's number of attempts and stopping reason.
+The study lead had seen replicate 4's validation scores, but not its locked null result, when deciding.
