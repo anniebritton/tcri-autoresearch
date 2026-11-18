@@ -1375,8 +1375,8 @@ seen for the primary arm.
 the primary null-label runs only, and the arm's declaration does not set the order of its runs.
 
 **Question.**
-While colima runs, it holds host disk that only a restart of colima releases, so an agent run of the arm's length is
-expected to reach the disk-pause threshold; under the 2026-11-06 pause rule, each such stop would otherwise need its
+While colima runs, it holds host disk that only a restart of colima releases, so an agent run of the arm's length may
+reach the disk-pause threshold; under the 2026-11-06 pause rule, each such stop would otherwise need its
 own dated entry.
 The arm's ten runs (five real-label runs and null-label replicates 100 to 104) are made one at a time, and their order
 was not set.
@@ -1387,11 +1387,16 @@ The [disk-pause entry of 2026-11-09](#2026-11-09-pauses-for-host-disk-space-duri
 `runs/chain-nulls.log` (how both rules were applied during the primary null-label runs), and the arm's declaration.
 
 **Decision.**
-The disk-pause rule and the host-restart rule apply unchanged to the wide-memory arm's ten runs, with the commit, image,
-and free-disk checks against each run's own first manifest, the arm's images included; this entry covers every such
-stop, each logged with its time in `runs/chain-wide.log`.
+The disk-pause rule and the host-restart rule apply unchanged to the wide-memory arm's ten runs: the checkout commit and
+the sandbox image IDs (the arm's agent and runner images and the egress image) are checked against each run's own first
+manifest, and the free-disk thresholds are unchanged; this entry covers every such stop, each logged with its time in
+`runs/chain-wide.log`.
+A run that ends under the stopping rule of three consecutive provider failures (for instance a subscription usage limit)
+stops the chain: the next run in the order is not started until the limit has reset, and the stopped run's treatment is
+the study lead's decision, recorded in a dated entry before the next run starts.
 The runs are made in the alternating order real-label run 1 (`runs/wide-01`), null-label replicate 100
-(`runs/wide-null-100`), real-label run 2, replicate 101, and so on to real-label run 5 and replicate 104.
+(`runs/wide-null-100`), real-label run 2, replicate 101, and so on to real-label run 5 (`runs/wide-05`) and
+replicate 104 (`runs/wide-null-104`).
 
 **Alternatives rejected.**
 A dated entry for each pause, which adds records without adding a decision; running the five real-label runs before
@@ -1404,3 +1409,5 @@ version, or a usage limit) would fall on one kind of run only.
 **Heads-up for reviewers.**
 The study lead had seen the primary arm's validation and locked-test results, and those of the primary null-label
 replicates, when deciding; the decision concerns how the runs are made, not what they measure.
+The primary arm's real-label runs were paused only by hand under the 2026-11-06 rule, so this is the first time the
+automatic disk-pause rule applies to real-label runs.
