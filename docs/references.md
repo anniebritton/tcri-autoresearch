@@ -120,8 +120,8 @@ These are not peer reviewed; they are cited as documented operational practice.
   https://platform.claude.com/docs/en/models/opus-5-5/overview; lists a reliable knowledge cutoff and a training data
   cutoff of June 2026.
 * ATCF a-deck and b-deck format documentation. Naval Research Laboratory and NHC; cited for identifier number ranges.
-* AutoGluon, 2025: `TabularPredictor` documentation for AutoGluon 1.4.0 (`groups`, `presets`, `dynamic_stacking`,
-  `eval_metric`), consulted 2026-11-18, https://auto.gluon.ai/stable/api/autogluon.tabular.TabularPredictor.html.
+* AutoGluon, 2025: `TabularPredictor` documentation for AutoGluon 1.4.0 (`groups`, which splits bagging folds by
+  leave-one-group-out, `presets`, `dynamic_stacking`, and `eval_metric`), consulted 2026-11-18, https://auto.gluon.ai/1.4.0/api/autogluon.tabular.TabularPredictor.html.
 * Blake, E. S., E. J. Gibney, D. P. Brown, M. Mainelli, J. L. Franklin, T. B. Kimberlain, and G. R. Hammer, 2009:
   Tropical cyclones of the eastern North Pacific basin, 1949-2006. NOAA Historical Climatology Series 6-5.
 * Cangialosi, J. P., 2017: National Hurricane Center forecast verification report: 2016 hurricane season. NOAA/NHC,
