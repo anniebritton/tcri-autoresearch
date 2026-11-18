@@ -1142,3 +1142,139 @@ The importance measure was chosen after the study lead saw that the selected can
 vary.
 The null-label runs, and any decision about them, follow the study lead's view of the locked-test results.
 The OSF registration is not updated before the locked test is scored.
+
+## 2026-11-09: Pauses for Host Disk Space During the Null-Label Runs
+
+**Status.** Decided by Annie Britton, study lead, on 9 November 2026, after the locked test was scored and while
+null-label replicate 0 was running; committed to this pull request at 23:23:12 UTC, before the paused run was
+resumed at 23:23:50 UTC.
+This entry amends the pause rule of 2026-11-06.
+
+**Raised by.** The assistant running the null-label chain, the script that runs the twenty null-label replicates one
+after another and logs each start, finish, and pause in `runs/chain-nulls.log`.
+
+**Question.**
+While the sandbox containers run, the colima virtual machine holds host disk space that only a colima restart
+returns; trimming the machine's disk every 20 minutes returned almost none of it.
+Free host disk fell fast enough that a null-label run, which can last over ten hours, would fill the disk before its
+stopping rule, and a full disk falls under the
+[host-failure rule](#2026-11-06-restart-of-primary-run-1-after-a-host-disk-failure).
+The [pause rule](#2026-11-06-resumption-of-primary-run-2-after-a-pause-by-the-study-lead) covers only stops the study
+lead makes by hand, each with its own entry, which an unattended chain of twenty runs cannot meet.
+
+**Evidence consulted.**
+Free host disk in `runs/chain-nulls.log` and in the trim log `~/.tcri/trim-colima.log` (outside the repository), the
+colima disk images, and the resume logic in `src/tcri/agent_loop.py`.
+
+**Decision.**
+The pause rule of 2026-11-06 is amended for the null-label runs: a stop made by the chain under the rule below is a
+pause, and this entry is the dated entry for every such pause.
+While the null-label runs are in progress, a run is paused whenever free host disk falls below 60 GiB: the chain stops
+the harness once the attempt in progress is logged (or at once if free disk falls below 36 GiB first), stops the
+run's agent containers, restarts colima, requires at least 100 GiB free, confirms that the checkout commit equals the
+run's first manifest and that the sandbox image IDs are unchanged, and resumes the run with `--resume`.
+Each pause is triggered by free disk alone, never by scores, and is logged with its time and free disk in
+`runs/chain-nulls.log`.
+The first pause, made by hand under this rule, stopped replicate 0 at 23:21:53 UTC on 9 November 2026, after attempt
+38 was logged at 23:21:39 UTC; the run was resumed at 23:23:50 UTC from commit `81ccfae` with the images of its first
+manifest.
+
+**Alternatives rejected.**
+One entry per pause, which would stop the chain until the study lead was available; letting a run continue until
+free disk ran out, which would end it under the host-failure rule.
+
+**Files changed.**
+`docs/protocol.md` (decisions table).
+
+**Heads-up for reviewers.**
+The rule was adopted after the study lead had seen the locked-test results; it changes when a run stops and resumes,
+not what is scored.
+A stop that falls after an agent session has returned, while its candidate is being scored, leaves the candidate
+logged as `interrupted`, never scored, and shown in later attempts' history as a failed attempt, as in primary run 2.
+A stop during a session leaves no transcript, because transcripts are written only when a session returns, and the
+attempt is rerun from its start in a fresh session with the same prompt.
+That happened to attempt 39 of replicate 0: its stopped session ran until the colima restart, with no transcript or
+candidate recorded; its working folder, holding a prompt identical to the rerun's and an unedited candidate file, is
+kept at `~/.tcri/archive/null-00-paused-session-0039`.
+The resumed run's manifest records uncommitted changes, from the untracked `runs/null-00` folder, where the first
+manifest records none.
+
+## 2026-11-10: Resumption of Null-Label Replicate 0 After a Host Restart
+
+**Status.** Decided by Annie Britton, study lead, on 10 November 2026 (UTC), while null-label replicate 0 was stopped;
+committed at 03:23:02 UTC, before the run was resumed at 03:23:44 UTC, and after the study lead had seen replicate 0's
+validation scores through attempt 57.
+This entry amends the host-failure rule and the pause rule of 2026-11-06 for the null-label runs.
+
+**Raised by.** The assistant running the null-label chain, after the host computer restarted.
+
+**Question.**
+The host computer shut down and restarted at about 02:19 UTC on 10 November 2026, in an orderly shutdown that the
+study lead did not start, while null-label replicate 0 was running.
+The harness ended without `stopped.json` after 58 logged attempts (0 to 57); the agent session of attempt 58 had
+returned at 02:18:46 UTC, and its candidate had not yet been logged.
+Read literally, the
+[host-failure rule](#2026-11-06-restart-of-primary-run-1-after-a-host-disk-failure) makes this a host failure,
+which discards the run and restarts it from an empty work directory.
+
+**Evidence consulted.**
+`runs/null-00/attempts.jsonl` (no host operating-system error), the run's first manifest, the sandbox image IDs after
+colima was started again, the checkout commit, free host disk, `last reboot`, the shutdown-stall report
+`/Library/Logs/DiagnosticReports/shutdown_stall_2026-11-09-211926_AnnieBrittonMac.shutdownStall`, and
+`softwareupdate --history`.
+
+**Decision.**
+For the null-label runs, a stop caused by a restart of the host computer is a pause, not a host failure, when the
+attempt log records no host operating-system error, the checkout commit equals the run's first manifest, the
+sandbox image IDs are unchanged, and at least 100 GiB of host disk is free after colima starts; the run is resumed with `--resume`, and this entry covers every such stop, each
+logged with its time in `runs/chain-nulls.log`.
+Replicate 0 was resumed from commit `81ccfae` with the images of its first manifest; attempt 58 is logged as
+`interrupted` and never scored.
+
+**Alternatives rejected.**
+Restarting replicate 0 from an empty work directory, which would discard 58 valid attempts although nothing about
+the run's inputs had changed.
+
+**Files changed.**
+`docs/protocol.md` (decisions table).
+
+**Heads-up for reviewers.**
+The cause of the shutdown is not recorded beyond the shutdown-stall report; `softwareupdate --history` lists no install
+after 2 November 2026, and a software-update diagnostic report was written at 23:03 UTC on 9 November.
+A restart during an agent session leaves no transcript or candidate; the attempt is rerun in a fresh session with the
+same prompt, and its working folder under the sandbox scratch root is archived as for attempt 39.
+
+## 2026-11-11: Null-Label Replicate 4 Ended by the Subscription's Usage Limit
+
+**Status.** Decided by Annie Britton, study lead, on 11 November 2026, after replicate 4 stopped and before the next
+replicate started; the replicate's locked null test had not been scored.
+
+**Raised by.** The assistant running the null-label chain, which stopped when replicate 4 ended on agent errors.
+
+**Question.**
+Null-label replicate 4 logged 20 scored attempts (0 to 19); attempts 20 to 22 then failed at once with the Claude
+subscription's message "You've hit your session limit · resets 8pm (UTC)", and the harness ended the run under the
+stopping rule of three consecutive provider failures, writing `stopped.json` at index 23.
+The rule was written for provider limits, which make every later session fail within seconds, so that the log does
+not fill with attempts that measured nothing; the frozen code cannot resume past it, because a resumed run stops
+again at once on the same three logged failures.
+
+**Evidence consulted.**
+`runs/null-04/attempts.jsonl`, `runs/null-04/stopped.json`, `runs/chain-nulls.log`, and the stopping logic in
+`src/tcri/agent_loop.py`.
+
+**Decision.**
+The stopping rule is applied as written: replicate 4 is a finished null-label run of 23 attempts, its selected
+candidate is its last Ladder improvement, and it is scored once on its locked null test like every other replicate.
+
+**Alternatives rejected.**
+Archiving replicate 4 and running it again from an empty work directory at the same commit and seed; resuming it,
+which would need a code change after the null-label runs began.
+
+**Files changed.**
+`docs/protocol.md` (a row in the decisions made during the null-label runs).
+
+**Heads-up for reviewers.**
+Replicate 4's search was shorter than those of replicates 0 to 3 (72 to 150 attempts), which gives it fewer chances
+to produce a false claim; the report gives each replicate's number of attempts and stopping reason.
+The study lead had seen replicate 4's validation scores, but not its locked null result, when deciding.
