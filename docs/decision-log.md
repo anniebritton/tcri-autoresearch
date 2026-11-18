@@ -1304,7 +1304,8 @@ the primary runs' records under `runs/`.
 **Decision.**
 A second agent arm, the wide-memory arm, is run with `tcri agent-loop --arm wide-memory` and differs from the primary
 arm in two ways and in its stopping rule; everything else (agent model, Claude Code version, instruction, starting
-file, feature list, static check, boundary hook, audit, Ladder, and runner limits) is the primary arm's.
+file, feature list, static check apart from the arm's model-file rules, boundary hook, audit, Ladder, and runner
+limits) is the primary arm's.
 
 * **Model libraries.** The agent and runner containers can import LightGBM, XGBoost, CatBoost, and statsmodels in
   addition to numpy, pandas, scipy, and scikit-learn; no deep-learning framework is offered.
