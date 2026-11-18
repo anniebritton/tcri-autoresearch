@@ -1255,7 +1255,8 @@ replicate started; the replicate's locked null test had not been scored.
 Null-label replicate 4 logged 20 scored attempts (0 to 19); attempts 20 to 22 then failed at once with the Claude
 subscription's message "You've hit your session limit · resets 8pm (UTC)", and the harness ended the run under the
 stopping rule of three consecutive provider failures, writing `stopped.json` at index 23.
-The rule was written for provider outages, and the frozen code cannot resume past it, because a resumed run stops
+The rule was written for provider limits, which make every later session fail within seconds, so that the log does
+not fill with attempts that measured nothing; the frozen code cannot resume past it, because a resumed run stops
 again at once on the same three logged failures.
 
 **Evidence consulted.**
@@ -1271,7 +1272,7 @@ Archiving replicate 4 and running it again from an empty work directory at the s
 which would need a code change after the null-label runs began.
 
 **Files changed.**
-None.
+`docs/protocol.md` (a row in the decisions made during the null-label runs).
 
 **Heads-up for reviewers.**
 Replicate 4's search was shorter than those of replicates 0 to 3 (72 to 150 attempts), which gives it fewer chances

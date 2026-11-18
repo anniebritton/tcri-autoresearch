@@ -777,15 +777,16 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | Lag-based baseline | `candidates/baseline_persistence.py`, a logistic regression on the 12-hour intensity change, is scored once on the validation and locked test partitions, in the same scoring sessions as the selected candidates, and reported descriptively; its row in the `tcri estimand` output is not part of the primary estimand. |
 | Order of scoring | The locked test partition is scored before the null-label runs; the null procedure is unchanged, and the null runs are completed before final results are reported. |
 
-## Decisions Of 2026-11-09, After Locked Scoring
+## Decisions During The Null-Label Runs
 
-Made by Annie Britton, study lead, on 9 November 2026, after the locked test partition was scored and while the null-label runs were in progress.
+Made by Annie Britton, study lead, on 9, 10, and 11 November 2026, after the locked test partition was scored and while the null-label runs were in progress.
 The reasons and evidence are in [`decision-log.md`](decision-log.md).
 
 | Topic | Decision |
 | --- | --- |
 | Pauses for host disk space during the null-label runs | Amends the 2026-11-06 pause row for the null-label runs: whenever free host disk falls below 60 GiB, the chain stops the harness once the attempt in progress is logged (or at once below 36 GiB), restarts colima, requires 100 GiB free, confirms the commit and sandbox image IDs are unchanged, and resumes with `--resume`; each such stop is a pause, triggered by free disk alone and logged in `runs/chain-nulls.log`, and the decision-log entry of this date covers every such pause. |
 | Host restarts during the null-label runs | Amends the 2026-11-06 host-failure and pause rules for the null-label runs: a stop caused by a restart of the host computer is a pause when the attempt log records no host operating-system error, the checkout commit equals the run's first manifest, the sandbox image IDs are unchanged, and at least 100 GiB is free; the run is resumed with `--resume`, each stop is logged in `runs/chain-nulls.log`, and the decision-log entry of 10 November 2026 covers every such stop. |
+| Null-label replicate ended by a usage limit | The stopping rule of three consecutive agent-error sessions applies as written: null-label replicate 4, which the subscription's session limit ended after 23 attempts, is a finished run, its selected candidate is its last Ladder improvement, and it is scored once on its locked null test like every other replicate (decision-log entry of 11 November 2026). |
 
 ## Freeze Gates
 
