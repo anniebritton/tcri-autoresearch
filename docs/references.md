@@ -120,6 +120,8 @@ These are not peer reviewed; they are cited as documented operational practice.
   https://platform.claude.com/docs/en/models/opus-5-5/overview; lists a reliable knowledge cutoff and a training data
   cutoff of June 2026.
 * ATCF a-deck and b-deck format documentation. Naval Research Laboratory and NHC; cited for identifier number ranges.
+* AutoGluon, 2025: `TabularPredictor` documentation for AutoGluon 1.4.0 (`groups`, `presets`, `dynamic_stacking`,
+  `eval_metric`), consulted 2026-11-18, https://auto.gluon.ai/stable/api/autogluon.tabular.TabularPredictor.html.
 * Blake, E. S., E. J. Gibney, D. P. Brown, M. Mainelli, J. L. Franklin, T. B. Kimberlain, and G. R. Hammer, 2009:
   Tropical cyclones of the eastern North Pacific basin, 1949-2006. NOAA Historical Climatology Series 6-5.
 * Cangialosi, J. P., 2017: National Hurricane Center forecast verification report: 2016 hurricane season. NOAA/NHC,
@@ -128,6 +130,9 @@ These are not peer reviewed; they are cited as documented operational practice.
   https://www.nhc.noaa.gov/verification/pdfs/Verification_2022.pdf.
 * CIRA, 2023: SHIPS predictor file description (last updated 2 October 2023). Colorado State University,
   `data/format-docs/ships_predictor_file.pdf`.
+* Erickson, N., J. Mueller, A. Shirkov, H. Zhang, P. Larroy, M. Li, and A. Smola, 2020: AutoGluon-Tabular: Robust
+  and accurate AutoML for structured data. arXiv:2003.06505; the developers' description of the AutoGluon system,
+  relied on for its bagging and stacking.
 * Franklin, J. L., 2009: 2008 National Hurricane Center forecast verification report. NOAA/NHC.
 * Gahtan, J., and Coauthors, 2024: International Best Track Archive for Climate Stewardship (IBTrACS) project, version 4r01. NOAA NCEI, doi:10.25921/82ty-9e16.
 * JMA: RSMC Tokyo-Typhoon Center best track data format.
@@ -162,8 +167,6 @@ Cited for context only.
   arXiv:2512.14806.
 * Ding, T., A. Nannapaneni, B. Liu, and L. Zhang, 2026: Autonomous research agents: A survey of AI scientists and
   the verification gap. arXiv:2608.05179.
-* Erickson, N., J. Mueller, A. Shirkov, H. Zhang, P. Larroy, M. Li, and A. Smola, 2020: AutoGluon-Tabular: Robust
-  and accurate AutoML for structured data. arXiv:2003.06505.
 * Hambardzumyan, K., and Coauthors, 2026: AIRA2: Overcoming bottlenecks in AI research agents. arXiv:2603.26499.
 * Jiang, Z., and Coauthors, 2025: AIDE: AI-driven exploration in the space of code. arXiv:2502.13138.
 * Karpathy, A., 2026: autoresearch. Code repository, https://github.com/karpathy/autoresearch.

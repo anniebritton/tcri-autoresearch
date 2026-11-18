@@ -1436,7 +1436,9 @@ Erickson et al. (2020), which describes AutoGluon-Tabular's bagging and stacking
 **Decision.**
 The comparison uses the fitting partition (1982-2015) alone, split by season into an inner fit period (1982-2008) and
 an inner evaluation period (2009-2015); no cyclone spans two seasons, so every physical cyclone is on one side.
-The validation partition (2016-2020) and the locked test partition (2021-2023) are not used.
+The validation partition (2016-2020) and the locked test partition (2021-2023) are not used for fitting or scoring;
+the evaluator's preparation step reads validation-partition labels for its label-provenance checks, as in every
+evaluator call, and no value from either partition is written or printed.
 
 * **AutoML system.** AutoGluon 1.4.0 (`TabularPredictor`, `presets="best_quality"`, one hour, log loss as the fitting
   metric because AutoGluon offers no Brier option, dynamic stacking off) fitted on the inner fit period with the
@@ -1457,8 +1459,8 @@ The validation partition (2016-2020) and the locked test partition (2021-2023) a
 **Alternatives rejected.**
 Scoring AutoGluon on the validation or locked test partition, which would add a model selected after those results
 were seen to partitions whose results the study team already knows.
-Passing the cyclone identifier itself as `groups`, which gives one fold per cyclone; in the second pilot fit only two
-models finished within the hour.
+Passing the cyclone identifier itself as `groups`, which gives one fold per cyclone; in the second pilot fit the hour
+ended after few models had been fitted.
 Bagging without cyclone grouping, under which cases of one cyclone fall in both the fitting and the held-out folds
 of AutoGluon's own model selection.
 
@@ -1472,8 +1474,10 @@ advance; the comparison therefore tests the candidates' designs on later years, 
 and favors the candidates.
 Two earlier fits were discarded before the reported one: the first ran without AutoGluon's neural-network and
 distributed-training dependencies and fitted one model family, and the second used one fold per cyclone; the second
-was scored before the error was found, so its result was seen.
-AutoGluon stopped at its one-hour limit with one layer of bagged models and a weighted ensemble, without a second
-stacking layer, so a longer budget may give a different result.
+was scored before the error was found, so its result was seen; its scored output was
+overwritten, and its predictions are kept with the pilot's outputs.
+AutoGluon was configured with no stacking level beyond its bagged models (`num_stack_levels=0`, logged at the start of
+the fit) and stopped at its one-hour limit before fitting every model in its portfolio; a longer budget may give a
+different result.
 The evaluator drops predictor columns empty over the whole fitting partition rather than over the inner fit period;
 this uses no labels and applies to every model alike.
