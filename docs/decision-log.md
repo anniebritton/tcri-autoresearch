@@ -1414,3 +1414,66 @@ The study lead had seen the primary arm's validation and locked-test results, an
 replicates, when deciding; the decision concerns how the runs are made, not what they measure.
 The primary arm's real-label runs were paused only by hand under the 2026-11-06 rule, so this is the first time the
 automatic disk-pause rule applies to real-label runs.
+
+## 2026-11-18: Exploratory AutoML Comparison Within the Fitting Partition
+
+**Status.** Decided by Annie Britton, study lead, on 18 November 2026, after the protocol freeze and after the
+selected candidates of the ten primary agent runs had been scored on the locked test partition (2021-2023).
+The comparison is exploratory and is not part of the preregistered analysis.
+
+**Raised by.** Annie Britton, study lead.
+
+**Question.**
+Whether the agent loop's selected candidates predict RI better than an off-the-shelf automated machine-learning
+(AutoML) system given the same predictors, the same fitting data, and no human or agent design, so that the agent
+loop's contribution can be separated from what a standard model search would find.
+
+**Evidence consulted.**
+Erickson et al. (2020), which describes AutoGluon-Tabular's bagging and stacking; the AutoGluon 1.4.0 documentation of
+`TabularPredictor` (`groups`, `presets`, `dynamic_stacking`, and `eval_metric`); and the evaluator's refit path
+(`src/tcri/evaluator.py`).
+
+**Decision.**
+The comparison uses the fitting partition (1982-2015) alone, split by season into an inner fit period (1982-2008) and
+an inner evaluation period (2009-2015); no cyclone spans two seasons, so every physical cyclone is on one side.
+The validation partition (2016-2020) and the locked test partition (2021-2023) are not used.
+
+* **AutoML system.** AutoGluon 1.4.0 (`TabularPredictor`, `presets="best_quality"`, one hour, log loss as the fitting
+  metric because AutoGluon offers no Brier option, dynamic stacking off) fitted on the inner fit period with the
+  candidate-visible feature list the evaluator supplies.
+  Its bagging folds are grouped by physical cyclone: each cyclone is assigned to one of eight folds by a seeded
+  permutation (seed 20261118), and the fold index is passed as `groups`, because AutoGluon makes one fold for each
+  distinct `groups` value.
+* **Comparators.** The frozen baseline, the selected candidate of each of the ten primary agent runs (its last Ladder
+  improvement), and the scripted search's selected candidate, each refit on the inner fit period in the runner
+  container through the evaluator.
+* **Scoring.** Mean Brier score on the inner evaluation period, and paired Brier differences between models with the
+  study's cyclone-cluster bootstrap (`tcri.analysis.paired_difference`, 10,000 resamples, seed 20261015); the area
+  under the ROC curve is descriptive.
+* **Code and results.** The scripts (`export_split.py`, `fit_autogluon.py`, `score.py`, and the AutoGluon
+  environment's frozen requirements) and the measured results are kept in the private findings repository, outside
+  any location an agent run can reach.
+
+**Alternatives rejected.**
+Scoring AutoGluon on the validation or locked test partition, which would add a model selected after those results
+were seen to partitions whose results the study team already knows.
+Passing the cyclone identifier itself as `groups`, which gives one fold per cyclone; in the second pilot fit only two
+models finished within the hour.
+Bagging without cyclone grouping, under which cases of one cyclone fall in both the fitting and the held-out folds
+of AutoGluon's own model selection.
+
+**Files changed.**
+`docs/protocol.md` (Decisions Of 2026-11-18), `docs/methods-basis.md`, and `docs/references.md`.
+
+**Heads-up for reviewers.**
+The agent and scripted candidates were designed by searches that fitted on all of 1982-2015, including the inner
+evaluation period, and that received validation-partition feedback, whereas AutoGluon's model portfolio is fixed in
+advance; the comparison therefore tests the candidates' designs on later years, not designs blind to those years,
+and favors the candidates.
+Two earlier fits were discarded before the reported one: the first ran without AutoGluon's neural-network and
+distributed-training dependencies and fitted one model family, and the second used one fold per cyclone; the second
+was scored before the error was found, so its result was seen.
+AutoGluon stopped at its one-hour limit with one layer of bagged models and a weighted ensemble, without a second
+stacking layer, so a longer budget may give a different result.
+The evaluator drops predictor columns empty over the whole fitting partition rather than over the inner fit period;
+this uses no labels and applies to every model alike.

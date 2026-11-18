@@ -30,6 +30,8 @@ context only.
 * **Predictor documentation review (2026-10-26).** Kaplan & DeMaria 2003; DeMaria et al. 2005; Kaplan et al. 2010,
   2015; CIRA SHIPS predictor-file documentation.
 * **Candidate measures and leave-one-cyclone-out check (2026-11-05).** Askarbekuly et al. 2026.
+* **Exploratory AutoML comparison (2026-11-18).** Erickson et al. 2020; AutoGluon 1.4.0 `TabularPredictor`
+  documentation.
 
 ## Peer-Reviewed Sources
 
@@ -160,6 +162,8 @@ Cited for context only.
   arXiv:2512.14806.
 * Ding, T., A. Nannapaneni, B. Liu, and L. Zhang, 2026: Autonomous research agents: A survey of AI scientists and
   the verification gap. arXiv:2608.05179.
+* Erickson, N., J. Mueller, A. Shirkov, H. Zhang, P. Larroy, M. Li, and A. Smola, 2020: AutoGluon-Tabular: Robust
+  and accurate AutoML for structured data. arXiv:2003.06505.
 * Hambardzumyan, K., and Coauthors, 2026: AIRA2: Overcoming bottlenecks in AI research agents. arXiv:2603.26499.
 * Jiang, Z., and Coauthors, 2025: AIDE: AI-driven exploration in the space of code. arXiv:2502.13138.
 * Karpathy, A., 2026: autoresearch. Code repository, https://github.com/karpathy/autoresearch.
