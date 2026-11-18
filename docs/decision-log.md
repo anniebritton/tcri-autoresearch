@@ -1380,6 +1380,8 @@ reach the disk-pause threshold; under the 2026-11-06 pause rule, each such stop 
 own dated entry.
 The arm's ten runs (five real-label runs and null-label replicates 100 to 104) are made one at a time, and their order
 was not set.
+The null chain also showed that a usage limit can end a run under the stopping rule of three consecutive provider
+failures, and a chain that then started the next run would lose that run as well.
 
 **Evidence consulted.**
 The [disk-pause entry of 2026-11-09](#2026-11-09-pauses-for-host-disk-space-during-the-null-label-runs), the
@@ -1392,7 +1394,8 @@ the sandbox image IDs (the arm's agent and runner images and the egress image) a
 manifest, and the free-disk thresholds are unchanged; this entry covers every such stop, each logged with its time in
 `runs/chain-wide.log`.
 A run that ends under the stopping rule of three consecutive provider failures (for instance a subscription usage limit)
-stops the chain: the next run in the order is not started until the limit has reset, and the stopped run's treatment is
+stops the chain: the next run in the order is not started until the cause has cleared (for a usage limit, until it
+resets), and the stopped run's treatment is
 the study lead's decision, recorded in a dated entry before the next run starts.
 The runs are made in the alternating order real-label run 1 (`runs/wide-01`), null-label replicate 100
 (`runs/wide-null-100`), real-label run 2, replicate 101, and so on to real-label run 5 (`runs/wide-05`) and
