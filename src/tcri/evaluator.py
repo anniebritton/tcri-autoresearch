@@ -94,12 +94,25 @@ FORBIDDEN_ATTRIBUTES = frozenset(
 )
 
 
-def _forbidden_attribute(name: str) -> bool:
+# The wide-memory arm's added libraries read and write model files through their own
+# methods and keyword arguments; these are rejected for that arm's candidates as well.
+# A data file passed by name (`lgb.Dataset("x.bin")`, `xgb.DMatrix("x")`) is not caught,
+# and CatBoost writes its training log to `catboost_info` in the working directory by
+# default. Under docker isolation neither reaches anything: every step's /io mount is
+# fresh and the root filesystem is read-only. Under process isolation, a development
+# tool, the working directory is a temporary directory on the host.
+WIDE_MEMORY_FORBIDDEN_ATTRIBUTES = frozenset({"dump_model", "load_model", "save_binary", "save_model"})
+WIDE_MEMORY_FORBIDDEN_KEYWORDS = frozenset({"model_file", "train_dir"})
+
+
+def _forbidden_attribute(name: str, arm: str = "primary") -> bool:
     # `write_text`, `write_bytes`, and every other `write_*` method writes a file.
+    if arm == "wide-memory" and name in WIDE_MEMORY_FORBIDDEN_ATTRIBUTES:
+        return True
     return name in FORBIDDEN_ATTRIBUTES or name.startswith("write_")
 
 
-def static_check(candidate_path: Path) -> str | None:
+def static_check(candidate_path: Path, arm: str = "primary") -> str | None:
     """Reject a candidate that reaches outside its arrays, before executing it.
 
     This is a cheap, deterministic gate, not a sandbox. It parses the candidate and
@@ -108,6 +121,8 @@ def static_check(candidate_path: Path) -> str | None:
     load`), dynamic execution, `global` and `nonlocal`, and literal path separators. A
     determined candidate can defeat it; an ordinary one that wanders toward the answer
     key cannot. The runner container is the control that does not depend on it.
+    The wide-memory arm adds the rules in `WIDE_MEMORY_FORBIDDEN_ATTRIBUTES` and
+    `WIDE_MEMORY_FORBIDDEN_KEYWORDS`.
 
     Returns a reason string when the candidate is rejected, or None when it passes.
     """
@@ -139,12 +154,14 @@ def static_check(candidate_path: Path) -> str | None:
             if root in FORBIDDEN_IMPORTS:
                 return f"forbidden import from: {node.module}"
             for alias in node.names:
-                if alias.name in FORBIDDEN_NAMES or _forbidden_attribute(alias.name):
+                if alias.name in FORBIDDEN_NAMES or _forbidden_attribute(alias.name, arm):
                     return f"forbidden import: {alias.name} from {node.module}"
         elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
             return f"forbidden name: {node.id}"
-        elif isinstance(node, ast.Attribute) and _forbidden_attribute(node.attr):
+        elif isinstance(node, ast.Attribute) and _forbidden_attribute(node.attr, arm):
             return f"forbidden attribute access: .{node.attr}"
+        elif arm == "wide-memory" and isinstance(node, ast.keyword) and node.arg in WIDE_MEMORY_FORBIDDEN_KEYWORDS:
+            return f"forbidden keyword argument: {node.arg}"
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
             if "/" in node.value or "\\" in node.value:
                 return f"string literal contains a path separator: {node.value[:60]!r}"
@@ -190,19 +207,23 @@ def cyclone_batches(groups: np.ndarray, seed: int = config.PREDICT_BATCH_SEED) -
 
 def _run_step(
     isolation: str, candidate_path: Path, step: list, produced: Path, workdir: Path,
-    timeout_seconds: int, memory_limit_mb: int,
+    timeout_seconds: int, memory_limit_mb: int, runner_image: str | None = None,
 ) -> tuple[str, str] | None:
     """Run one runner step, `["fit", bundle, model]` or `["predict", model, batch, output]`.
 
     Returns `(status, stderr)` on failure and None when `produced` was written.
+    `runner_image` is the container image tag (default: the primary runner image);
+    process isolation ignores it.
     """
     if isolation == "docker":
         from tcri import sandbox
 
         if step[0] == "fit":
-            outcome = sandbox.run_fit(candidate_path, step[1], step[2], timeout_seconds, memory_limit_mb)
+            outcome = sandbox.run_fit(candidate_path, step[1], step[2], timeout_seconds, memory_limit_mb,
+                                      image=runner_image)
         else:
-            outcome = sandbox.run_predict(candidate_path, step[1], step[2], step[3], timeout_seconds, memory_limit_mb)
+            outcome = sandbox.run_predict(candidate_path, step[1], step[2], step[3], timeout_seconds, memory_limit_mb,
+                                          image=runner_image)
         if outcome.timed_out:
             return "timeout", ""
         if outcome.returncode != 0 or not produced.exists():
@@ -332,8 +353,10 @@ class Evaluator:
     def __init__(
         self, allow_locked: bool = False, unlock_reason: str | None = None, null_replicate: int | None = None
     ) -> None:
-        if null_replicate is not None and not 0 <= null_replicate < nulls.NULL_REPLICATES:
-            raise ValueError(f"null replicate must be in 0..{nulls.NULL_REPLICATES - 1}")
+        if null_replicate is not None and not nulls.valid_replicate(null_replicate):
+            raise ValueError(f"null replicate must be in 0..{nulls.NULL_REPLICATES - 1}, or "
+                             f"{nulls.WIDE_MEMORY_NULL_REPLICATES.start}..{nulls.WIDE_MEMORY_NULL_REPLICATES.stop - 1} "
+                             "for the wide-memory arm")
         if allow_locked:
             if not unlock_reason:
                 raise ValueError("unlocking a locked partition requires a recorded reason")
@@ -569,6 +592,7 @@ class Evaluator:
         timeout_seconds: int = 600,
         memory_limit_mb: int = 4096,
         isolation: str = "process",
+        runner_image: str | None = None,
     ) -> CandidateResult:
         """Fit and score one candidate on validation behind the process or container boundary.
 
@@ -583,7 +607,7 @@ class Evaluator:
         started = time.time()
         predictions, failure = self._fit_and_predict(
             candidate_path, fit_x, fit_y, val_x, meta["physical_id"].to_numpy(),
-            timeout_seconds, memory_limit_mb, isolation,
+            timeout_seconds, memory_limit_mb, isolation, runner_image,
         )
         if failure is not None:
             failure.n_validation = len(val_y)
@@ -600,6 +624,7 @@ class Evaluator:
         timeout_seconds: int = 600,
         memory_limit_mb: int = 4096,
         isolation: str = "process",
+        runner_image: str | None = None,
     ) -> tuple[np.ndarray | None, CandidateResult | None]:
         """Fit a candidate on the given rows and return its probabilities on `target_x`.
 
@@ -611,7 +636,7 @@ class Evaluator:
         """
         started = time.time()
         predictions, failure = self._fit_and_predict(
-            candidate_path, fit_x, fit_y, target_x, groups, timeout_seconds, memory_limit_mb, isolation
+            candidate_path, fit_x, fit_y, target_x, groups, timeout_seconds, memory_limit_mb, isolation, runner_image
         )
         if failure is not None:
             return None, failure
@@ -624,6 +649,7 @@ class Evaluator:
     def _fit_and_predict(
         self, candidate_path: Path, fit_x: np.ndarray, fit_y: np.ndarray, target_x: np.ndarray,
         groups: np.ndarray, timeout_seconds: int, memory_limit_mb: int, isolation: str,
+        runner_image: str | None = None,
     ) -> tuple[np.ndarray | None, CandidateResult | None]:
         """Fit once, then predict cyclone-separated batches, each in a fresh process.
 
@@ -632,7 +658,10 @@ class Evaluator:
         """
         if isolation not in ("process", "docker"):
             raise ValueError(f"unknown isolation {isolation!r}")
-        rejection = static_check(candidate_path)
+        # The runner image identifies the arm: a candidate fitted in the wide-memory
+        # runner is checked against that arm's added rules.
+        arm = "wide-memory" if runner_image == config.ARM_SANDBOX_IMAGES["wide-memory"]["runner"] else "primary"
+        rejection = static_check(candidate_path, arm) if arm != "primary" else static_check(candidate_path)
         if rejection is not None:
             return None, CandidateResult(
                 status="rejected_static_check", score=None, wall_seconds=0.0, detail={"reason": rejection}
@@ -655,7 +684,7 @@ class Evaluator:
             np.savez(fit_dir / "data.npz", fit_x=fit_x, fit_y=fit_y, feature_names=names)
             model = work / "model.pkl"
             outcome = _run_step(isolation, candidate_path, ["fit", fit_dir / "data.npz", model],
-                                model, fit_dir, timeout_seconds, memory_limit_mb)
+                                model, fit_dir, timeout_seconds, memory_limit_mb, runner_image)
             if outcome is not None:
                 return None, failed(outcome[0], outcome[1], step="fit")
             model.chmod(0o400)
@@ -687,7 +716,7 @@ class Evaluator:
                     outcome = _run_step(
                         isolation, candidate_path,
                         ["predict", batch_model, batch_dir / "batch.npz", output],
-                        output, batch_dir, max(1, int(deadline - time.time())), memory_limit_mb,
+                        output, batch_dir, max(1, int(deadline - time.time())), memory_limit_mb, runner_image,
                     )
                     if outcome is not None:
                         problems.append(failed(outcome[0], outcome[1], step="predict"))

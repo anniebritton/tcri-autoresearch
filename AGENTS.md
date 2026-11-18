@@ -67,6 +67,8 @@ uv run python -m tcri.cli score candidates/baseline.py --isolation docker
 uv run python -m tcri.cli scripted-search --budget 150
 uv run python -m tcri.cli agent-loop --iterations 10 --backend stub
 uv run python -m tcri.cli agent-loop --iterations 10 --backend headless --workdir runs/<name>
+uv run python -m tcri.cli sandbox-build --arm wide-memory  # exploratory arm's images, on top of the primary ones
+uv run python -m tcri.cli agent-loop --arm wide-memory --backend headless --workdir runs/<name>
 uv run python -m tcri.cli artifacts --workdir runs/<name>  # candidate size, family, literals, predictors used
 uv run python -m tcri.cli split-demo       # fixed baseline under three splits of the fitting period
 uv run python -m tcri.cli floor-simulation # prospective floors from fitting data only

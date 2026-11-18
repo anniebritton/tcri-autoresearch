@@ -66,6 +66,39 @@ def test_history_forms_are_verbatim():
     assert rendered in _fenced("text")
 
 
+def test_wide_memory_task_text_differs_only_in_the_quoted_library_sentences():
+    """The arm's task text is the primary text with the sentences the document quotes swapped in."""
+    assert headless.WIDE_MEMORY_LIBRARIES in _fenced("markdown")
+    assert headless.PRIMARY_LIBRARIES in headless.CONTRACT
+    assert headless.WIDE_MEMORY_CONTRACT == headless.CONTRACT.replace(
+        headless.PRIMARY_LIBRARIES, headless.WIDE_MEMORY_LIBRARIES)
+    assert headless.WIDE_MEMORY_CONTRACT != headless.CONTRACT
+
+
+def test_wide_memory_history_forms_are_verbatim():
+    attempts = [
+        Attempt(index=0, status="ok", score=None, rationale="<one sentence from RATIONALE.txt>",
+                wall_seconds=0.0, released=0.111111, ladder_improved=True),
+        Attempt(index=1, status="ok", score=None, rationale="<one sentence>",
+                wall_seconds=0.0, released=0.111111, ladder_improved=False),
+        Attempt(index=2, status="error", score=None, rationale="<one sentence>", wall_seconds=0.0,
+                error="Traceback (most recent call last):\n  ...\nValueError: <message, never shown>"),
+        Attempt(index=3, status="timeout", score=None, rationale="<one sentence>", wall_seconds=0.0),
+        Attempt(index=4, status="ok", score=None, rationale="<one sentence>",
+                wall_seconds=0.0, released=0.111111, ladder_improved=True),
+        Attempt(index=5, status="audit_failed", score=None, rationale="withheld", wall_seconds=0.0),
+    ]
+    codes = {0: "<earlier candidate file, never shown>", 1: "<candidate file, never shown>",
+             2: "<candidate file, never shown>", 3: "<candidate file, never shown>", 4: "<candidate file>"}
+    rendered = build_prompt(attempts, codes, contract="", arm="wide-memory").strip()
+    assert rendered in _fenced("text")
+    assert "never shown" not in rendered
+
+
+def test_wide_memory_first_history_is_the_primary_one():
+    assert build_prompt([], {}, contract="", arm="wide-memory") == build_prompt([], {}, contract="")
+
+
 def test_session_tools_match_the_sandbox():
     assert ", ".join(f"`{tool}`" for tool in sandbox.AGENT_TOOLS) in DOC
     assert f"`{config.AGENT_MODEL}`" in DOC
@@ -89,6 +122,13 @@ def _clause(opening: str) -> set[str]:
     """Backticked words in the task-text paragraph containing `opening`, from there on."""
     paragraph = next(p for p in headless.CONTRACT.split("\n\n") if opening in p)
     return set(re.findall(r"`([^`]+)`", paragraph[paragraph.index(opening):]))
+
+
+def test_wide_memory_task_text_lists_the_arm_static_check_rules():
+    from tcri import evaluator
+
+    listed = set(re.findall(r"`([^`]+)`", headless.WIDE_MEMORY_LIBRARIES))
+    assert listed == evaluator.WIDE_MEMORY_FORBIDDEN_ATTRIBUTES | evaluator.WIDE_MEMORY_FORBIDDEN_KEYWORDS
 
 
 def test_task_text_lists_each_static_check_rule_in_its_own_clause():

@@ -685,6 +685,7 @@ Cost is measured on the first clean study run rather than carried over from the 
 | Primary agent runs | 10 | 150 | 1,500 |
 | Constrained nulls | 20 | 150 | 3,000 |
 | Scripted search | 1 | 150 queries | 0 |
+| Wide-memory arm, exploratory (Decisions Of 2026-11-18) | 5 real-label and 5 null-label | 50 | 500 |
 
 The early-stopping rule shortens most runs.
 If the budget cannot be met, null replicates are cut from 20 toward 10 first and the wider binomial interval is
@@ -792,6 +793,16 @@ The reasons and evidence are in [`decision-log.md`](decision-log.md).
 | Pauses for host disk space during the null-label runs | Amends the 2026-11-06 pause row for the null-label runs: whenever free host disk falls below 60 GiB, the chain stops the harness once the attempt in progress is logged (or at once below 36 GiB), restarts colima, requires 100 GiB free, confirms the commit and sandbox image IDs are unchanged, and resumes with `--resume`; each such stop is a pause, triggered by free disk alone and logged in `runs/chain-nulls.log`, and the decision-log entry of 9 November 2026 covers every such pause. |
 | Host restarts during the null-label runs | Amends the 2026-11-06 host-failure and pause rules for the null-label runs: a stop caused by a restart of the host computer is a pause when the attempt log records no host operating-system error, the checkout commit equals the run's first manifest, the sandbox image IDs are unchanged, and at least 100 GiB is free; the run is resumed with `--resume`, each stop is logged in `runs/chain-nulls.log`, and the decision-log entry of 10 November 2026 covers every such stop. |
 | Null-label replicate ended by a usage limit | The stopping rule of three consecutive provider failures (logged as `agent_error` sessions) applies as written: null-label replicate 4, which the subscription's session limit ended, is a finished run, its selected candidate is its last Ladder improvement, and it is scored once on its locked null test like every other replicate (decision-log entry of 11 November 2026). |
+
+## Decisions Of 2026-11-18
+
+Made by Annie Britton, study lead, on 18 November 2026, after the protocol freeze and after the primary arm's
+selected candidates were scored on the locked test partition (2021-2023), and before any run of the arm.
+The reasons and the heads-up for reviewers are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| Exploratory wide-memory arm | A post-freeze agent arm outside the preregistered analysis (`tcri agent-loop --arm wide-memory`): the agent and runner containers can also import LightGBM, XGBoost, CatBoost, and statsmodels, every session sees one entry for every prior attempt with only the current Ladder best's code, and each run stops at 50 attempts or after 10 consecutive rounds without a Ladder improvement or three consecutive provider failures; five real-label runs and five null-label replicates (replicates 100 to 104, seeds distinct from the primary replicates 0 to 19); each run's selected candidate is scored once on the validation and locked test partitions with the frozen baseline (`tcri score-final --arm wide-memory`) and reported descriptively beside the ten primary runs, on the primary estimand and the locked-test paired Brier difference from the frozen baseline, with attempts to the last Ladder improvement, repeated ideas, the selected candidates' model families, and the null false-claim count (decision-log entry of 18 November 2026). |
 
 ## Freeze Gates
 

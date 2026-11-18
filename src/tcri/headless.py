@@ -104,6 +104,24 @@ When you are done, write one sentence explaining your change to `RATIONALE.txt`.
 Only `candidate.py` and `RATIONALE.txt` are kept; everything else here is discarded.
 """
 
+# The exploratory wide-memory arm (docs/decision-log.md, 2026-11-18) changes only the
+# sentences naming the installed libraries; every rule and every other sentence is the
+# primary task text's.
+PRIMARY_LIBRARIES = """You may
+use numpy, pandas, scipy, and scikit-learn, which are installed. Nothing else is
+installed and nothing can be installed. The file may not read or write files, use the
+network, or execute code dynamically."""
+WIDE_MEMORY_LIBRARIES = """You may
+use numpy, pandas, scipy, scikit-learn, statsmodels, lightgbm, xgboost, and catboost,
+which are installed and run on the CPU. No other modeling library is installed and
+nothing can be installed. The file may not read or write files, use the network, or
+execute code dynamically. It may also not access `dump_model`, `load_model`,
+`save_binary`, or `save_model` as an attribute, or import them by name, or pass
+`model_file` or `train_dir` as a keyword argument."""
+assert CONTRACT.count(PRIMARY_LIBRARIES) == 1
+WIDE_MEMORY_CONTRACT = CONTRACT.replace(PRIMARY_LIBRARIES, WIDE_MEMORY_LIBRARIES)
+CONTRACTS = {"primary": CONTRACT, "wide-memory": WIDE_MEMORY_CONTRACT}
+
 INSTRUCTION = (
     "Read TASK.md, then revise candidate.py to improve its validation score. "
     "Run python smoke_test.py before you finish. "
@@ -185,7 +203,10 @@ class HeadlessBackend:
     name = "headless"
     contract = CONTRACT
 
-    def __init__(self, model: str | None = None, run_dir: Path | None = None, feature_names: list[str] | None = None):
+    def __init__(self, model: str | None = None, run_dir: Path | None = None, feature_names: list[str] | None = None,
+                 arm: str = "primary"):
+        self.contract = CONTRACTS[arm]
+        self.agent_image = config.ARM_SANDBOX_IMAGES[arm]["agent"]
         self.model = model or config.AGENT_MODEL
         self.run_dir = Path(run_dir or config.RUNS_DIR / "agent")
         self.token = sandbox.load_token()
@@ -209,8 +230,11 @@ class HeadlessBackend:
         scratch = sandbox.new_scratch(f"agent-{index:04d}")
         try:
             self._populate(scratch, prompt, start_code)
+            # A primary session is started exactly as before arms existed.
+            image = getattr(self, "agent_image", config.SANDBOX_IMAGES["agent"])
+            extra = {} if image == config.SANDBOX_IMAGES["agent"] else {"image": image}
             session = sandbox.run_agent_session(
-                scratch, INSTRUCTION, self.model, self.token, config.AGENT_TIMEOUT_SECONDS
+                scratch, INSTRUCTION, self.model, self.token, config.AGENT_TIMEOUT_SECONDS, **extra
             )
 
             transcripts = self.run_dir / "transcripts"

@@ -1278,3 +1278,90 @@ which would need a code change after the null-label runs began.
 Replicate 4's search was shorter than those of replicates 0 to 3 (72 to 150 attempts), which gives it fewer chances
 to produce a false claim; the report gives each replicate's number of attempts and stopping reason.
 The study lead had seen replicate 4's validation scores, but not its locked null result, when deciding.
+
+## 2026-11-18: Exploratory Wide-Memory Arm
+
+**Status.** Decided by Annie Britton, study lead, on 18 November 2026, after the protocol freeze and after the
+selected candidates of the ten primary agent runs had been scored on the locked test partition (2021-2023); declared
+before any run of the arm.
+The arm is exploratory and is not part of the preregistered analysis.
+
+**Raised by.** Annie Britton, study lead.
+
+**Question.**
+Whether an agent loop with a wider set of model libraries, and with a history that shows every prior attempt instead
+of a window of recent attempts, selects candidates whose reduction in validation-partition (2016-2020) Brier score
+relative to the frozen baseline persists differently on the locked test partition than the primary arm's selected
+candidates.
+In the primary arm the agent may import numpy, pandas, scipy, and scikit-learn only, and each session sees the three
+most recent attempts plus the current Ladder best, each with its full code.
+
+**Evidence consulted.**
+The primary arm's task text and history renderer (`src/tcri/headless.py`, `src/tcri/agent_loop.py`,
+[`agent-inputs.md`](agent-inputs.md)), the sandbox images (`sandbox/Dockerfile`, `sandbox/requirements.txt`), and
+the primary runs' records under `runs/`.
+
+**Decision.**
+A second agent arm, the wide-memory arm, is run with `tcri agent-loop --arm wide-memory` and differs from the primary
+arm in two ways and in its stopping rule; everything else (agent model, Claude Code version, instruction, starting
+file, feature list, static check apart from the arm's model-file rules, boundary hook, audit, Ladder, and runner
+limits) is the primary arm's.
+
+* **Model libraries.** The agent and runner containers can import LightGBM, XGBoost, CatBoost, and statsmodels in
+  addition to numpy, pandas, scipy, and scikit-learn; no deep-learning framework is offered.
+  The arm uses its own images (`tcri-agent-wide:chunk1`, `tcri-runner-wide:chunk1`), built on top of the primary
+  images by `tcri sandbox-build --arm wide-memory`, so the primary images and their image IDs are unchanged.
+  The task text names the added libraries; [`agent-inputs.md`](agent-inputs.md#the-wide-memory-arm) gives the
+  sentences verbatim.
+* **Full history.** Every session sees one entry for every prior attempt of the run: its index, its status, the
+  released Ladder score and whether it was a significant improvement, and its rationale; a failed candidate shows
+  only its status and an exception type from a fixed list, never its error message.
+  Only the current Ladder best shows its code, and an audit-failed attempt renders as in the primary arm.
+* **Stopping rule.** At most 50 attempts per run, ending after 10 consecutive rounds without a Ladder improvement
+  or after three consecutive provider failures (logged as `agent_error` sessions); the selected candidate is the
+  last Ladder improvement.
+  Each run manifest records the arm, the attempt budget, and the patience, every attempt record carries the arm,
+  and a run refuses to resume under a different arm.
+* **Runs.** Five runs on the real labels and five null-label replicates.
+  The null-label replicates are replicates 100 to 104 of the unchanged generator (`src/tcri/nulls.py`), seeded
+  `[20261016, r, partition index]` for replicate `r`, so their seeds differ from those of the twenty primary
+  replicates (0 to 19); the indices were fixed when the arm was declared, as the first five of a block that cannot
+  overlap the primary range, and not chosen from any result.
+* **Scoring.** Each run's selected candidate is scored once on the validation partition and once on the locked test
+  partition, in the same `tcri score-final --arm wide-memory` sessions as the frozen baseline; the arm's candidates
+  are fitted in the arm's runner image and the baseline in the primary runner image, and each output records the arm
+  and every candidate's runner image.
+  Each null-label replicate's selected candidate is scored once on its locked null test.
+* **Reporting.** The arm is reported beside the ten primary runs, run by run, on the primary estimand (the selected
+  candidate's validation-to-locked-test change in mean Brier score minus the frozen baseline's change on the same
+  cases) and on the locked-test paired Brier difference from the frozen baseline, with the number of attempts to the
+  last Ladder improvement, the number of attempts that repeat an earlier attempt's idea, the model families of the
+  selected candidates, and the count of false claims among the five null-label replicates under the protocol's
+  false-claim rule.
+  Every comparison with the primary runs is descriptive.
+
+**Alternatives rejected.**
+Two arms that each change one thing (the libraries only, or the history only), which would separate the two effects
+at twice the number of agent sessions.
+Adding the arm to the preregistered analysis, which is not possible for an arm declared after the locked test was
+scored.
+
+**Files changed.**
+`src/tcri/agent_loop.py`, `src/tcri/headless.py`, `src/tcri/sandbox.py`, `src/tcri/config.py`, `src/tcri/nulls.py`,
+`src/tcri/evaluator.py`, `src/tcri/final_scoring.py`, `src/tcri/artifacts.py`, `src/tcri/cli.py`,
+`sandbox/Dockerfile.wide`, `sandbox/requirements-wide.txt`, `pyproject.toml`, `uv.lock`,
+`docs/agent-inputs.md`, `docs/safeguards.md`, `docs/protocol.md` (Compute And Budget, Decisions Of 2026-11-18), and
+`tests/test_wide_memory_arm.py`, `tests/test_agent_inputs.py`, and `tests/test_final_scoring.py`.
+
+**Heads-up for reviewers.**
+The study team had seen the primary arm's locked-test results when the arm was declared, so every comparison between
+the arms is post hoc, and the decision to run the arm, and its design, may have been influenced by those results.
+The arm changes the libraries and the history at once, and also uses a shorter stopping rule (50 attempts and a
+patience of 10, against 150 and 50 in the primary arm), so a difference between the arms cannot be attributed to any
+one of these changes.
+Five real-label runs and five null-label replicates give a coarse description, and the arm's null-label replicates
+use labels different from those of the primary replicates, so the two arms' false-claim counts are not paired.
+The number of attempts that repeat an earlier idea is a judgment made from the rationales and candidate files, not a
+mechanical count.
+Scoring the arm's candidates on the locked test partition reuses a partition whose results the study team has already
+seen for the primary arm.

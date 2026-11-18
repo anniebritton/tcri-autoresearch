@@ -96,6 +96,27 @@ unlock time.
 The two 2026-10-15 entries with reason `test` are reconciled
 ([`decision-log.md`](decision-log.md#2026-10-27-unlock-audit-entries)).
 
+### The Exploratory Wide-Memory Arm
+
+The wide-memory arm, declared on 18 November 2026
+([`decision-log.md`](decision-log.md#2026-11-18-exploratory-wide-memory-arm)), runs in its own agent and runner
+images (`sandbox/Dockerfile.wide`), which are the primary images with LightGBM, XGBoost, CatBoost, and statsmodels
+added and the same mounts, network policy, users, and limits.
+Each records the ID of the primary image it was built on, and the harness refuses an arm image whose base is no
+longer the current primary image or that does not hold this checkout's runner or hook files.
+`tcri score-final` refuses, before any unlock, a primary-arm session holding a candidate that refers to one of the
+added libraries, which would fail in the primary runner and consume its one locked scoring, and a null replicate of
+the other arm.
+The static check adds rules against the added libraries' model-file methods and keywords for that arm's candidates;
+a data file passed to a library by name is not caught, which reaches nothing under docker isolation because every
+step mounts a fresh directory on a read-only root filesystem
+([`agent-inputs.md`](agent-inputs.md#libraries-in-the-wide-memory-arm)).
+The arm's history shows a failed candidate's exception type when it is one of twelve common built-in exceptions.
+A candidate can choose which to raise, so each failed attempt can pass one of about a dozen names, chosen from what
+the candidate sees in fit (fitting-partition features and labels) or in predict (one batch of validation features),
+to later sessions outside the Ladder; validation labels never reach the runner, and the error message is never shown
+([`agent-inputs.md`](agent-inputs.md#history-in-the-wide-memory-arm)).
+
 ### Open
 
 * The colima VM's SSH port is reachable from the agent network; it requires a key the container does not have, and

@@ -400,3 +400,114 @@ A rejected candidate is logged as `rejected_static_check` and shown to the next 
 * Any locked-test or 2026 data, which are never mounted in any container the agent can reach.
 * The repository, the `tcri` package, the evaluator code, or this document.
 * Earlier sessions' transcripts or files, beyond the rendered history.
+
+## The Wide-Memory Arm
+
+The wide-memory arm is an exploratory arm declared on 18 November 2026, after the protocol freeze, and is not part of
+the preregistered analysis
+([`decision-log.md`](decision-log.md#2026-11-18-exploratory-wide-memory-arm)).
+A session of this arm (`tcri agent-loop --arm wide-memory`) receives every input described above, with two
+differences: more model libraries, with added static-check rules for their model-file methods, and a history that
+lists every prior attempt.
+The instruction, the starting file, the feature list, the smoke test, the session settings, and every other
+static-check rule are those of the primary arm.
+
+### Libraries In The Wide-Memory Arm
+
+In the task text, the sentences that name the installed libraries are replaced by the sentences below; every other
+sentence is the primary task text's, so the arm's task text has its own `contract_sha256`.
+
+```markdown
+You may
+use numpy, pandas, scipy, scikit-learn, statsmodels, lightgbm, xgboost, and catboost,
+which are installed and run on the CPU. No other modeling library is installed and
+nothing can be installed. The file may not read or write files, use the network, or
+execute code dynamically. It may also not access `dump_model`, `load_model`,
+`save_binary`, or `save_model` as an attribute, or import them by name, or pass
+`model_file` or `train_dir` as a keyword argument.
+```
+
+The static check applies these added rules to every candidate fitted in the arm's runner image
+(`evaluator.WIDE_MEMORY_FORBIDDEN_ATTRIBUTES` and `WIDE_MEMORY_FORBIDDEN_KEYWORDS`).
+They do not catch a data file passed to a library by name, such as `lgb.Dataset("x.bin")` or `xgb.DMatrix("x")`,
+and CatBoost writes its training log to `catboost_info` in the working directory by default.
+Under docker isolation neither reaches anything, because every fit and prediction step mounts a fresh directory and
+the root filesystem is read-only; under `--isolation process`, a development tool, the working directory is a
+temporary directory on the host, so these rules are weaker there.
+
+The arm's agent and runner images (`tcri-agent-wide:chunk1` and `tcri-runner-wide:chunk1`) are the primary images
+with LightGBM 4.7.0, XGBoost 3.4.1 (the CPU-only `xgboost-cpu` distribution), CatBoost 1.2.10, statsmodels 0.15.0,
+their dependencies, and the OpenMP runtime `libgomp1` added.
+They are built by `tcri sandbox-build --arm wide-memory` from `sandbox/Dockerfile.wide` on top of the primary images,
+which that command does not rebuild or retag; the versions and hashes are in `sandbox/requirements-wide.txt`,
+exported from the `wide-arm` group of `uv.lock`, and the numpy, pandas, scipy, and scikit-learn versions are the
+primary images' versions.
+`OMP_NUM_THREADS` is set at build time from `config.RUNNER_CPUS` and `config.AGENT_CPUS`, each container's CPU quota,
+so a refit uses the same thread count whatever number of CPUs the Docker virtual machine reports; CatBoost sizes its
+own thread pool, which its documentation states does not affect results.
+Each arm image records the ID of the primary image it was built on, and the harness refuses an arm image whose base
+is no longer the current primary image, so a rebuilt primary image requires `tcri sandbox-build --arm wide-memory`.
+The runner's CPU, memory, and time limits are the primary arm's.
+No deep-learning framework is offered.
+
+### History In The Wide-Memory Arm
+
+The history is rendered by `agent_loop.render_full_history`, a deterministic function of the append-only run log.
+Every prior attempt gets one entry, in index order, giving the released score phrased as in the primary history and
+the one-sentence rationale.
+A failed attempt also gives its status, and a candidate that raised an exception gives the exception's type only
+when the last line of its error output is that type alone or the type followed by a message, and the type is one of
+twelve common Python built-in exceptions (`agent_loop.SHOWN_EXCEPTIONS`); the error message and the rest of the
+error output are never shown.
+Only the current Ladder best shows its code.
+An audit-failed attempt renders exactly as in the primary history.
+
+With placeholder values, the history reads:
+
+````text
+Prior attempts:
+
+Every prior attempt is listed, oldest first. Only the current best attempt's code is shown.
+
+--- attempt 0 (validation Brier: 0.111111, a significant improvement and the new best) ---
+rationale: <one sentence from RATIONALE.txt>
+
+--- attempt 1 (validation Brier: 0.111111, the unchanged best; this attempt did not improve on it significantly) ---
+rationale: <one sentence>
+
+--- attempt 2 (validation Brier: failed) ---
+rationale: <one sentence>
+status: error
+exception: ValueError
+
+--- attempt 3 (validation Brier: failed) ---
+rationale: <one sentence>
+status: timeout
+
+--- attempt 4 (validation Brier: 0.111111, a significant improvement and the new best) ---
+rationale: <one sentence>
+current best code:
+```python
+<candidate file>
+```
+
+--- attempt 5 ---
+status: audit_failed
+
+
+Propose the next revision.
+````
+
+The first iteration's history is the primary arm's.
+An error whose type is not in the fixed set, an error output that does not end in a line of that form, and a session
+that ends in `agent_error` show the status alone.
+
+* **Why the message is withheld.** A candidate writes its own error text and can place data values in it, or in the
+  name of an exception class it defines, so only names from a fixed list reach the next session.
+* **What this does not cover.** Showing an exception type is new to this arm; the primary history shows only the
+  status.
+  A candidate can choose which of the twelve listed exceptions to raise, so each failed attempt can pass one of about
+  a dozen names, chosen from what the candidate sees in fit (fitting-partition features and labels) or in predict
+  (one batch of validation features), to the next session, outside the Ladder.
+  Validation labels never reach the runner, so the name cannot depend on them directly.
+  The choice of failure status (an error, a timeout, an invalid output) is a smaller channel the primary arm shares.

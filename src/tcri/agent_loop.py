@@ -14,6 +14,11 @@ What the agent never receives: validation labels, case-level scores, identifiers
 evaluator logs, filesystem paths into the study data, or anything from the locked
 partitions.
 
+A run belongs to one arm (`config.ARMS`). The `primary` arm is the preregistered one.
+The `wide-memory` arm, declared on 2026-11-18 as an exploratory post-freeze arm, gives
+the agent more model libraries (`headless.WIDE_MEMORY_CONTRACT` and the arm's images)
+and renders every prior attempt (`render_full_history`) instead of a window.
+
 Two backends exist. `headless` runs a sandboxed Claude Code session per iteration,
 signed in with a subscription token; no API key is used anywhere in this study. `stub`
 applies a fixed, deterministic sequence of edits and exists to prove the plumbing and
@@ -25,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
@@ -34,7 +40,7 @@ import numpy as np
 
 from tcri import config, nulls
 from tcri.evaluator import CandidateResult, Evaluator, Ladder
-from tcri.headless import CONTRACT
+from tcri.headless import CONTRACT, CONTRACTS
 from tcri.provenance import read_jsonl
 
 @dataclass
@@ -54,6 +60,28 @@ class Attempt:
     null_replicate: int | None = None  # set for null-label control runs
     code_sha256: str = ""  # of the candidate file kept beside the log
     ladder_losses_sha256: str = ""  # of ladder_best_<index>.npy, set when this attempt raised the Ladder
+    arm: str | None = None  # set for every arm but the primary; a primary record omits the field
+
+
+def record_dict(attempt: Attempt) -> dict:
+    """The attempt as logged. A primary record has no `arm` key, as before other arms existed."""
+    data = asdict(attempt)
+    if data["arm"] is None:
+        del data["arm"]
+    return data
+
+
+def arm_of_record(record: dict) -> str:
+    return record.get("arm") or "primary"
+
+
+def assert_log_arm(log_path: Path, arm: str) -> None:
+    """Refuse to append a run to a log holding another arm's records.
+
+    Mirrors `nulls.assert_log_matches`: records without the field are primary records.
+    """
+    if any(arm_of_record(record) != arm for record in read_log(log_path)):
+        raise RuntimeError(f"{log_path} holds records of a different arm than {arm!r}; use a separate workdir")
 
 
 class AgentBackend(Protocol):
@@ -75,6 +103,9 @@ class StubBackend:
     # The stub reads nothing, but its prompts carry the real task text, so a stub run
     # exercises the same prompt files and records the same contract hash.
     contract = CONTRACT
+
+    def __init__(self, arm: str = "primary"):
+        self.contract = CONTRACTS[arm]
 
     VARIANTS = [
         ("median", "LogisticRegression(max_iter=3000, C=1.0)", "baseline logistic"),
@@ -160,8 +191,84 @@ def render_history(attempts: list[Attempt], codes: dict[int, str], window: int =
     return "\n".join(lines)
 
 
-def build_prompt(attempts: list[Attempt], codes: dict[int, str], contract: str) -> str:
-    return f"{contract}\n\nPrior attempts:\n\n{render_history(attempts, codes)}\n\nPropose the next revision."
+# Exception types a failed attempt may show in the wide-memory arm's history. A
+# candidate controls its own error text, and can write data values into a message or
+# into the name of an exception class it defines, so only a name from this fixed list
+# of common built-in exceptions is ever shown; anything else is shown as its status
+# alone. The candidate can still choose which listed exception to raise, so a failed
+# attempt carries one of these names, chosen from what the candidate sees in fit or
+# predict (docs/safeguards.md).
+SHOWN_EXCEPTIONS = frozenset({
+    "ValueError", "TypeError", "KeyError", "IndexError", "AttributeError", "NameError", "ImportError",
+    "ModuleNotFoundError", "ZeroDivisionError", "MemoryError", "RuntimeError", "NotImplementedError",
+})
+_EXCEPTION_LINE = re.compile(r"([A-Za-z]+)(?::.*)?")
+
+
+def exception_type(error: str) -> str | None:
+    """The exception type on the last line of a failed candidate's stderr, if it is a listed name.
+
+    The last non-empty line must be exactly `Name` or `Name: message`, which is how a
+    Python traceback ends, with `Name` in `SHOWN_EXCEPTIONS`. Any other tail (a
+    qualified or unlisted name, a message continued over several lines, a note the
+    harness appended) gives None. The message text is never returned.
+    """
+    lines = [line for line in error.splitlines() if line.strip()]
+    if not lines:
+        return None
+    match = _EXCEPTION_LINE.fullmatch(lines[-1])
+    if match is None:
+        return None
+    name = match.group(1)
+    return name if name in SHOWN_EXCEPTIONS else None
+
+
+FULL_HISTORY_HEADER = "Every prior attempt is listed, oldest first. Only the current best attempt's code is shown."
+
+
+def render_full_history(attempts: list[Attempt], codes: dict[int, str]) -> str:
+    """Deterministically render every prior attempt, for the wide-memory arm.
+
+    One compact entry per attempt: its index, the released score phrased as in
+    `render_history`, and its rationale. A failed attempt shows its status and, for a
+    candidate error, only an exception type from the fixed set in `exception_type`;
+    the error message and stderr are never shown. Only the current Ladder best shows
+    its code. An audit-failed attempt renders exactly as in `render_history`.
+    """
+    if not attempts:
+        return "This is the first attempt. No prior results exist."
+
+    best = ladder_best(attempts)
+    lines = [FULL_HISTORY_HEADER, ""]
+    for attempt in attempts:
+        if attempt.status == "audit_failed":
+            lines.append(f"--- attempt {attempt.index} ---")
+            lines.append("status: audit_failed")
+            lines.append("")
+            continue
+        if attempt.status != "ok":
+            header = "failed"
+        elif attempt.ladder_improved:
+            header = f"{attempt.released:.6f}, a significant improvement and the new best"
+        else:
+            header = f"{attempt.released:.6f}, the unchanged best; this attempt did not improve on it significantly"
+        lines.append(f"--- attempt {attempt.index} (validation Brier: {header}) ---")
+        lines.append(f"rationale: {attempt.rationale}")
+        if attempt.status != "ok":
+            lines.append(f"status: {attempt.status}")
+            kind = exception_type(attempt.error) if attempt.status == "error" else None
+            if kind:
+                lines.append(f"exception: {kind}")
+        code = codes.get(attempt.index) if best is not None and attempt.index == best.index else None
+        if code:
+            lines.append("current best code:\n```python\n" + code.strip() + "\n```")
+        lines.append("")
+    return "\n".join(lines)
+
+
+def build_prompt(attempts: list[Attempt], codes: dict[int, str], contract: str, arm: str = "primary") -> str:
+    history = render_full_history(attempts, codes) if arm == "wide-memory" else render_history(attempts, codes)
+    return f"{contract}\n\nPrior attempts:\n\n{history}\n\nPropose the next revision."
 
 
 # A contract-only stub, not the frozen baseline, so the agent designs the whole model;
@@ -253,8 +360,19 @@ RESUME_MANIFEST_KEYS = ("backend", "model", "contract_sha256", "null_replicate")
 
 
 def check_resume_manifest(first: dict, current: dict) -> None:
-    """Refuse a resume that would continue a run with a different arm or sandbox."""
+    """Refuse a resume that would continue a run with a different arm or sandbox.
+
+    A manifest written before arms existed records no `arm` and is a primary run's.
+    Another arm's declared stopping rule is part of the arm, so a resume of such a run
+    may not change its attempt budget or patience either; the primary arm's resume
+    rules are as they were before arms existed.
+    """
     differs = [key for key in RESUME_MANIFEST_KEYS if first.get(key) != current.get(key)]
+    first_arm = first.get("arm") or "primary"
+    if first_arm != (current.get("arm") or "primary"):
+        differs.append("arm")
+    elif first_arm != "primary":
+        differs += [key for key in ("iterations_requested", "patience") if first.get(key) != current.get(key)]
     if (first.get("sandbox") or {}).get("images") != (current.get("sandbox") or {}).get("images"):
         differs.append("sandbox images")
     if differs:
@@ -271,15 +389,19 @@ def run(
     max_consecutive_failures: int | None = None,
     patience: int | None = None,
     resume: bool = False,
+    arm: str = "primary",
 ) -> list[Attempt]:
     """Run the loop up to `iterations` attempts in total, appending each to the run's log.
 
     A workdir that already holds a log is refused unless `resume` is set. Resuming
     replays the log, checks every kept candidate file against its logged hash, restores
     the Ladder from the best's stored case losses, and continues from the next index.
-    Candidate files are never overwritten.
+    Candidate files are never overwritten. `arm` selects the history renderer and the
+    runner image; the backend carries the arm's task text and agent image.
     """
-    backend = backend or StubBackend()
+    if arm not in config.ARMS:
+        raise ValueError(f"unknown arm {arm!r}")
+    backend = backend or StubBackend(arm)
     evaluator = evaluator or Evaluator()
     log_path = workdir / "attempts.jsonl"
     refuse_unless_resuming(log_path, resume)
@@ -287,14 +409,17 @@ def run(
     if isolation == "docker":
         from tcri import sandbox
 
-        sandbox.require_current_runner()
+        sandbox.require_current_runner(arm)
         if getattr(backend, "name", "") == "headless":
-            sandbox.require_current_agent()
+            sandbox.require_current_agent(arm)
     if hasattr(backend, "bind_features"):
         backend.bind_features(evaluator.features)
     workdir.mkdir(parents=True, exist_ok=True)
     null_replicate = getattr(evaluator, "null_replicate", None)
     nulls.assert_log_matches(log_path, null_replicate)
+    assert_log_arm(log_path, arm)
+    runner_image = config.ARM_SANDBOX_IMAGES[arm]["runner"]
+    arm_field = None if arm == "primary" else arm
 
     known = {item.name for item in fields(Attempt)}
     attempts = [Attempt(**{k: v for k, v in record.items() if k in known}) for record in read_log(log_path)]
@@ -312,8 +437,9 @@ def run(
     with log_path.open("a") as log:
 
         def record(attempt: Attempt) -> None:
+            attempt.arm = arm_field
             attempts.append(attempt)
-            log.write(json.dumps(asdict(attempt)) + "\n")
+            log.write(json.dumps(record_dict(attempt)) + "\n")
             log.flush()
 
         orphan = workdir / f"candidate_{len(attempts):04d}.py"
@@ -338,7 +464,7 @@ def run(
                         "last_error": recent[-1].error}
                 (workdir / "stopped.json").write_text(json.dumps(stop, indent=2) + "\n")
                 break
-            prompt = build_prompt(attempts, codes, contract=backend.contract)
+            prompt = build_prompt(attempts, codes, contract=backend.contract, arm=arm)
             (workdir / f"prompt_{index:04d}.txt").write_text(prompt)
             start_code = starting_code(attempts, codes)
 
@@ -401,7 +527,10 @@ def run(
 
             codes[index] = code
             try:
-                outcome = evaluator.score_candidate(candidate, timeout_seconds=timeout_seconds, isolation=isolation)
+                # A primary run calls the evaluator exactly as before arms existed.
+                image = {} if arm == "primary" else {"runner_image": runner_image}
+                outcome = evaluator.score_candidate(candidate, timeout_seconds=timeout_seconds, isolation=isolation,
+                                                    **image)
             except Exception as exc:  # one hostile or broken candidate must not end the run
                 outcome = CandidateResult(
                     status="error", score=None, wall_seconds=0.0, stderr_tail=f"{type(exc).__name__}: {exc}"
@@ -430,11 +559,11 @@ def run(
     return attempts
 
 
-def make_backend(name: str, model: str | None = None, workdir: Path | None = None) -> AgentBackend:
+def make_backend(name: str, model: str | None = None, workdir: Path | None = None, arm: str = "primary") -> AgentBackend:
     if name == "stub":
-        return StubBackend()
+        return StubBackend(arm)
     if name == "headless":
         from tcri.headless import HeadlessBackend
 
-        return HeadlessBackend(model=model, run_dir=workdir)
+        return HeadlessBackend(model=model, run_dir=workdir, arm=arm)
     raise ValueError(f"unknown backend {name!r}")

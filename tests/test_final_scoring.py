@@ -862,3 +862,33 @@ def test_jackknife_with_one_season_is_null_with_a_reason():
     out = analysis.leave_one_season_out(np.full(4, 0.2), np.full(4, 0.1), np.array([0, 1, 0, 1]), np.full(4, 2026))
     assert out["jackknife_se"] is None and out["leave_out"] is None and "season" in out["reason"]
     json.dumps(out, allow_nan=False)
+
+
+def test_a_wide_memory_session_fits_its_candidates_in_its_runner_and_records_the_arm(tmp_path, monkeypatch):
+    """docs/decision-log.md, 2026-11-18: arm candidates in the arm's image, the baseline in the primary one."""
+    evaluator = _unlocked(monkeypatch)
+    calls = []
+    original = evaluator.predict
+
+    def spy(path, *args, **kwargs):
+        calls.append((Path(path).name, kwargs.get("runner_image")))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(evaluator, "predict", spy)
+    candidates = _candidates(tmp_path, "wide_run1")
+    val = _score(evaluator, candidates, "validation", arm="wide-memory")
+    wide_runner = config.ARM_SANDBOX_IMAGES["wide-memory"]["runner"]
+    assert calls == [("baseline.py", None), ("wide_run1.py", wide_runner)]
+    assert val["arm"] == "wide-memory"
+    assert val["runner_images"] == {"baseline": config.SANDBOX_IMAGES["runner"], "wide_run1": wide_runner}
+    assert str(np.load(val["output"] + ".npz")["arm"]) == "wide-memory"
+    locked = _score(evaluator, candidates, "locked_test", arm="wide-memory")
+    assert {r.get("arm") for r in _ledger() if r.get("output") == locked["output"]} == {"wide-memory"}
+    result = final_scoring.primary_estimand(Path(val["output"] + ".npz"), Path(locked["output"] + ".npz"),
+                                            n_resamples=20)
+    assert result["arm"] == "wide-memory"
+    primary_val = _score(evaluator, candidates, "validation")
+    assert primary_val["arm"] == "primary"
+    with pytest.raises(ValueError, match="arm differs"):
+        final_scoring.primary_estimand(Path(primary_val["output"] + ".npz"), Path(locked["output"] + ".npz"),
+                                       n_resamples=20)
