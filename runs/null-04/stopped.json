@@ -1,0 +1,5 @@
+{
+  "stopped_at_index": 23,
+  "reason": "3 consecutive agent_error sessions",
+  "last_error": "You've hit your session limit \u00b7 resets 8pm (UTC)"
+}

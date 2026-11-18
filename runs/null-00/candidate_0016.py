@@ -1,0 +1,335 @@
+"""Rapid-intensification probability: blend of a regularised logistic regression on
+SHIPS-RII-style engineered predictors, a gradient-boosted tree model and an
+extra-trees model on all columns.
+
+The blend weights, the boosted-tree iteration count, the logistic regularisation
+strength and the extra-trees leaf size are chosen by minimising
+out-of-fold Brier score under storm-blocked cross-validation (folds are contiguous season blocks within
+each basin, with same-basin training cases near a held-out block purged, so the
+fixes of one storm almost never straddle a fold). The blended
+probability is then recalibrated with a Platt slope and intercept fitted on the same
+storm-held-out predictions.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+
+def _col(x, names, name):
+    if name in names:
+        return x[:, names.index(name)].astype(np.float64)
+    return np.full(len(x), np.nan)
+
+
+def _engineered(x, feature_names):
+    names = list(feature_names)
+
+    def c(n):
+        return _col(x, names, n)
+
+    vmax = c("init_intensity_kt")
+    v6 = c("intensity_6h_before_kt")
+    v12 = c("intensity_12h_before_kt")
+    dv12 = vmax - v12
+    dv6 = vmax - v6
+    dv12 = np.where(np.isnan(dv12), 2.0 * dv6, dv12)
+    vmpi = c("VMPI_h+000")
+    pot = vmpi - vmax
+    shdc = c("SHDC_h+000") / 10.0
+    shrd = c("SHRD_h+000") / 10.0
+    shear = np.where(np.isnan(shdc), shrd, shdc)
+    feats = [
+        vmax,
+        vmax ** 2 / 100.0,
+        dv12,
+        dv6,
+        pot,
+        vmpi,
+        shear,
+        np.log1p(np.clip(shear, 0, None)),
+        c("SHRS_h+000") / 10.0,
+        c("SHGC_h+000") / 10.0,
+        c("RHLO_h+000"),
+        c("RHMD_h+000"),
+        c("RHHI_h+000"),
+        c("D200_h+000"),
+        c("Z850_h+000"),
+        c("TWAC_h+000") / 10.0,
+        c("TWXC_h+000") / 10.0,
+        c("NOHC_h+000"),
+        c("COHC_h+000"),
+        c("NSST_h+000") / 10.0,
+        c("DSST_h+000") / 10.0,
+        c("EPOS_h+000") / 10.0,
+        c("ENEG_h+000") / 10.0,
+        c("T200_h+000") / 10.0,
+        c("U200_h+000") / 10.0,
+        c("VVAV_h+000") / 100.0,
+        c("PW01_h+000") / 10.0,
+        c("PW08_h+000") / 10.0,
+        c("PW19_h+000"),
+        c("IRM1_p03") / 10.0,
+        c("IRM1_p04") / 10.0,
+        c("IRM1_p02") / 10.0,
+        c("IRM1_p09"),
+        c("IRM1_p11"),
+        c("IRM1_p13") / 10.0,
+        c("IRM1_p15") / 10.0,
+        c("IRM1_p16") / 10.0,
+        c("IRM1_p13") / 10.0 - c("IRM1_p16") / 10.0,
+        c("IRM1_p02") / 10.0 - c("IRM3_p02") / 10.0,
+        c("IRM1_p09") - c("IRM3_p09"),
+        c("init_lat"),
+        np.abs(c("init_lat")),
+        c("basin_is_al"),
+        np.log1p(np.clip(c("distance_to_land_km"), 0, None)),
+        np.cos(2 * np.pi * (c("day_of_year") - 250.0) / 365.25),
+        pot * (vmax < 60),
+        shear * c("basin_is_al"),
+        # additional RII-style predictors: inner-core cold-cloud coverage,
+        # moisture, upper-level outflow, land proximity and shear direction
+        c("IRM1_p08"),
+        c("IRM1_p10"),
+        c("IRM1_p05") / 10.0,
+        c("PW02_h+000") / 10.0,
+        c("CFLX_h+000"),
+        c("O500_h+000"),
+        c("REFC_h+000"),
+        c("G200_h+000") / 10.0,
+        c("PENV_h+000") / 10.0,
+        c("XOHC_h+000"),
+        c("NOHC_h+000") - c("XOHC_h+000"),
+        np.sin(np.deg2rad(c("SDDC_h+000"))),
+        np.cos(np.deg2rad(c("SDDC_h+000"))),
+        np.clip(c("distance_to_land_km"), None, 500.0) / 100.0,
+        shear * pot / 100.0,
+        dv12 * (vmax < 90),
+        # intensity relative to potential, storm-scale moisture and ocean
+        # structure, and a low-shear/moist-core interaction
+        vmax / np.where(vmpi > 0, vmpi, np.nan),
+        c("PW21_h+000") / 10.0,
+        c("PW20_h+000") / 10.0,
+        c("IRM1_p06"),
+        c("IRM1_p07"),
+        c("IRM1_p11") - c("IRM3_p11"),
+        c("NDML_h+000"),
+        c("ND26_h+000"),
+        c("HE07_h+000") / 10.0,
+        c("T150_h+000") / 10.0,
+        c("TGRD_h+000") / 10.0,
+        c("RHMD_h+000") * (shear < 10),
+    ]
+    out = np.column_stack(feats)
+    out[~np.isfinite(out)] = np.nan
+    return out
+
+
+def _tree_input(x, feature_names):
+    e = _engineered(x, feature_names)
+    raw = np.asarray(x, dtype=np.float64).copy()
+    raw[~np.isfinite(raw)] = np.nan
+    return np.hstack([raw, e])
+
+
+def _make_lr(C=0.05):
+    return make_pipeline(
+        SimpleImputer(strategy="median", keep_empty_features=True),
+        StandardScaler(),
+        LogisticRegression(C=C, max_iter=5000),
+    )
+
+
+def _make_gb(seed=0, n_iter=None):
+    if n_iter is not None:
+        return HistGradientBoostingClassifier(
+            learning_rate=0.03,
+            max_iter=int(n_iter),
+            max_leaf_nodes=15,
+            min_samples_leaf=40,
+            l2_regularization=1.0,
+            max_features=0.5,
+            early_stopping=False,
+            random_state=seed,
+        )
+    return HistGradientBoostingClassifier(
+        learning_rate=0.03,
+        max_iter=400,
+        max_leaf_nodes=15,
+        min_samples_leaf=40,
+        l2_regularization=1.0,
+        max_features=0.5,
+        early_stopping=True,
+        validation_fraction=0.15,
+        n_iter_no_change=30,
+        random_state=seed,
+    )
+
+
+def _make_et(seed=0, leaf=15, n_trees=1000):
+    return make_pipeline(
+        SimpleImputer(strategy="median", keep_empty_features=True),
+        ExtraTreesClassifier(
+            n_estimators=n_trees,
+            min_samples_leaf=leaf,
+            max_features=0.3,
+            n_jobs=-1,
+            random_state=seed,
+        ),
+    )
+
+
+def _blend_weights(oof, y):
+    """Simplex weights minimising out-of-fold Brier, via a coarse grid."""
+    best, best_s = None, np.inf
+    grid = np.linspace(0.0, 1.0, 21)
+    for a in grid:
+        for b in grid:
+            if a + b > 1.0 + 1e-9:
+                continue
+            w = np.array([a, b, 1.0 - a - b])
+            s = np.mean((w @ oof - y) ** 2)
+            if s < best_s:
+                best, best_s = w, s
+    return best
+
+
+class Model:
+    def __init__(self, lr, gbs, et, w, names, cal=(1.0, 0.0)):
+        self.cal = tuple(float(v) for v in cal)
+        self.lr = lr
+        self.gbs = gbs
+        self.et = et
+        self.w = np.asarray(w, dtype=np.float64)
+        self.names = list(names)
+
+    def predict(self, x):
+        p_lr = self.lr.predict_proba(_engineered(x, self.names))[:, 1]
+        t = _tree_input(x, self.names)
+        p_gb = np.mean([g.predict_proba(t)[:, 1] for g in self.gbs], axis=0)
+        p_et = self.et.predict_proba(t)[:, 1]
+        return _recalibrate(self.w @ np.vstack([p_lr, p_gb, p_et]), self.cal)
+
+
+def _logit(p):
+    p = np.clip(p, 1e-4, 1.0 - 1e-4)
+    return np.log(p / (1.0 - p))
+
+
+def _recalibrate(p, cal):
+    a, b = cal
+    return 1.0 / (1.0 + np.exp(-(a * _logit(p) + b)))
+
+
+def _fit_calibration(p, y):
+    """Platt slope and intercept on the logit of out-of-fold blended probabilities."""
+    m = LogisticRegression(C=100.0, max_iter=1000).fit(_logit(p)[:, None], y)
+    a, b = float(m.coef_[0, 0]), float(m.intercept_[0])
+    if not (np.isfinite(a) and np.isfinite(b)) or a <= 0.0:
+        return (1.0, 0.0)
+    if np.mean((_recalibrate(p, (a, b)) - y) ** 2) >= np.mean((p - y) ** 2):
+        return (1.0, 0.0)
+    return (a, b)
+
+
+def _folds(x, y, names, n_splits=5, purge_days=6.0):
+    """Season-contiguous folds within each basin, with a purge gap.
+
+    Each basin's cases are split into contiguous day-of-year blocks, and training
+    rows of the same basin within `purge_days` of a held-out block are dropped, so
+    a storm's fixes (which can span well over a week) rarely appear on both sides.
+    """
+    doy = _col(x, names, "day_of_year")
+    al = _col(x, names, "basin_is_al")
+    al = np.where(np.isnan(al), -1.0, (al > 0.5).astype(np.float64))
+    n = len(y)
+    fold = np.full(n, -1)
+    for b in np.unique(al):
+        idx = np.where((al == b) & np.isfinite(doy))[0]
+        if len(idx) == 0:
+            continue
+        order = idx[np.argsort(doy[idx], kind="stable")]
+        for k, chunk in enumerate(np.array_split(order, n_splits)):
+            fold[chunk] = k
+    rest = np.where(fold < 0)[0]
+    fold[rest] = np.arange(len(rest)) % n_splits
+    folds = []
+    for k in range(n_splits):
+        te = np.where(fold == k)[0]
+        keep = fold != k
+        for b in np.unique(al[te]):
+            d = doy[te[(al[te] == b) & np.isfinite(doy[te])]]
+            if len(d) == 0:
+                continue
+            near = (al == b) & (doy >= d.min() - purge_days) & (doy <= d.max() + purge_days)
+            keep &= ~near
+        tr = np.where(keep)[0]
+        if len(te) < n / (3.0 * n_splits) or len(tr) < n / 2.0 or y[tr].sum() < 5 or (len(tr) - y[tr].sum()) < 5:
+            skf = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=0)
+            return list(skf.split(x, y))
+        folds.append((tr, te))
+    return folds
+
+
+_GB_MAX_ITER = 600
+_LR_CS = (0.01, 0.03, 0.1, 0.3)
+_ET_LEAVES = (5, 10, 20, 40)
+
+
+def fit(fit_x, fit_y, feature_names):
+    names = list(feature_names)
+    y = np.asarray(fit_y).astype(int)
+    xe = _engineered(fit_x, names)
+    xt = _tree_input(fit_x, names)
+
+    w = np.full(3, 1.0 / 3.0)
+    n_iter = None
+    lr_c, et_leaf = 0.05, 15
+    cal = (1.0, 0.0)
+    if y.sum() >= 20 and (len(y) - y.sum()) >= 20:
+        oof_lr = np.zeros((len(_LR_CS), len(y)))
+        oof_et = np.zeros((len(_ET_LEAVES), len(y)))
+        staged = np.zeros((_GB_MAX_ITER, len(y)))
+        for tr, te in _folds(fit_x, y, names):
+            for i, C in enumerate(_LR_CS):
+                m = _make_lr(C).fit(xe[tr], y[tr])
+                oof_lr[i, te] = m.predict_proba(xe[te])[:, 1]
+            gb = _make_gb(n_iter=_GB_MAX_ITER).fit(xt[tr], y[tr])
+            last = None
+            for k, p in enumerate(gb.staged_predict_proba(xt[te])):
+                staged[k, te] = p[:, 1]
+                last = p[:, 1]
+            staged[k + 1:, te] = last
+            for i, leaf in enumerate(_ET_LEAVES):
+                m = _make_et(leaf=leaf, n_trees=300).fit(xt[tr], y[tr])
+                oof_et[i, te] = m.predict_proba(xt[te])[:, 1]
+        # boosting length, logistic regularisation and extra-trees leaf size are
+        # all chosen on storm-held-out folds rather than fixed by hand
+        scores = np.mean((staged - y) ** 2, axis=1)
+        best = int(np.argmin(scores))
+        n_iter = max(best + 1, 20)
+        i_lr = int(np.argmin(np.mean((oof_lr - y) ** 2, axis=1)))
+        i_et = int(np.argmin(np.mean((oof_et - y) ** 2, axis=1)))
+        lr_c, et_leaf = _LR_CS[i_lr], _ET_LEAVES[i_et]
+        oof = np.vstack([oof_lr[i_lr], staged[best], oof_et[i_et]])
+        # shrink toward an even blend for robustness
+        w = 0.5 * _blend_weights(oof, y) + 0.5 * w
+        # recalibrate the blend on storm-held-out predictions: averaging the
+        # three components pulls probabilities toward the base rate
+        cal = _fit_calibration(w @ oof, y)
+
+    lr = _make_lr(lr_c).fit(xe, y)
+    gbs = [_make_gb(seed, n_iter).fit(xt, y) for seed in range(10)]
+    et = _make_et(leaf=et_leaf).fit(xt, y)
+    return Model(lr, gbs, et, w, names, cal)
+
+
+def predict(model, x, feature_names):
+    p = model.predict(np.asarray(x, dtype=np.float64))
+    return np.clip(p, 0.001, 0.999)

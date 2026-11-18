@@ -1,0 +1,280 @@
+"""Rapid-intensification probability: stacked blend of four diverse members.
+
+Physically motivated features (potential-intensity headroom, recent intensity trend,
+shear, moisture, inner-core IR convection and its recent trend) are added to the raw
+SHIPS-style predictors. Members are regularized histogram gradient boosting, an L2
+logistic regression, an additive spline-logistic model on a few key physical
+predictors, and extremely randomized trees. Boosting
+length and non-negative blend weights (summing to one) are chosen by stratified
+cross-validation, grouped by basin and season so a storm's near-duplicate 6-hourly
+rows stay on one side of each split, to minimise the Brier score. The blend is then
+recalibrated by a logit-space stack (intercept plus non-negative slopes) fitted to the
+same out-of-fold predictions, kept only if it lowers their Brier score.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from scipy.optimize import minimize
+from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import SplineTransformer, StandardScaler
+
+ITER_GRID = (100, 200, 400)
+N_SEEDS = 5
+N_REPEATS = 2
+# Width in days of the seasonal bins that, within a basin, stand in for storm identity
+# when splitting for cross-validation.
+GROUP_DAYS = 10
+# Columns of the engineered block used by the additive spline model: headroom,
+# 6 h trend, log deep shear, mid-level moisture, log ocean heat content, IR cold-cloud
+# fraction, IR brightness-temperature spread, log distance to land, init intensity.
+SPLINE_COLS = (0, 4, 5, 7, 8, 12, 13, 15)
+
+
+def _col(x, names, name):
+    if name in names:
+        return x[:, names.index(name)]
+    return np.full(len(x), np.nan)
+
+
+def _features(x, feature_names):
+    names = list(feature_names)
+    x = np.asarray(x, dtype=np.float64)
+    v0 = _col(x, names, "init_intensity_kt")
+    v6 = _col(x, names, "intensity_6h_before_kt")
+    v12 = _col(x, names, "intensity_12h_before_kt")
+    vmpi = _col(x, names, "VMPI_h+000")
+    shdc = _col(x, names, "SHDC_h+000") / 10.0
+    shrd = _col(x, names, "SHRD_h+000") / 10.0
+    rhmd = _col(x, names, "RHMD_h+000")
+    rhlo = _col(x, names, "RHLO_h+000")
+    ohc = _col(x, names, "NOHC_h+000")
+    sst = _col(x, names, "DSST_h+000") / 10.0
+    land = _col(x, names, "distance_to_land_km")
+    # Inner-core convection from GOES IR, 1.5 h image with the 3 h image as fallback.
+    ir = {}
+    for p in ("p03", "p08", "p10", "p16"):
+        a = _col(x, names, "IRM1_" + p)
+        b = _col(x, names, "IRM3_" + p)
+        ir[p] = (np.where(np.isnan(a), b, a), a - b)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        extra = np.column_stack([
+            vmpi - v0,
+            (vmpi - v0) / np.maximum(vmpi, 1.0),
+            v0 - v6,
+            v0 - v12,
+            np.where(np.isnan(v6), (v0 - v12) / 2.0, v0 - v6),
+            np.log1p(np.maximum(shdc, 0.0)),
+            np.log1p(np.maximum(shrd, 0.0)),
+            (rhmd + rhlo) / 2.0,
+            np.log1p(np.maximum(ohc, 0.0)),
+            sst,
+            (vmpi - v0) / (1.0 + shdc),
+            v0 * (vmpi - v0),
+            ir["p08"][0],
+            ir["p03"][0] / 10.0,
+            ir["p16"][0] / 10.0,
+            np.log1p(np.maximum(land, 0.0)),
+            ir["p08"][1],
+            ir["p10"][1],
+            ir["p16"][1] / 10.0,
+            ir["p03"][1] / 10.0,
+            ir["p10"][0],
+        ])
+    return np.hstack([x, extra])
+
+
+def _hgb(n_iter, seed=0):
+    return HistGradientBoostingClassifier(
+        learning_rate=0.03,
+        max_iter=n_iter,
+        max_leaf_nodes=15,
+        min_samples_leaf=40,
+        l2_regularization=1.0,
+        max_features=0.5,
+        early_stopping=False,
+        random_state=seed,
+    )
+
+
+def _logit():
+    return make_pipeline(
+        SimpleImputer(strategy="median"),
+        StandardScaler(),
+        LogisticRegression(C=0.05, max_iter=2000),
+    )
+
+
+def _spline_inputs(z, n_raw, names):
+    v0 = _col(z, list(names), "init_intensity_kt")
+    cols = [z[:, n_raw + c] for c in SPLINE_COLS] + [v0]
+    return np.column_stack(cols)
+
+
+def _spline_logit():
+    return make_pipeline(
+        SimpleImputer(strategy="median"),
+        StandardScaler(),
+        SplineTransformer(n_knots=5, degree=3, extrapolation="constant"),
+        LogisticRegression(C=0.1, max_iter=3000),
+    )
+
+
+def _extra(seed=0):
+    return ExtraTreesClassifier(
+        n_estimators=600,
+        min_samples_leaf=15,
+        max_features=0.3,
+        n_jobs=-1,
+        random_state=seed,
+    )
+
+
+def _impute():
+    return SimpleImputer(strategy="median")
+
+
+def _blend_weights(p, y):
+    """Non-negative weights summing to one that minimise Brier score of p @ w."""
+    k = p.shape[1]
+
+    def loss(w):
+        return np.mean((p @ w - y) ** 2)
+
+    res = minimize(
+        loss, np.full(k, 1.0 / k), method="SLSQP",
+        bounds=[(0.0, 1.0)] * k,
+        constraints=[{"type": "eq", "fun": lambda w: np.sum(w) - 1.0}],
+    )
+    w = np.clip(res.x if res.success else np.full(k, 1.0 / k), 0.0, None)
+    return w / w.sum()
+
+
+def _logit_of(p):
+    p = np.clip(p, 1e-4, 1.0 - 1e-4)
+    return np.log(p / (1.0 - p))
+
+
+def _logit_stack(p, y, w):
+    """Intercept and non-negative member slopes in logit space minimising Brier score.
+
+    Starts from the linear blend's weights; the intercept and free overall scale let the
+    stack correct the blend's calibration, which a convex average cannot do.
+    """
+    lp = _logit_of(p)
+    k = p.shape[1]
+
+    def loss(c):
+        q = 1.0 / (1.0 + np.exp(-(c[0] + lp @ c[1:])))
+        return np.mean((q - y) ** 2)
+
+    res = minimize(
+        loss, np.concatenate([[0.0], w]), method="L-BFGS-B",
+        bounds=[(None, None)] + [(0.0, None)] * k,
+    )
+    return res.x if np.all(np.isfinite(res.x)) else None
+
+
+def _combine(p, model):
+    c = model.get("stack")
+    if c is None:
+        return p @ np.asarray(model["w"])
+    c = np.asarray(c)
+    return 1.0 / (1.0 + np.exp(-(c[0] + _logit_of(p) @ c[1:])))
+
+
+def _clean(z):
+    z = np.where(np.isfinite(z), z, np.nan)
+    return z
+
+
+def _cv_splits(x, y, names, n_splits):
+    """Repeated stratified splits that keep each basin-season bin in one fold.
+
+    Successive 6-hourly rows of a storm are nearly duplicates, so plain row-wise folds
+    let flexible members see the held-out storm and overstate their skill; grouping by
+    basin and day-of-year bin keeps most of a storm on one side of each split.
+    """
+    doy = _col(x, names, "day_of_year")
+    basin = _col(x, names, "basin_is_al")
+    ok = np.isfinite(doy).all() and np.isfinite(basin).all()
+    groups = (basin * 1000 + np.floor(doy / GROUP_DAYS)) if ok else None
+    if groups is not None and len(np.unique(groups)) >= 4 * n_splits:
+        for r in range(N_REPEATS):
+            cv = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=r)
+            yield from cv.split(x, y, groups)
+    else:
+        for r in range(N_REPEATS):
+            cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=r)
+            yield from cv.split(x, y)
+
+
+def fit(fit_x, fit_y, feature_names):
+    names = list(feature_names)
+    z = _clean(_features(fit_x, names))
+    n_raw = np.asarray(fit_x).shape[1]
+    zs = _spline_inputs(z, n_raw, names)
+    y = np.asarray(fit_y, dtype=int)
+    n_splits = 5 if min(np.bincount(y, minlength=2)) >= 5 else 2
+
+    # Out-of-fold predictions are averaged over repeated splits so the boosting length
+    # and blend weights are chosen from less noisy held-out estimates.
+    oof_h = {k: np.zeros(len(y)) for k in ITER_GRID}
+    oof_o = np.zeros((len(y), 3))
+    for tr, te in _cv_splits(z, y, names, n_splits):
+        m = _hgb(max(ITER_GRID)).fit(z[tr], y[tr])
+        stages = list(m.staged_predict_proba(z[te]))
+        for k in ITER_GRID:
+            oof_h[k][te] += stages[k - 1][:, 1] / N_REPEATS
+        oof_o[te, 0] += _logit().fit(z[tr], y[tr]).predict_proba(z[te])[:, 1] / N_REPEATS
+        oof_o[te, 1] += _spline_logit().fit(zs[tr], y[tr]).predict_proba(zs[te])[:, 1] / N_REPEATS
+        imp = _impute().fit(z[tr])
+        et = _extra().fit(imp.transform(z[tr]), y[tr])
+        oof_o[te, 2] += et.predict_proba(imp.transform(z[te]))[:, 1] / N_REPEATS
+
+    best = (np.inf, ITER_GRID[0], None)
+    for k in ITER_GRID:
+        p = np.column_stack([oof_h[k], oof_o])
+        w = _blend_weights(p, y)
+        s = np.mean((p @ w - y) ** 2)
+        if s < best[0]:
+            best = (s, k, w)
+    s_lin, n_iter, w = best
+
+    # Keep the logit-space stack only if it beats the linear blend out of fold.
+    p = np.column_stack([oof_h[n_iter], oof_o])
+    c = _logit_stack(p, y, w)
+    stack = None
+    if c is not None:
+        q = _combine(p, {"stack": c})
+        if np.mean((q - y) ** 2) < s_lin:
+            stack = [float(v) for v in c]
+
+    imp = _impute().fit(z)
+    return {
+        "hgb": [_hgb(n_iter, seed).fit(z, y) for seed in range(N_SEEDS)],
+        "logit": _logit().fit(z, y),
+        "spline": _spline_logit().fit(zs, y),
+        "imp": imp,
+        "extra": _extra().fit(imp.transform(z), y),
+        "w": [float(v) for v in w],
+        "stack": stack,
+        "n_raw": n_raw,
+    }
+
+
+def predict(model, x, feature_names):
+    names = list(feature_names)
+    z = _clean(_features(x, names))
+    zs = _spline_inputs(z, model["n_raw"], names)
+    p = np.column_stack([
+        np.mean([m.predict_proba(z)[:, 1] for m in model["hgb"]], axis=0),
+        model["logit"].predict_proba(z)[:, 1],
+        model["spline"].predict_proba(zs)[:, 1],
+        model["extra"].predict_proba(model["imp"].transform(z))[:, 1],
+    ])
+    return np.clip(_combine(p, model), 0.0, 1.0)
