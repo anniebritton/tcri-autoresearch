@@ -14,7 +14,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from tcri import artifacts, capture, config, dataset, identity, provenance, realtime, sandbox, scripted_search, shipsrii
+from tcri import artifacts, capture, config, dataset, identity, nulls, provenance, realtime, sandbox, scripted_search
+from tcri import shipsrii
 from tcri import agent_loop as loop_module
 from tcri.evaluator import Evaluator
 
@@ -103,20 +104,43 @@ def cmd_scripted_search(args: argparse.Namespace) -> None:
         print(f"best score: {best.score}  params: {best.params}")
 
 
+def agent_loop_settings(args: argparse.Namespace) -> tuple[int, int]:
+    """The run's attempt budget and patience, after the arm's defaults and refusals.
+
+    The wide-memory arm defaults to its declared rule (at most 50 attempts, patience
+    10) and refuses a larger budget; its null replicates are 100-104 and the primary
+    arm's are 0-19, so a null run of one arm cannot reuse the other's labels.
+    """
+    wide = args.arm == "wide-memory"
+    iterations = args.iterations if args.iterations is not None else (config.WIDE_MEMORY_MAX_ROUNDS if wide else 10)
+    patience = args.patience if args.patience is not None else (
+        config.WIDE_MEMORY_PATIENCE_ROUNDS if wide else config.PATIENCE_ROUNDS)
+    if wide and iterations > config.WIDE_MEMORY_MAX_ROUNDS:
+        raise SystemExit(f"the wide-memory arm runs at most {config.WIDE_MEMORY_MAX_ROUNDS} attempts")
+    if args.null_replicate is not None and wide != (args.null_replicate in nulls.WIDE_MEMORY_NULL_REPLICATES):
+        allowed = nulls.WIDE_MEMORY_NULL_REPLICATES if wide else range(nulls.NULL_REPLICATES)
+        raise SystemExit(f"the {args.arm} arm's null replicates are {allowed.start}-{allowed.stop - 1}")
+    return iterations, patience
+
+
 def cmd_agent_loop(args: argparse.Namespace) -> None:
-    workdir = _workdir(args, "agent")
+    iterations, patience = agent_loop_settings(args)
+    workdir = _workdir(args, "agent" if args.arm == "primary" else f"agent-{args.arm}")
     # Before the manifest, so a refused restart leaves the workdir untouched.
     loop_module.refuse_unless_resuming(workdir / "attempts.jsonl", args.resume)
-    backend = loop_module.make_backend(args.backend, model=args.model, workdir=workdir)
+    backend = loop_module.make_backend(args.backend, model=args.model, workdir=workdir, arm=args.arm)
     workdir.mkdir(parents=True, exist_ok=True)
     manifest = {
+        "arm": args.arm,
         "null_replicate": args.null_replicate,
         "backend": backend.name,
         "model": getattr(backend, "model", None),
         "isolation": "docker",
-        "iterations_requested": args.iterations,
+        "iterations_requested": iterations,
+        "patience": patience,
+        "max_consecutive_failures": args.max_consecutive_failures,
         "resume": args.resume,
-        "sandbox": sandbox.describe(),
+        "sandbox": sandbox.describe(args.arm),
         "contract_sha256": hashlib.sha256(backend.contract.encode()).hexdigest(),
         **provenance.code_version(),
         "started_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -127,14 +151,15 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
     with (workdir / "manifests.jsonl").open("a") as handle:
         handle.write(json.dumps(manifest, sort_keys=True) + "\n")
     attempts = loop_module.run(
-        iterations=args.iterations,
+        iterations=iterations,
         workdir=workdir,
         backend=backend,
         evaluator=Evaluator(null_replicate=args.null_replicate),
         isolation="docker",
         max_consecutive_failures=args.max_consecutive_failures,
-        patience=args.patience,
+        patience=patience,
         resume=args.resume,
+        arm=args.arm,
     )
     scored = [item for item in attempts if item.score is not None]
     print(f"iterations: {len(attempts)}  scored: {len(scored)}  backend: {backend.name}")
@@ -145,12 +170,14 @@ def cmd_agent_loop(args: argparse.Namespace) -> None:
 
 def cmd_artifacts(args: argparse.Namespace) -> None:
     workdir = Path(args.workdir)
+    arm = artifacts.arm_of(workdir)
     evaluator = None
     if not args.static_only:
-        sandbox.require_current_runner()
+        sandbox.require_current_runner(arm)
         evaluator = Evaluator(null_replicate=artifacts.null_replicate_of(workdir))
         evaluator.prepare()
-    result = artifacts.run_measures(workdir, evaluator, every_iteration=args.every_iteration)
+    result = artifacts.run_measures(workdir, evaluator, every_iteration=args.every_iteration,
+                                    runner_image=config.ARM_SANDBOX_IMAGES[arm]["runner"])
     artifacts.write(result, Path(args.out) if args.out else None)
 
 
@@ -215,11 +242,12 @@ def cmd_score_final(args: argparse.Namespace) -> None:
     locked = args.partition in config.LOCKED_PARTITIONS
     null = args.null_replicate
     label_set = "real" if null is None else f"null-{null}"
+    arm = getattr(args, "arm", "primary")
 
     def run() -> dict:
         # Before the unlock, so a session that could not complete, or a refused
         # repeat, leaves no unlock record.
-        final_scoring.check_ready(Evaluator, args.partition, null)
+        final_scoring.check_ready(Evaluator, args.partition, null, arm=arm)
         if locked:
             final_scoring.check_locked(candidates, args.partition, args.fit_variant, label_set, out_dir)
         evaluator = Evaluator(allow_locked=locked, unlock_reason=args.unlock_reason if locked else None,
@@ -227,7 +255,7 @@ def cmd_score_final(args: argparse.Namespace) -> None:
         # `score_final` prepares the case table inside its refusal handler, so a failed
         # preparation after the unlock is recorded as a refusal, not left unaccounted.
         return final_scoring.score_final(
-            evaluator, candidates, args.partition, fit_variant=args.fit_variant, out_dir=out_dir,
+            evaluator, candidates, args.partition, fit_variant=args.fit_variant, out_dir=out_dir, arm=arm,
         )
 
     if locked:
@@ -288,9 +316,9 @@ def cmd_floor_simulation(args: argparse.Namespace) -> None:
 
 
 def cmd_sandbox_build(args: argparse.Namespace) -> None:
-    print(json.dumps(sandbox.build_images(), indent=2))
+    print(json.dumps(sandbox.build_images(args.arm), indent=2))
     sandbox.ensure_egress()
-    print(sandbox.dumps(sandbox.describe()))
+    print(sandbox.dumps(sandbox.describe(args.arm)))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -327,22 +355,29 @@ def build_parser() -> argparse.ArgumentParser:
     scripted.add_argument("--resume", action="store_true", help=resume_help)
     scripted.set_defaults(func=cmd_scripted_search)
 
+    arm_help = ("primary is the preregistered agent arm; wide-memory is the exploratory post-freeze arm "
+                "(docs/decision-log.md, 2026-11-18)")
     agent = subparsers.add_parser("agent-loop", help="run the autoresearch loop (runner container)")
-    agent.add_argument("--iterations", type=int, default=10, help="total attempts in the run, resumed ones included")
+    agent.add_argument("--arm", default="primary", choices=config.ARMS, help=arm_help)
+    agent.add_argument("--iterations", type=int, default=None,
+                       help="total attempts in the run, resumed ones included (default 10; wide-memory 50, at most 50)")
     agent.add_argument("--backend", default="stub", choices=["stub", "headless"])
     agent.add_argument("--resume", action="store_true", help=resume_help)
-    agent.add_argument("--patience", type=int, default=config.PATIENCE_ROUNDS,
-                       help="stop after this many rounds without a Ladder improvement (0 disables)")
+    agent.add_argument("--patience", type=int, default=None,
+                       help=f"stop after this many rounds without a Ladder improvement (0 disables; default "
+                            f"{config.PATIENCE_ROUNDS}, wide-memory {config.WIDE_MEMORY_PATIENCE_ROUNDS})")
     agent.add_argument("--max-consecutive-failures", type=int, default=3,
                        help="stop the run after this many agent_error sessions in a row")
     agent.add_argument("--model", default=None)
-    agent.add_argument("--workdir", default=None, help="default runs/agent, or runs/null-<k>/agent")
+    agent.add_argument("--workdir", default=None,
+                       help="default runs/agent, or runs/null-<k>/agent; runs/agent-wide-memory for the wide-memory arm")
     agent.set_defaults(func=cmd_agent_loop)
 
     rii = subparsers.add_parser("rii-coverage", help="match SHIPS-RII stext probabilities to eligible cases, 2016-2023")
     rii.set_defaults(func=cmd_rii_coverage)
 
-    null_help = "score against null-label replicate N (0-19) instead of the real labels"
+    null_help = ("score against null-label replicate N instead of the real labels "
+                 "(0-19; 100-104 for the wide-memory arm)")
     for sub in (score, scripted, agent):
         sub.add_argument("--null-replicate", type=int, default=None, metavar="N", help=null_help)
 
@@ -371,6 +406,8 @@ def build_parser() -> argparse.ArgumentParser:
     final.add_argument("--null-replicate", type=int, default=None, metavar="N",
                        help="score a null run's selected candidate on null-label replicate N (historical partitions)")
     final.add_argument("--unlock-reason", default=None, help="required for a locked partition")
+    final.add_argument("--arm", default="primary", choices=config.ARMS,
+                       help="the arm whose runner image fits every candidate but the baseline; " + arm_help)
     final.add_argument("--out-dir", default=None, help="default: final-scoring/ beside the unlock audit")
     final.set_defaults(func=cmd_score_final)
 
@@ -406,6 +443,10 @@ def build_parser() -> argparse.ArgumentParser:
     measures.set_defaults(func=cmd_artifacts)
 
     build_sandbox = subparsers.add_parser("sandbox-build", help="build the sandbox images and start the egress proxy")
+    build_sandbox.add_argument(
+        "--arm", default="primary", choices=config.ARMS,
+        help="primary builds the three primary images; wide-memory builds only its runner and agent images, "
+             "on top of the primary images as currently tagged")
     build_sandbox.set_defaults(func=cmd_sandbox_build)
 
     return parser

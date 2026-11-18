@@ -189,6 +189,26 @@ SANDBOX_IMAGES = {
     "runner": "tcri-runner:chunk1",
     "egress": "tcri-egress:chunk1",
 }
+# Arms an agent run can belong to. `primary` is the preregistered agent arm and uses
+# SANDBOX_IMAGES. `wide-memory` is the exploratory post-freeze arm declared on
+# 2026-11-18 (docs/decision-log.md): LightGBM, XGBoost, CatBoost, and statsmodels are
+# importable in its agent and runner images (`sandbox/Dockerfile.wide`, built on the
+# primary images), and every session sees one entry for every prior attempt
+# (`agent_loop.render_full_history`). It shares the egress proxy.
+ARMS = ("primary", "wide-memory")
+ARM_SANDBOX_IMAGES = {
+    "primary": SANDBOX_IMAGES,
+    "wide-memory": {
+        "agent": "tcri-agent-wide:chunk1",
+        "runner": "tcri-runner-wide:chunk1",
+        "egress": SANDBOX_IMAGES["egress"],
+    },
+}
+# The wide-memory arm's declared stopping rule: at most this many attempts, ending after
+# this many consecutive rounds without a Ladder improvement.
+WIDE_MEMORY_MAX_ROUNDS = 50
+WIDE_MEMORY_PATIENCE_ROUNDS = 10
+
 SANDBOX_NETWORK = "tcri-agent-net"
 SANDBOX_EGRESS_CONTAINER = "tcri-egress"
 SANDBOX_EGRESS_PORT = 8888

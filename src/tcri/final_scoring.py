@@ -71,6 +71,11 @@ Rules that make the locked result auditable:
 * The 2026 partitions carry the prospective floors: event and cyclone counts against
   the frozen floors, and each candidate's skill-claim rule. These counts are written to
   the locked output only.
+* A session for the exploratory wide-memory arm (`arm="wide-memory"`) fits every
+  candidate but the frozen baseline in that arm's runner image, which holds the
+  libraries its candidates may import; the baseline is always fitted in the primary
+  runner image. Each output records the arm and the runner image of every candidate,
+  and `primary_estimand` refuses a validation and a locked output of different arms.
 
 The fitting-period base-rate reference is the frozen 1982-2015 per-basin event
 frequency for both fit variants: the reference is protocol, not part of the model.
@@ -234,15 +239,19 @@ def _append(*events: dict) -> None:
             handle.write(json.dumps(event, sort_keys=True) + "\n")
 
 
-def check_ready(evaluator_class: type[Evaluator], partition: str, null_replicate: int | None = None) -> None:
+def check_ready(evaluator_class: type[Evaluator], partition: str, null_replicate: int | None = None,
+                arm: str = "primary") -> None:
     """Refuse a final scoring that could not complete, before anything is unlocked.
 
     Reads no label: the partition must be known, the prospective freeze set, a null
     label set used only on historical partitions, the source tables present (for 2026,
-    a build matching the configured freeze), and the runner image current.
+    a build matching the configured freeze), and the runner image current, and the
+    arm's own runner image too for an arm other than the primary.
     """
     if partition not in SCORABLE_PARTITIONS:
         raise ValueError(f"unknown partition {partition!r}")
+    if arm not in config.ARMS:
+        raise ValueError(f"unknown arm {arm!r}")
     if partition in config.REALTIME_PARTITIONS and null_replicate is not None:
         raise ValueError("null labels exist only for the historical partitions")
     if partition in config.REALTIME_PARTITIONS:
@@ -259,6 +268,8 @@ def check_ready(evaluator_class: type[Evaluator], partition: str, null_replicate
 
         # A stale image would fail, and so consume, every scoring.
         sandbox.require_current_runner()
+        if arm != "primary":
+            sandbox.require_current_runner(arm)
 
 
 def check_locked(
@@ -359,6 +370,30 @@ def _read_partition(evaluator: Evaluator, partition: str, fit_variant: str) -> d
     }
 
 
+def _image_ids(images: dict[str, str]) -> dict[str, str | None]:
+    """Each runner image tag's image id, for the record; none outside the runner container."""
+    if ISOLATION != "docker":
+        return {}
+    from tcri import sandbox
+
+    ids = {}
+    for tag in sorted(set(images.values())):
+        try:
+            completed = sandbox._docker("image", "inspect", "--format", "{{.Id}}", tag, check=False)
+            ids[tag] = completed.stdout.strip() if completed.returncode == 0 else None
+        except Exception:  # the record is written after scoring; a lookup failure must not lose it
+            ids[tag] = None
+    return ids
+
+
+def runner_images(candidates: dict[str, Path], arm: str) -> dict[str, str]:
+    """The runner image tag each candidate is fitted in: the arm's, except for the baseline."""
+    if arm not in config.ARMS:
+        raise ValueError(f"unknown arm {arm!r}")
+    return {name: config.SANDBOX_IMAGES["runner"] if name == "baseline" else config.ARM_SANDBOX_IMAGES[arm]["runner"]
+            for name in candidates}
+
+
 def score_final(
     evaluator: Evaluator,
     candidates: dict[str, Path],
@@ -366,13 +401,15 @@ def score_final(
     fit_variant: str = "full",
     out_dir: Path | None = None,
     n_resamples: int = config.BOOTSTRAP_RESAMPLES,
+    arm: str = "primary",
 ) -> dict:
     """Score frozen candidates on one partition; write `<stem>.json` and `<stem>.npz`.
 
     `candidates` maps a name to a file and must contain `baseline`. Every candidate is
     compared with the frozen base-rate reference, and every other candidate with the
     baseline, on identical cases. The label set follows the evaluator: `real`, or
-    `null-k` for an evaluator built with `null_replicate=k`. The returned record's
+    `null-k` for an evaluator built with `null_replicate=k`. `arm` selects the runner
+    image of every candidate but the baseline (`runner_images`). The returned record's
     `output` names the files.
     """
     if "baseline" not in candidates:
@@ -381,6 +418,7 @@ def score_final(
         raise ValueError(f"fit_variant must be one of {FIT_VARIANTS}")
     if partition not in SCORABLE_PARTITIONS:
         raise ValueError(f"unknown partition {partition!r}")
+    images = runner_images(candidates, arm)
     label_set = label_set_of(evaluator)
     locked = partition in config.LOCKED_PARTITIONS
     out_dir = Path(out_dir or default_out_dir())
@@ -393,6 +431,8 @@ def score_final(
     unlock_utc = getattr(evaluator, "unlock_utc", None)
     reads_before = getattr(evaluator, "locked_reads", 0)
     context = {"partition": partition, "fit_variant": fit_variant, "label_set": label_set, "output": str(stem)}
+    if arm != "primary":
+        context["arm"] = arm
 
     with ledger_lock() if locked else nullcontext():
         try:
@@ -400,7 +440,7 @@ def score_final(
                 raise LockedPartitionError(
                     f"partition {partition!r} is locked; final scoring needs the evaluator's recorded unlock"
                 )
-            check_ready(type(evaluator), partition, getattr(evaluator, "null_replicate", None))
+            check_ready(type(evaluator), partition, getattr(evaluator, "null_replicate", None), arm=arm)
             if locked:
                 plan = check_locked(candidates, partition, fit_variant, label_set, out_dir, own_unlock_utc=unlock_utc)
                 if stem.with_suffix(".json").exists() or stem.with_suffix(".npz").exists():
@@ -424,7 +464,7 @@ def score_final(
             _append({"event": "final_scoring_session", "unlock_utc": unlock_utc, "utc": _utc(), **context})
         try:
             record = _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, unlock_utc,
-                                      context, n_resamples)
+                                      context, n_resamples, images)
         except BaseException as exc:
             if locked:
                 _append({"event": "final_scoring_aborted", "reason": f"{type(exc).__name__}: {exc}"[:400],
@@ -436,7 +476,8 @@ def score_final(
     return record
 
 
-def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, unlock_utc, context, n_resamples) -> dict:
+def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, unlock_utc, context, n_resamples,
+                     images) -> dict:
     fit_x, fit_y, target_x = data["fit_x"], data["fit_y"], data["target_x"]
     clusters, basins, seasons, reference = data["clusters"], data["basins"], data["seasons"], data["reference"]
     labels, label_set, partition = data["labels"], context["label_set"], context["partition"]
@@ -479,7 +520,10 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
             _append({"event": "final_scoring_started", "utc": _utc(), **entry})
         status = "exception"
         try:
-            p, failure = evaluator.predict(Path(path), fit_x, fit_y, target_x, clusters, isolation=ISOLATION)
+            # A primary-image fit is requested exactly as before arms existed.
+            image = images[name]
+            extra = {} if image == config.SANDBOX_IMAGES["runner"] else {"runner_image": image}
+            p, failure = evaluator.predict(Path(path), fit_x, fit_y, target_x, clusters, isolation=ISOLATION, **extra)
             if failure is not None:
                 status = failure.status
                 failures[name] = {"status": failure.status, "detail": failure.detail,
@@ -513,6 +557,8 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
             handle,
             partition=np.array(partition), fit_variant=np.array(context["fit_variant"]),
             label_set=np.array(label_set), scored_utc=np.array(scored_utc), isolation=np.array(ISOLATION),
+            arm=np.array(context.get("arm", "primary")),
+            runner_images=np.array([f"{name}={tag}" for name, tag in sorted(images.items())], dtype=str),
             failed=np.array(sorted(failures), dtype=str),
             clusters=clusters, basins=basins, seasons=seasons, reference=reference,
             candidate_hashes=np.array([f"{name}={sha}" for name, sha in sorted(hashes.items())]),
@@ -563,6 +609,9 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
         "output": str(stem),
         "fit_rows": int(len(fit_y)),
         "isolation": ISOLATION,
+        "arm": context.get("arm", "primary"),
+        "runner_images": images,
+        "runner_image_ids": _image_ids(images),
         "candidates": {
             name: {"path": str(path), "code_hash": hashes[name], "baseline_reused": plan[name] == "reuse",
                    "identical_to_baseline": plan[name] == "baseline"}
@@ -725,6 +774,10 @@ def primary_estimand(
     for field in ("fit_variant", "label_set"):
         if str(val[field]) != str(lock[field]):
             raise ValueError(f"{field} differs: {val[field]} versus {lock[field]}")
+    # An output written before arms existed is a primary-arm output.
+    arms = [str(data["arm"]) if "arm" in data.files else "primary" for data in (val, lock)]
+    if arms[0] != arms[1]:
+        raise ValueError(f"arm differs: {arms[0]} versus {arms[1]}")
     for data, tag in ((val, "validation"), (lock, "locked")):
         recorded = str(data["isolation"]) if "isolation" in data.files else "unrecorded"
         if recorded != ISOLATION:
@@ -764,4 +817,4 @@ def primary_estimand(
                 part(val, name, val["basins"] == basin), part(lock, name, lock["basins"] == basin),
                 n_resamples=n_resamples)
     return {"threshold_kt": threshold_kt, "fit_variant": str(val["fit_variant"]),
-            "label_set": str(val["label_set"]), "estimand": out}
+            "label_set": str(val["label_set"]), "arm": arms[0], "estimand": out}

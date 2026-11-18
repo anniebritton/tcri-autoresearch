@@ -190,19 +190,23 @@ def cyclone_batches(groups: np.ndarray, seed: int = config.PREDICT_BATCH_SEED) -
 
 def _run_step(
     isolation: str, candidate_path: Path, step: list, produced: Path, workdir: Path,
-    timeout_seconds: int, memory_limit_mb: int,
+    timeout_seconds: int, memory_limit_mb: int, runner_image: str | None = None,
 ) -> tuple[str, str] | None:
     """Run one runner step, `["fit", bundle, model]` or `["predict", model, batch, output]`.
 
     Returns `(status, stderr)` on failure and None when `produced` was written.
+    `runner_image` is the container image tag (default: the primary runner image);
+    process isolation ignores it.
     """
     if isolation == "docker":
         from tcri import sandbox
 
         if step[0] == "fit":
-            outcome = sandbox.run_fit(candidate_path, step[1], step[2], timeout_seconds, memory_limit_mb)
+            outcome = sandbox.run_fit(candidate_path, step[1], step[2], timeout_seconds, memory_limit_mb,
+                                      image=runner_image)
         else:
-            outcome = sandbox.run_predict(candidate_path, step[1], step[2], step[3], timeout_seconds, memory_limit_mb)
+            outcome = sandbox.run_predict(candidate_path, step[1], step[2], step[3], timeout_seconds, memory_limit_mb,
+                                          image=runner_image)
         if outcome.timed_out:
             return "timeout", ""
         if outcome.returncode != 0 or not produced.exists():
@@ -332,8 +336,10 @@ class Evaluator:
     def __init__(
         self, allow_locked: bool = False, unlock_reason: str | None = None, null_replicate: int | None = None
     ) -> None:
-        if null_replicate is not None and not 0 <= null_replicate < nulls.NULL_REPLICATES:
-            raise ValueError(f"null replicate must be in 0..{nulls.NULL_REPLICATES - 1}")
+        if null_replicate is not None and not nulls.valid_replicate(null_replicate):
+            raise ValueError(f"null replicate must be in 0..{nulls.NULL_REPLICATES - 1}, or "
+                             f"{nulls.WIDE_MEMORY_NULL_REPLICATES.start}..{nulls.WIDE_MEMORY_NULL_REPLICATES.stop - 1} "
+                             "for the wide-memory arm")
         if allow_locked:
             if not unlock_reason:
                 raise ValueError("unlocking a locked partition requires a recorded reason")
@@ -569,6 +575,7 @@ class Evaluator:
         timeout_seconds: int = 600,
         memory_limit_mb: int = 4096,
         isolation: str = "process",
+        runner_image: str | None = None,
     ) -> CandidateResult:
         """Fit and score one candidate on validation behind the process or container boundary.
 
@@ -583,7 +590,7 @@ class Evaluator:
         started = time.time()
         predictions, failure = self._fit_and_predict(
             candidate_path, fit_x, fit_y, val_x, meta["physical_id"].to_numpy(),
-            timeout_seconds, memory_limit_mb, isolation,
+            timeout_seconds, memory_limit_mb, isolation, runner_image,
         )
         if failure is not None:
             failure.n_validation = len(val_y)
@@ -600,6 +607,7 @@ class Evaluator:
         timeout_seconds: int = 600,
         memory_limit_mb: int = 4096,
         isolation: str = "process",
+        runner_image: str | None = None,
     ) -> tuple[np.ndarray | None, CandidateResult | None]:
         """Fit a candidate on the given rows and return its probabilities on `target_x`.
 
@@ -611,7 +619,7 @@ class Evaluator:
         """
         started = time.time()
         predictions, failure = self._fit_and_predict(
-            candidate_path, fit_x, fit_y, target_x, groups, timeout_seconds, memory_limit_mb, isolation
+            candidate_path, fit_x, fit_y, target_x, groups, timeout_seconds, memory_limit_mb, isolation, runner_image
         )
         if failure is not None:
             return None, failure
@@ -624,6 +632,7 @@ class Evaluator:
     def _fit_and_predict(
         self, candidate_path: Path, fit_x: np.ndarray, fit_y: np.ndarray, target_x: np.ndarray,
         groups: np.ndarray, timeout_seconds: int, memory_limit_mb: int, isolation: str,
+        runner_image: str | None = None,
     ) -> tuple[np.ndarray | None, CandidateResult | None]:
         """Fit once, then predict cyclone-separated batches, each in a fresh process.
 
@@ -655,7 +664,7 @@ class Evaluator:
             np.savez(fit_dir / "data.npz", fit_x=fit_x, fit_y=fit_y, feature_names=names)
             model = work / "model.pkl"
             outcome = _run_step(isolation, candidate_path, ["fit", fit_dir / "data.npz", model],
-                                model, fit_dir, timeout_seconds, memory_limit_mb)
+                                model, fit_dir, timeout_seconds, memory_limit_mb, runner_image)
             if outcome is not None:
                 return None, failed(outcome[0], outcome[1], step="fit")
             model.chmod(0o400)
@@ -687,7 +696,7 @@ class Evaluator:
                     outcome = _run_step(
                         isolation, candidate_path,
                         ["predict", batch_model, batch_dir / "batch.npz", output],
-                        output, batch_dir, max(1, int(deadline - time.time())), memory_limit_mb,
+                        output, batch_dir, max(1, int(deadline - time.time())), memory_limit_mb, runner_image,
                     )
                     if outcome is not None:
                         problems.append(failed(outcome[0], outcome[1], step="predict"))

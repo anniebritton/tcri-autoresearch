@@ -400,3 +400,94 @@ A rejected candidate is logged as `rejected_static_check` and shown to the next 
 * Any locked-test or 2026 data, which are never mounted in any container the agent can reach.
 * The repository, the `tcri` package, the evaluator code, or this document.
 * Earlier sessions' transcripts or files, beyond the rendered history.
+
+## The Wide-Memory Arm
+
+The wide-memory arm is an exploratory arm declared on 18 November 2026, after the protocol freeze, and is not part of
+the preregistered analysis
+([`decision-log.md`](decision-log.md#2026-11-18-exploratory-wide-memory-arm)).
+A session of this arm (`tcri agent-loop --arm wide-memory`) receives every input described above, with two
+differences: more model libraries, and a history that lists every prior attempt.
+The instruction, the starting file, the feature list, the smoke test, the session settings, and every static-check
+rule are those of the primary arm.
+
+### Libraries In The Wide-Memory Arm
+
+In the task text, the sentences that name the installed libraries are replaced by the sentences below; every other
+sentence is the primary task text's, so the arm's task text has its own `contract_sha256`.
+
+```markdown
+You may
+use numpy, pandas, scipy, scikit-learn, statsmodels, lightgbm, xgboost, and catboost,
+which are installed and run on the CPU. No other modeling library is installed and
+nothing can be installed. The file may not read or write files, use the network, or
+execute code dynamically.
+```
+
+The arm's agent and runner images (`tcri-agent-wide:chunk1` and `tcri-runner-wide:chunk1`) are the primary images
+with LightGBM 4.7.0, XGBoost 3.4.1 (the CPU-only `xgboost-cpu` distribution), CatBoost 1.2.10, statsmodels 0.15.0,
+their dependencies, and the OpenMP runtime `libgomp1` added.
+They are built by `tcri sandbox-build --arm wide-memory` from `sandbox/Dockerfile.wide` on top of the primary images,
+which that command does not rebuild or retag; the versions and hashes are in `sandbox/requirements-wide.txt`,
+exported from the `wide-arm` group of `uv.lock`, and the numpy, pandas, scipy, and scikit-learn versions are the
+primary images' versions.
+`OMP_NUM_THREADS` is set to each container's CPU quota (4 in the runner, 2 in the agent), so a refit uses the same
+thread count whatever number of CPUs the Docker virtual machine reports.
+The runner's CPU, memory, and time limits are the primary arm's.
+No deep-learning framework is offered.
+
+### History In The Wide-Memory Arm
+
+The history is rendered by `agent_loop.render_full_history`, a deterministic function of the append-only run log.
+Every prior attempt gets one entry, in index order, giving the released score phrased as in the primary history and
+the one-sentence rationale.
+A failed attempt also gives its status, and a candidate that raised an exception gives the exception's type only
+when the type is a Python built-in exception or one of a fixed set of library errors
+(`agent_loop.LIBRARY_EXCEPTIONS`); the error message and the rest of the error output are never shown.
+Only the current Ladder best shows its code.
+An audit-failed attempt renders exactly as in the primary history.
+
+With placeholder values, the history reads:
+
+````text
+Prior attempts:
+
+Every prior attempt is listed, oldest first. Only the current best attempt's code is shown.
+
+--- attempt 0 (validation Brier: 0.111111, a significant improvement and the new best) ---
+rationale: <one sentence from RATIONALE.txt>
+
+--- attempt 1 (validation Brier: 0.111111, the unchanged best; this attempt did not improve on it significantly) ---
+rationale: <one sentence>
+
+--- attempt 2 (validation Brier: failed) ---
+rationale: <one sentence>
+status: error
+exception: ValueError
+
+--- attempt 3 (validation Brier: failed) ---
+rationale: <one sentence>
+status: timeout
+
+--- attempt 4 (validation Brier: 0.111111, a significant improvement and the new best) ---
+rationale: <one sentence>
+current best code:
+```python
+<candidate file>
+```
+
+--- attempt 5 ---
+status: audit_failed
+
+
+Propose the next revision.
+````
+
+The first iteration's history is the primary arm's.
+An error whose type is not in the fixed set, and a session that ends in `agent_error`, show the status alone.
+
+* **Why the message is withheld.** A candidate writes its own error text and can place data values in it, or in the
+  name of an exception class it defines, so only names from a fixed list reach the next session.
+* **What this does not cover.** A candidate can still choose which listed exception to raise, or which failure
+  status to cause, as it can in the primary arm, so each failed attempt can carry a few bits that the Ladder does
+  not govern.

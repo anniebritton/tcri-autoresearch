@@ -1,0 +1,43 @@
+# Images for the exploratory wide-memory arm (docs/decision-log.md, 2026-11-18).
+#
+#   runner  the primary runner image plus LightGBM, XGBoost, CatBoost, and statsmodels.
+#   agent   the primary agent image plus the same libraries, so the smoke test runs them.
+#
+# Each stage starts from the primary image of the same role, passed as BASE_IMAGE by
+# `tcri sandbox-build --arm wide-memory`, so everything else about the image (users,
+# entry point, hook files, hash seed) is the primary image's, and the primary images
+# themselves are not changed. Library versions and hashes are exported from uv.lock's
+# `wide-arm` group into requirements-wide.txt, never re-resolved here; the primary pins
+# (numpy, pandas, scipy, scikit-learn) are repeated there unchanged.
+#
+# LightGBM loads the system OpenMP runtime, libgomp1, pinned to its Debian bookworm version.
+# OMP_NUM_THREADS equals the container's CPU quota (config.RUNNER_CPUS, config.AGENT_CPUS),
+# so LightGBM and XGBoost use the same thread count, and a refit sums in the same order,
+# whatever the number of CPUs the Docker VM reports. MPLCONFIGDIR points matplotlib, which
+# CatBoost imports, at the writable tmpfs.
+
+ARG BASE_IMAGE
+
+FROM ${BASE_IMAGE} AS runner
+USER root
+COPY requirements-wide.txt /tmp/requirements-wide.txt
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libgomp1=12.2.0-14+deb12u1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir --require-hashes -r /tmp/requirements-wide.txt \
+    && rm /tmp/requirements-wide.txt
+USER agent
+ENV OMP_NUM_THREADS=4 \
+    MPLCONFIGDIR=/tmp/matplotlib
+
+FROM ${BASE_IMAGE} AS agent
+USER root
+COPY requirements-wide.txt /tmp/requirements-wide.txt
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libgomp1=12.2.0-14+deb12u1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir --require-hashes -r /tmp/requirements-wide.txt \
+    && rm /tmp/requirements-wide.txt
+USER agent
+ENV OMP_NUM_THREADS=2 \
+    MPLCONFIGDIR=/tmp/matplotlib

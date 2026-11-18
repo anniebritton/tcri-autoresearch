@@ -20,6 +20,12 @@ dev = ["pytest>=8.3"]
 # `uv export --no-default-groups` (sandbox/requirements.txt) leaves the candidate and
 # agent images unchanged.
 evaluator = ["shapely>=2.0", "pyshp>=2.3"]
+# Model libraries of the exploratory wide-memory arm (docs/decision-log.md, 2026-11-18),
+# for its images only. Not a default group, so the host environment and
+# sandbox/requirements.txt are unchanged; sandbox/requirements-wide.txt is
+# `uv export --no-default-groups --group wide-arm --no-emit-project --format requirements-txt --frozen`.
+# `xgboost-cpu` is XGBoost without the CUDA libraries; it installs the `xgboost` module.
+wide-arm = ["lightgbm==4.7.0", "xgboost-cpu==3.4.1", "catboost==1.2.10", "statsmodels==0.15.0"]
 
 [tool.uv]
 default-groups = ["dev", "evaluator"]

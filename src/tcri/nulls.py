@@ -56,6 +56,14 @@ from tcri import config
 
 NULL_SEED = 20261016
 NULL_REPLICATES = 20
+# Null-label replicates of the exploratory wide-memory arm (docs/decision-log.md,
+# 2026-11-18): indices 100-104, drawn by the unchanged generator, so their seeds
+# differ from those of the primary replicates 0-19 and no primary replicate is reused.
+WIDE_MEMORY_NULL_REPLICATES = range(100, 105)
+
+
+def valid_replicate(replicate: int) -> bool:
+    return 0 <= replicate < NULL_REPLICATES or replicate in WIDE_MEMORY_NULL_REPLICATES
 
 
 def cyclone_table(cases: pd.DataFrame) -> pd.DataFrame:

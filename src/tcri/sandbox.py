@@ -41,25 +41,45 @@ def _docker(*args: str, check: bool = True, timeout: int | None = None) -> subpr
     return completed
 
 
-def build_images() -> dict[str, str]:
-    """Build all three images and return their image ids, for the run record."""
+# The wide-memory arm's images are the primary agent and runner images with more model
+# libraries installed (sandbox/Dockerfile.wide), built from the primary images' tags.
+WIDE_DOCKERFILE = "Dockerfile.wide"
+WIDE_REQUIREMENTS = "requirements-wide.txt"
+
+
+def build_images(arm: str = "primary") -> dict[str, str]:
+    """Build one arm's images and return their image ids, for the run record.
+
+    `primary` builds all three images from `sandbox/Dockerfile`. `wide-memory` builds
+    only its runner and agent images, on top of the primary images as they are tagged
+    now, and never rebuilds or retags a primary image; the egress image is shared.
+    """
     with tempfile.TemporaryDirectory(prefix="tcri-build-") as context:
         context_dir = Path(context)
         for source in config.SANDBOX_DIR.iterdir():
             if source.is_file():
                 shutil.copy2(source, context_dir / source.name)
         shutil.copy2(Path(__file__).with_name("candidate_runner.py"), context_dir / "candidate_runner.py")
-        for target, tag in config.SANDBOX_IMAGES.items():
-            _docker("build", "--quiet", "--target", target, "--tag", tag, str(context_dir), timeout=1800)
-    return image_ids()
+        if arm == "primary":
+            for target, tag in config.SANDBOX_IMAGES.items():
+                _docker("build", "--quiet", "--target", target, "--tag", tag, str(context_dir), timeout=1800)
+        elif arm == "wide-memory":
+            image_ids()  # refuses when a primary image is missing
+            for target in ("runner", "agent"):
+                _docker("build", "--quiet", "--file", str(context_dir / WIDE_DOCKERFILE), "--target", target,
+                        "--build-arg", f"BASE_IMAGE={config.SANDBOX_IMAGES[target]}",
+                        "--tag", config.ARM_SANDBOX_IMAGES[arm][target], str(context_dir), timeout=1800)
+        else:
+            raise ValueError(f"unknown arm {arm!r}")
+    return image_ids(arm)
 
 
-def image_ids() -> dict[str, str]:
+def image_ids(arm: str = "primary") -> dict[str, str]:
     ids = {}
-    for target, tag in config.SANDBOX_IMAGES.items():
+    for target, tag in config.ARM_SANDBOX_IMAGES[arm].items():
         completed = _docker("image", "inspect", "--format", "{{.Id}}", tag, check=False)
         if completed.returncode != 0:
-            raise SandboxError(f"image {tag} is not built; run `tcri sandbox-build`")
+            raise SandboxError(f"image {tag} is not built; run {build_hint(arm)}")
         ids[target] = completed.stdout.strip()
     return ids
 
@@ -70,20 +90,24 @@ def _image_holds(image: str, inside: str, source: Path) -> bool:
     return completed.returncode == 0 and completed.stdout == source.read_text()
 
 
-def runner_is_current() -> bool:
-    """Whether the runner image holds this checkout's `candidate_runner.py`, byte for byte."""
-    return _image_holds(config.SANDBOX_IMAGES["runner"], "/opt/runner/candidate_runner.py",
+def runner_is_current(arm: str = "primary") -> bool:
+    """Whether the arm's runner image holds this checkout's `candidate_runner.py`, byte for byte."""
+    return _image_holds(config.ARM_SANDBOX_IMAGES[arm]["runner"], "/opt/runner/candidate_runner.py",
                         Path(__file__).with_name("candidate_runner.py"))
 
 
-def require_current_runner() -> None:
+def build_hint(arm: str) -> str:
+    return "`tcri sandbox-build`" if arm == "primary" else f"`tcri sandbox-build --arm {arm}`"
+
+
+def require_current_runner(arm: str = "primary") -> None:
     """Refuse to score in a runner image built from an older runner.
 
     A stale image fails every candidate, which in the agent loop wastes a run and on a
     locked partition would consume each candidate's one scoring.
     """
-    if not runner_is_current():
-        raise SandboxError("the runner image does not hold this checkout's candidate_runner.py; run `tcri sandbox-build`")
+    if not runner_is_current(arm):
+        raise SandboxError(f"the runner image does not hold this checkout's candidate_runner.py; run {build_hint(arm)}")
 
 
 # Files the agent image must hold byte for byte; a stale image would run sessions
@@ -94,11 +118,11 @@ AGENT_IMAGE_FILES = {
 }
 
 
-def require_current_agent() -> None:
+def require_current_agent(arm: str = "primary") -> None:
     """Refuse to start agent sessions in an image built from older hook files."""
     for inside, source in AGENT_IMAGE_FILES.items():
-        if not _image_holds(config.SANDBOX_IMAGES["agent"], inside, source):
-            raise SandboxError(f"the agent image does not hold this checkout's {source.name}; run `tcri sandbox-build`")
+        if not _image_holds(config.ARM_SANDBOX_IMAGES[arm]["agent"], inside, source):
+            raise SandboxError(f"the agent image does not hold this checkout's {source.name}; run {build_hint(arm)}")
 
 
 def ensure_egress() -> None:
@@ -177,7 +201,8 @@ MODEL_MAX_BYTES = 1024 * 1024 * 1024
 
 
 def run_fit(
-    candidate_path: Path, bundle_path: Path, model_path: Path, timeout_seconds: int, memory_limit_mb: int
+    candidate_path: Path, bundle_path: Path, model_path: Path, timeout_seconds: int, memory_limit_mb: int,
+    image: str | None = None,
 ) -> RunnerOutcome:
     """Fit one candidate in the runner container and return its pickled model.
 
@@ -187,13 +212,13 @@ def run_fit(
     """
     return _run_runner(
         "fit", candidate_path, {"data.npz": bundle_path}, ["/io/data.npz", "/io/model.pkl"],
-        ("model.pkl", model_path, MODEL_MAX_BYTES), timeout_seconds, memory_limit_mb,
+        ("model.pkl", model_path, MODEL_MAX_BYTES), timeout_seconds, memory_limit_mb, image,
     )
 
 
 def run_predict(
     candidate_path: Path, model_path: Path, bundle_path: Path, output_path: Path,
-    timeout_seconds: int, memory_limit_mb: int,
+    timeout_seconds: int, memory_limit_mb: int, image: str | None = None,
 ) -> RunnerOutcome:
     """Predict one batch in a fresh runner container.
 
@@ -205,15 +230,18 @@ def run_predict(
         "predict", candidate_path, {"model.pkl": model_path, "batch.npz": bundle_path},
         ["/io/model.pkl", "/io/batch.npz", "/io/predictions.npy"],
         # One float64 per row plus the .npy header; anything larger is not a prediction array.
-        ("predictions.npy", output_path, 64 * 1024 * 1024), timeout_seconds, memory_limit_mb,
+        ("predictions.npy", output_path, 64 * 1024 * 1024), timeout_seconds, memory_limit_mb, image,
     )
 
 
 def _run_runner(
     mode: str, candidate_path: Path, inputs: dict[str, Path], args: list[str],
-    returned: tuple[str, Path, int], timeout_seconds: int, memory_limit_mb: int,
+    returned: tuple[str, Path, int], timeout_seconds: int, memory_limit_mb: int, image: str | None = None,
 ) -> RunnerOutcome:
-    """Run one runner step in its own container with no network and one private mount."""
+    """Run one runner step in its own container with no network and one private mount.
+
+    `image` is the runner image tag; the default is the primary arm's.
+    """
     io_dir = new_scratch(mode)
     name = f"tcri-runner-{io_dir.name}"
     try:
@@ -230,7 +258,7 @@ def _run_runner(
             "--cpus", config.RUNNER_CPUS, "--pids-limit", "512",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--volume", f"{io_dir}:/io:rw",
-            config.SANDBOX_IMAGES["runner"],
+            image or config.SANDBOX_IMAGES["runner"],
             mode, "/io/candidate.py", *args, str(memory_limit_mb),
         ]
         try:
@@ -269,7 +297,7 @@ AGENT_SETTINGS = "/opt/tcri/agent-settings.json"  # inside the agent image
 
 
 def run_agent_session(
-    scratch: Path, instruction: str, model: str, token: str, timeout_seconds: int
+    scratch: Path, instruction: str, model: str, token: str, timeout_seconds: int, image: str | None = None
 ) -> AgentSession:
     """Run one fresh headless session against `scratch`, mounted as /work.
 
@@ -297,7 +325,7 @@ def run_agent_session(
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
         "--volume", f"{scratch}:/work:rw",
         "--env", f"HTTPS_PROXY={proxy}", "--env", f"HTTP_PROXY={proxy}",
-        config.SANDBOX_IMAGES["agent"],
+        image or config.SANDBOX_IMAGES["agent"],
         "--print", instruction,
         "--model", model,
         "--output-format", "stream-json", "--verbose",
@@ -366,18 +394,27 @@ def vm_ptrace_scope() -> str:
     return completed.stdout.strip() or "unknown"
 
 
-def describe() -> dict:
-    """Image ids and egress policy, for the run manifest."""
-    return {
+def describe(arm: str = "primary") -> dict:
+    """Image ids and egress policy, for the run manifest.
+
+    A primary run's description is the same as before other arms existed. Another
+    arm's adds the primary images its own were built on and its build files' hashes.
+    """
+    description = {
         "vm_ptrace_scope": vm_ptrace_scope(),
         "agent_tools": list(AGENT_TOOLS),
-        "images": image_ids(),
-        "tags": dict(config.SANDBOX_IMAGES),
+        "images": image_ids(arm),
+        "tags": dict(config.ARM_SANDBOX_IMAGES[arm]),
         "egress_allowlist": (config.SANDBOX_DIR / "egress-allowlist.txt").read_text().split(),
         "network": config.SANDBOX_NETWORK,
         "dockerfile_sha256": sha256_file(config.SANDBOX_DIR / "Dockerfile"),
         "requirements_sha256": sha256_file(config.SANDBOX_DIR / "requirements.txt"),
     }
+    if arm != "primary":
+        description["base_images"] = image_ids()
+        description["wide_dockerfile_sha256"] = sha256_file(config.SANDBOX_DIR / WIDE_DOCKERFILE)
+        description["wide_requirements_sha256"] = sha256_file(config.SANDBOX_DIR / WIDE_REQUIREMENTS)
+    return description
 
 
 def dumps(obj: dict) -> str:

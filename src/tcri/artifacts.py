@@ -32,6 +32,9 @@ ESTIMATOR_MODULES = frozenset({
     "kernel_ridge", "linear_model", "naive_bayes", "neighbors", "neural_network", "semi_supervised", "svm", "tree",
 })
 
+# Model libraries importable only in the wide-memory arm's images.
+WIDE_MEMORY_LIBRARIES = ("catboost", "lightgbm", "statsmodels", "xgboost")
+
 
 def _imports(tree: ast.Module) -> dict[str, str]:
     """Map each name an import binds to the dotted path it stands for."""
@@ -129,6 +132,9 @@ def static_measures(source: str) -> dict:
         "model_classes": classes,
         "model_family": "+".join(classes) if classes else "no scikit-learn model class",
         "uses_scipy_optimize": any(p.startswith("scipy.optimize") for p in library_references(tree, "scipy")),
+        # The wide-memory arm's added libraries the source refers to; their classes are
+        # not in `model_family`, which names scikit-learn classes only.
+        "wide_memory_libraries": [root for root in WIDE_MEMORY_LIBRARIES if library_references(tree, root)],
         "lines_of_code": lines_of_code(source, tree),
         "numeric_literals": len(literals),
         "distinct_numeric_literals": len({repr(v) for v in literals}),
@@ -136,7 +142,8 @@ def static_measures(source: str) -> dict:
 
 
 def predictors_used(evaluator, candidate_path: Path, isolation: str = "docker",
-                    n_rows: int = config.ARTIFACT_SAMPLE_ROWS, seed: int = config.ARTIFACT_SEED) -> dict:
+                    n_rows: int = config.ARTIFACT_SAMPLE_ROWS, seed: int = config.ARTIFACT_SEED,
+                    runner_image: str | None = None) -> dict:
     """How many predictors the fitted candidate's predictions depend on.
 
     The candidate is fitted on the full fitting partition, as in scoring. A fixed
@@ -175,7 +182,8 @@ def predictors_used(evaluator, candidate_path: Path, isolation: str = "docker",
     target = np.vstack(blocks)
     # Group = sample row: `cyclone_batches` then puts one version of each row in each batch.
     groups = np.tile(np.arange(n), p + 2)
-    predictions, failure = evaluator.predict(candidate_path, fit_x, fit_y, target, groups, isolation=isolation)
+    predictions, failure = evaluator.predict(candidate_path, fit_x, fit_y, target, groups, isolation=isolation,
+                                             runner_image=runner_image)
     if failure is not None:
         return {"status": failure.status, "detail": failure.detail}
     copies = predictions.reshape(p + 2, n)
@@ -208,7 +216,17 @@ def null_replicate_of(workdir: Path) -> int | None:
     return values.pop()
 
 
-def run_measures(workdir: Path, evaluator=None, every_iteration: bool = False, isolation: str = "docker") -> dict:
+def arm_of(workdir: Path) -> str:
+    """The run's arm, from every attempt record and the manifest, which must agree."""
+    values = {a.arm or "primary" for a in read_attempts(workdir)}
+    values |= {m.get("arm") or "primary" for m in read_jsonl(Path(workdir) / "manifests.jsonl")}
+    if len(values) != 1:
+        raise ValueError(f"attempt records and manifests disagree on the arm: {sorted(values)}")
+    return values.pop()
+
+
+def run_measures(workdir: Path, evaluator=None, every_iteration: bool = False, isolation: str = "docker",
+                 runner_image: str | None = None) -> dict:
     """Static measures for every kept candidate of one agent run; the predictor count
     for the selected candidate, or for every scored candidate with `every_iteration`.
 
@@ -227,7 +245,8 @@ def run_measures(workdir: Path, evaluator=None, every_iteration: bool = False, i
                **static_measures(codes[attempt.index])}
         wanted = attempt.status == "ok" and (every_iteration or (selected and attempt.index == selected.index))
         if evaluator is not None and wanted:
-            row["predictors"] = predictors_used(evaluator, workdir / f"candidate_{attempt.index:04d}.py", isolation)
+            row["predictors"] = predictors_used(evaluator, workdir / f"candidate_{attempt.index:04d}.py", isolation,
+                                                runner_image=runner_image)
         rows.append(row)
     return {
         "workdir": str(workdir),
