@@ -106,10 +106,14 @@ def test_the_history_is_a_pure_function_of_the_log():
     [
         ("Traceback\n  File x\nValueError: data 0.12", "ValueError"),
         ("KeyError", "KeyError"),
-        ("numpy.linalg.LinAlgError: Singular matrix", "numpy.linalg.LinAlgError"),
-        ("lightgbm.basic.LightGBMError: bad", "lightgbm.basic.LightGBMError"),
+        ("ModuleNotFoundError: No module named 'x'", "ModuleNotFoundError"),
+        ("numpy.linalg.LinAlgError: Singular matrix", None),
+        ("lightgbm.basic.LightGBMError: bad", None),
+        ("OverflowError: x", None),
         ("tcri_candidate.Leak42Error: x", None),
         ("Leak42Error: x", None),
+        ("ValueError: first line\nsecond line of the message", None),
+        ("  ValueError: indented", None),
         ("ValueError: x\nrunner container was killed (exit 137); the memory limit is the likely cause", None),
         ("", None),
         ("   \n", None),
@@ -211,6 +215,17 @@ def test_a_resume_refuses_to_switch_arms():
         agent_loop.check_resume_manifest({**old_primary, "arm": WIDE}, {**old_primary, "arm": "primary"})
 
 
+def test_a_resume_of_the_arm_keeps_its_budget_and_patience():
+    first = {"backend": "stub", "null_replicate": None, "arm": WIDE, "iterations_requested": 50, "patience": 10}
+    agent_loop.check_resume_manifest(first, dict(first))
+    for key, value in (("iterations_requested", 40), ("patience", 20)):
+        with pytest.raises(RuntimeError, match=key):
+            agent_loop.check_resume_manifest(first, {**first, key: value})
+    # The primary arm's resume rules are as they were before arms existed.
+    primary = {**first, "arm": "primary"}
+    agent_loop.check_resume_manifest(primary, {**primary, "iterations_requested": 150})
+
+
 class _Evaluator:
     """Scores a candidate by its text alone and records the runner image it was asked for."""
 
@@ -263,6 +278,10 @@ def test_the_arm_defaults_to_its_declared_stopping_rule():
     assert cli.agent_loop_settings(_agent_args(arm=WIDE, iterations=2)) == (2, 10)
     with pytest.raises(SystemExit, match="at most 50"):
         cli.agent_loop_settings(_agent_args(arm=WIDE, iterations=51))
+    assert cli.agent_loop_settings(_agent_args(arm=WIDE, patience=10)) == (50, 10)
+    for patience in (0, 9, 50):
+        with pytest.raises(SystemExit, match="patience"):
+            cli.agent_loop_settings(_agent_args(arm=WIDE, patience=patience))
 
 
 def test_each_arm_uses_only_its_own_null_replicates():
@@ -327,6 +346,64 @@ def test_final_scoring_fits_arm_candidates_in_the_arm_image_and_the_baseline_in_
         final_scoring.runner_images(candidates, "other")
 
 
+def test_score_final_refuses_a_mismatched_arm_before_any_unlock(tmp_path, monkeypatch):
+    """A forgotten --arm would fail in the primary runner and consume a locked scoring."""
+    wide = tmp_path / "wide_run1.py"
+    wide.write_text("import lightgbm as lgb\n\n\ndef fit(x, y, n):\n    return lgb.LGBMClassifier().fit(x, y)\n")
+    plain = tmp_path / "plain.py"
+    plain.write_text("def fit(x, y, n):\n    return 0.1\n")
+    monkeypatch.setenv(config.UNLOCK_ENV_VAR, "test: must not be reached")
+
+    class NeverBuilt:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("the evaluator, and so the unlock, was reached")
+
+    monkeypatch.setattr(cli, "Evaluator", NeverBuilt)
+    cases = [("primary", f"wide_run1={wide}", None, "only the wide-memory runner"),
+             (WIDE, f"plain={plain}", 3, "does not belong"),
+             ("primary", f"plain={plain}", 100, "does not belong")]
+    for arm, candidate, null, message in cases:
+        args = argparse.Namespace(
+            baseline=str(config.REPO_ROOT / "candidates" / "baseline.py"), candidate=[candidate],
+            partition="locked_test", fit_variant="full", unlock_reason="test", out_dir=str(tmp_path / "out"),
+            null_replicate=null, arm=arm)
+        with pytest.raises(ValueError, match=message):
+            cli.cmd_score_final(args)
+    assert not config.UNLOCK_AUDIT_PATH.exists()
+    assert not final_scoring.ledger_path().exists()
+    final_scoring.check_arm({"baseline": plain, "wide_run1": wide}, WIDE, 100)
+
+
+def test_the_arm_static_check_rejects_model_file_routes(tmp_path):
+    from tcri import evaluator as ev
+
+    cases = ["def f(m):\n    m.save_model('m')\n", "def f(m):\n    return m.booster_.dump_model()\n",
+             "from lightgbm import Booster\n\n\ndef f():\n    return Booster(model_file='m')\n",
+             "def f(c):\n    return c(train_dir='t')\n", "from xgboost import load_model\n"]
+    for source in cases:
+        path = tmp_path / "candidate.py"
+        path.write_text(source)
+        assert ev.static_check(path, WIDE) is not None, source
+        assert ev.static_check(path) is None, source  # the primary rules are unchanged
+
+
+def test_an_arm_image_built_on_an_old_primary_image_is_refused(monkeypatch):
+    monkeypatch.setattr(sandbox, "image_ids", lambda arm="primary": {"runner": "sha256:new", "agent": "sha256:new"})
+    monkeypatch.setattr(sandbox, "base_image_id", lambda tag: "sha256:old")
+    with pytest.raises(sandbox.SandboxError, match="current primary runner"):
+        sandbox.require_current_base(WIDE, "runner")
+    sandbox.require_current_base("primary", "runner")
+    monkeypatch.setattr(sandbox, "base_image_id", lambda tag: "sha256:new")
+    sandbox.require_current_base(WIDE, "agent")
+
+
+def test_the_arm_thread_counts_come_from_the_cpu_quotas():
+    dockerfile = (config.SANDBOX_DIR / "Dockerfile.wide").read_text()
+    assert "ENV OMP_NUM_THREADS=${OMP_THREADS}" in dockerfile
+    assert "OMP_THREADS={threads[target]}" in Path(sandbox.__file__).read_text()
+    assert int(config.RUNNER_CPUS) >= 1 and int(config.AGENT_CPUS) >= 1
+
+
 # ---------------------------------------------------------------- containers
 
 WIDE_CANDIDATE = '''import numpy as np
@@ -377,3 +454,32 @@ def test_the_wide_runner_fits_and_predicts_with_every_added_library(tmp_path):
     # The primary runner cannot import the added libraries, so the arms stay separate.
     primary = sandbox.run_fit(candidate, tmp_path / "data.npz", tmp_path / "m2.pkl", 600, 4096)
     assert primary.returncode != 0 and "ModuleNotFoundError" in primary.stderr
+
+
+@pytest.mark.skipif(not DOCKER_TESTS, reason="set TCRI_DOCKER_TESTS=1 to run container tests")
+def test_real_runner_tracebacks_parse_to_a_listed_type_or_nothing(tmp_path):
+    """The history reads the tail the loop logs (`stderr_tail[-400:]`) from real runner failures."""
+    image = config.ARM_SANDBOX_IMAGES[WIDE]["runner"]
+    for name in ("RUNNER_CPUS", "AGENT_CPUS"):
+        target = "runner" if name == "RUNNER_CPUS" else "agent"
+        threads = subprocess.run(["docker", "run", "--rm", "--entrypoint", "printenv",
+                                  config.ARM_SANDBOX_IMAGES[WIDE][target], "OMP_NUM_THREADS"],
+                                 capture_output=True, text=True).stdout.strip()
+        assert threads == getattr(config, name)
+    rng = np.random.default_rng(0)
+    np.savez(tmp_path / "data.npz", fit_x=rng.normal(size=(200, 3)), fit_y=(rng.random(200) < 0.2).astype(float),
+             feature_names=np.array(["a", "b", "c"], dtype=object))
+    bodies = {
+        "ValueError": "def fit(x, y, n):\n    raise ValueError(f'secret {x[0, 0]}')\n",
+        None: "import lightgbm as lgb\n\n\ndef fit(x, y, n):\n    return lgb.train({'num_leaves': 1}, lgb.Dataset(x, y))\n",
+        "KeyError": "def fit(x, y, n):\n    return {}[float(x[0, 0])]\n",
+    }
+    for expected, body in bodies.items():
+        candidate = tmp_path / "candidate.py"
+        candidate.write_text(body + "\n\ndef predict(m, x, n):\n    return x[:, 0]\n")
+        outcome = sandbox.run_fit(candidate, tmp_path / "data.npz", tmp_path / "m.pkl", 300, 4096, image=image)
+        assert outcome.returncode != 0
+        tail = outcome.stderr[-2000:][-400:]
+        assert exception_type(tail) == expected, tail
+        if expected is None:
+            assert "LightGBMError" in tail

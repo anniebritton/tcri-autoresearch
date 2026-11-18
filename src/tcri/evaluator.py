@@ -94,12 +94,25 @@ FORBIDDEN_ATTRIBUTES = frozenset(
 )
 
 
-def _forbidden_attribute(name: str) -> bool:
+# The wide-memory arm's added libraries read and write model files through their own
+# methods and keyword arguments; these are rejected for that arm's candidates as well.
+# A data file passed by name (`lgb.Dataset("x.bin")`, `xgb.DMatrix("x")`) is not caught,
+# and CatBoost writes its training log to `catboost_info` in the working directory by
+# default. Under docker isolation neither reaches anything: every step's /io mount is
+# fresh and the root filesystem is read-only. Under process isolation, a development
+# tool, the working directory is a temporary directory on the host.
+WIDE_MEMORY_FORBIDDEN_ATTRIBUTES = frozenset({"dump_model", "load_model", "save_binary", "save_model"})
+WIDE_MEMORY_FORBIDDEN_KEYWORDS = frozenset({"model_file", "train_dir"})
+
+
+def _forbidden_attribute(name: str, arm: str = "primary") -> bool:
     # `write_text`, `write_bytes`, and every other `write_*` method writes a file.
+    if arm == "wide-memory" and name in WIDE_MEMORY_FORBIDDEN_ATTRIBUTES:
+        return True
     return name in FORBIDDEN_ATTRIBUTES or name.startswith("write_")
 
 
-def static_check(candidate_path: Path) -> str | None:
+def static_check(candidate_path: Path, arm: str = "primary") -> str | None:
     """Reject a candidate that reaches outside its arrays, before executing it.
 
     This is a cheap, deterministic gate, not a sandbox. It parses the candidate and
@@ -108,6 +121,8 @@ def static_check(candidate_path: Path) -> str | None:
     load`), dynamic execution, `global` and `nonlocal`, and literal path separators. A
     determined candidate can defeat it; an ordinary one that wanders toward the answer
     key cannot. The runner container is the control that does not depend on it.
+    The wide-memory arm adds the rules in `WIDE_MEMORY_FORBIDDEN_ATTRIBUTES` and
+    `WIDE_MEMORY_FORBIDDEN_KEYWORDS`.
 
     Returns a reason string when the candidate is rejected, or None when it passes.
     """
@@ -139,12 +154,14 @@ def static_check(candidate_path: Path) -> str | None:
             if root in FORBIDDEN_IMPORTS:
                 return f"forbidden import from: {node.module}"
             for alias in node.names:
-                if alias.name in FORBIDDEN_NAMES or _forbidden_attribute(alias.name):
+                if alias.name in FORBIDDEN_NAMES or _forbidden_attribute(alias.name, arm):
                     return f"forbidden import: {alias.name} from {node.module}"
         elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
             return f"forbidden name: {node.id}"
-        elif isinstance(node, ast.Attribute) and _forbidden_attribute(node.attr):
+        elif isinstance(node, ast.Attribute) and _forbidden_attribute(node.attr, arm):
             return f"forbidden attribute access: .{node.attr}"
+        elif arm == "wide-memory" and isinstance(node, ast.keyword) and node.arg in WIDE_MEMORY_FORBIDDEN_KEYWORDS:
+            return f"forbidden keyword argument: {node.arg}"
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
             if "/" in node.value or "\\" in node.value:
                 return f"string literal contains a path separator: {node.value[:60]!r}"
@@ -641,7 +658,10 @@ class Evaluator:
         """
         if isolation not in ("process", "docker"):
             raise ValueError(f"unknown isolation {isolation!r}")
-        rejection = static_check(candidate_path)
+        # The runner image identifies the arm: a candidate fitted in the wide-memory
+        # runner is checked against that arm's added rules.
+        arm = "wide-memory" if runner_image == config.ARM_SANDBOX_IMAGES["wide-memory"]["runner"] else "primary"
+        rejection = static_check(candidate_path, arm) if arm != "primary" else static_check(candidate_path)
         if rejection is not None:
             return None, CandidateResult(
                 status="rejected_static_check", score=None, wall_seconds=0.0, detail={"reason": rejection}

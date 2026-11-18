@@ -124,6 +124,13 @@ def _clause(opening: str) -> set[str]:
     return set(re.findall(r"`([^`]+)`", paragraph[paragraph.index(opening):]))
 
 
+def test_wide_memory_task_text_lists_the_arm_static_check_rules():
+    from tcri import evaluator
+
+    listed = set(re.findall(r"`([^`]+)`", headless.WIDE_MEMORY_LIBRARIES))
+    assert listed == evaluator.WIDE_MEMORY_FORBIDDEN_ATTRIBUTES | evaluator.WIDE_MEMORY_FORBIDDEN_KEYWORDS
+
+
 def test_task_text_lists_each_static_check_rule_in_its_own_clause():
     """A candidate is never rejected for a rule the agent was not told."""
     from tcri import evaluator

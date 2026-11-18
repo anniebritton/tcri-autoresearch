@@ -97,7 +97,7 @@ from pathlib import Path
 
 import numpy as np
 
-from tcri import analysis, config, shipsrii
+from tcri import analysis, config, nulls, shipsrii
 from tcri.evaluator import Evaluator, LockedPartitionError
 from tcri.provenance import read_jsonl
 
@@ -386,6 +386,28 @@ def _image_ids(images: dict[str, str]) -> dict[str, str | None]:
     return ids
 
 
+def check_arm(candidates: dict[str, Path], arm: str, null_replicate: int | None = None) -> None:
+    """Refuse a session whose arm does not match its candidates or its null replicate.
+
+    Reads source and arguments only, so it runs before any unlock. A primary session
+    refuses a candidate that refers to a library only the wide-memory runner holds:
+    fitted in the primary runner it would fail, and on a locked partition that failure
+    would consume its one scoring. Each arm scores only its own null replicates.
+    """
+    from tcri import artifacts
+
+    if arm not in config.ARMS:
+        raise ValueError(f"unknown arm {arm!r}")
+    if null_replicate is not None and (arm == "wide-memory") != (null_replicate in nulls.WIDE_MEMORY_NULL_REPLICATES):
+        raise ValueError(f"null replicate {null_replicate} does not belong to the {arm} arm")
+    if arm == "primary":
+        for name, path in candidates.items():
+            libraries = artifacts.static_measures(Path(path).read_text()).get("wide_memory_libraries") or []
+            if libraries:
+                raise ValueError(f"{name} refers to {', '.join(libraries)}, which only the wide-memory runner holds; "
+                                 "score it with --arm wide-memory")
+
+
 def runner_images(candidates: dict[str, Path], arm: str) -> dict[str, str]:
     """The runner image tag each candidate is fitted in: the arm's, except for the baseline."""
     if arm not in config.ARMS:
@@ -440,6 +462,7 @@ def score_final(
                 raise LockedPartitionError(
                     f"partition {partition!r} is locked; final scoring needs the evaluator's recorded unlock"
                 )
+            check_arm(candidates, arm, getattr(evaluator, "null_replicate", None))
             check_ready(type(evaluator), partition, getattr(evaluator, "null_replicate", None), arm=arm)
             if locked:
                 plan = check_locked(candidates, partition, fit_variant, label_set, out_dir, own_unlock_utc=unlock_utc)

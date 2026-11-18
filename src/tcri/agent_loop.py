@@ -28,7 +28,6 @@ reported as autoresearch results.
 
 from __future__ import annotations
 
-import builtins
 import hashlib
 import json
 import re
@@ -194,41 +193,34 @@ def render_history(attempts: list[Attempt], codes: dict[int, str], window: int =
 
 # Exception types a failed attempt may show in the wide-memory arm's history. A
 # candidate controls its own error text, and can write data values into a message or
-# into the name of an exception class it defines, so only a name from this fixed set is
-# ever shown: Python's built-in exception classes and a few library errors that the
-# allowed libraries raise. Anything else is shown as its status alone.
-LIBRARY_EXCEPTIONS = frozenset({
-    "numpy.linalg.LinAlgError",
-    "numpy._core._exceptions._ArrayMemoryError",
-    "sklearn.exceptions.NotFittedError",
-    "_pickle.PicklingError",
-    "_pickle.UnpicklingError",
-    "lightgbm.basic.LightGBMError",
-    "xgboost.core.XGBoostError",
-    "_catboost.CatBoostError",
-    "statsmodels.tools.sm_exceptions.PerfectSeparationError",
+# into the name of an exception class it defines, so only a name from this fixed list
+# of common built-in exceptions is ever shown; anything else is shown as its status
+# alone. The candidate can still choose which listed exception to raise, so a failed
+# attempt carries one of these names, chosen from what the candidate sees in fit or
+# predict (docs/safeguards.md).
+SHOWN_EXCEPTIONS = frozenset({
+    "ValueError", "TypeError", "KeyError", "IndexError", "AttributeError", "NameError", "ImportError",
+    "ModuleNotFoundError", "ZeroDivisionError", "MemoryError", "RuntimeError", "NotImplementedError",
 })
-BUILTIN_EXCEPTIONS = frozenset(
-    name for name, value in vars(builtins).items() if isinstance(value, type) and issubclass(value, BaseException)
-)
-_EXCEPTION_LINE = re.compile(r"([A-Za-z_][A-Za-z0-9_.]*)(?::|$)")
+_EXCEPTION_LINE = re.compile(r"([A-Za-z]+)(?::.*)?")
 
 
 def exception_type(error: str) -> str | None:
-    """The exception type at the end of a failed candidate's stderr, if it is a known name.
+    """The exception type on the last line of a failed candidate's stderr, if it is a listed name.
 
-    Reads only the token before the first colon of the last non-empty line, which is
-    where a Python traceback names the exception, and returns it only when it is in
-    `BUILTIN_EXCEPTIONS` or `LIBRARY_EXCEPTIONS`. The message text is never returned.
+    The last non-empty line must be exactly `Name` or `Name: message`, which is how a
+    Python traceback ends, with `Name` in `SHOWN_EXCEPTIONS`. Any other tail (a
+    qualified or unlisted name, a message continued over several lines, a note the
+    harness appended) gives None. The message text is never returned.
     """
-    lines = [line.strip() for line in error.splitlines() if line.strip()]
+    lines = [line for line in error.splitlines() if line.strip()]
     if not lines:
         return None
-    match = _EXCEPTION_LINE.match(lines[-1])
+    match = _EXCEPTION_LINE.fullmatch(lines[-1])
     if match is None:
         return None
     name = match.group(1)
-    return name if name in BUILTIN_EXCEPTIONS or name in LIBRARY_EXCEPTIONS else None
+    return name if name in SHOWN_EXCEPTIONS else None
 
 
 FULL_HISTORY_HEADER = "Every prior attempt is listed, oldest first. Only the current best attempt's code is shown."
@@ -371,10 +363,16 @@ def check_resume_manifest(first: dict, current: dict) -> None:
     """Refuse a resume that would continue a run with a different arm or sandbox.
 
     A manifest written before arms existed records no `arm` and is a primary run's.
+    Another arm's declared stopping rule is part of the arm, so a resume of such a run
+    may not change its attempt budget or patience either; the primary arm's resume
+    rules are as they were before arms existed.
     """
     differs = [key for key in RESUME_MANIFEST_KEYS if first.get(key) != current.get(key)]
-    if (first.get("arm") or "primary") != (current.get("arm") or "primary"):
+    first_arm = first.get("arm") or "primary"
+    if first_arm != (current.get("arm") or "primary"):
         differs.append("arm")
+    elif first_arm != "primary":
+        differs += [key for key in ("iterations_requested", "patience") if first.get(key) != current.get(key)]
     if (first.get("sandbox") or {}).get("images") != (current.get("sandbox") or {}).get("images"):
         differs.append("sandbox images")
     if differs:

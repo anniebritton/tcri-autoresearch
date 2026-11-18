@@ -6,19 +6,24 @@
 # Each stage starts from the primary image of the same role, passed as BASE_IMAGE by
 # `tcri sandbox-build --arm wide-memory`, so everything else about the image (users,
 # entry point, hook files, hash seed) is the primary image's, and the primary images
-# themselves are not changed. Library versions and hashes are exported from uv.lock's
-# `wide-arm` group into requirements-wide.txt, never re-resolved here; the primary pins
-# (numpy, pandas, scipy, scikit-learn) are repeated there unchanged.
+# themselves are not changed. The base image's id is stored in a label, and the
+# harness refuses an arm image whose base is no longer the current primary image.
+# Library versions and hashes are exported from uv.lock's `wide-arm` group into
+# requirements-wide.txt, never re-resolved here; the primary pins (numpy, pandas,
+# scipy, scikit-learn) are repeated there unchanged.
 #
 # LightGBM loads the system OpenMP runtime, libgomp1, pinned to its Debian bookworm version.
-# OMP_NUM_THREADS equals the container's CPU quota (config.RUNNER_CPUS, config.AGENT_CPUS),
-# so LightGBM and XGBoost use the same thread count, and a refit sums in the same order,
-# whatever the number of CPUs the Docker VM reports. MPLCONFIGDIR points matplotlib, which
-# CatBoost imports, at the writable tmpfs.
+# OMP_THREADS is passed from config.RUNNER_CPUS or config.AGENT_CPUS, the container's CPU
+# quota, so LightGBM and XGBoost use the same thread count, and a refit sums in the same
+# order, whatever number of CPUs the Docker VM reports. CatBoost sizes its own thread
+# pool, which its documentation states does not affect results. MPLCONFIGDIR points
+# matplotlib, which CatBoost imports, at the writable tmpfs.
 
 ARG BASE_IMAGE
 
 FROM ${BASE_IMAGE} AS runner
+ARG BASE_IMAGE_ID
+ARG OMP_THREADS
 USER root
 COPY requirements-wide.txt /tmp/requirements-wide.txt
 RUN apt-get update \
@@ -27,10 +32,13 @@ RUN apt-get update \
     && pip install --no-cache-dir --require-hashes -r /tmp/requirements-wide.txt \
     && rm /tmp/requirements-wide.txt
 USER agent
-ENV OMP_NUM_THREADS=4 \
+LABEL org.quantumrise.tcri.base-image-id="${BASE_IMAGE_ID}"
+ENV OMP_NUM_THREADS=${OMP_THREADS} \
     MPLCONFIGDIR=/tmp/matplotlib
 
 FROM ${BASE_IMAGE} AS agent
+ARG BASE_IMAGE_ID
+ARG OMP_THREADS
 USER root
 COPY requirements-wide.txt /tmp/requirements-wide.txt
 RUN apt-get update \
@@ -39,5 +47,6 @@ RUN apt-get update \
     && pip install --no-cache-dir --require-hashes -r /tmp/requirements-wide.txt \
     && rm /tmp/requirements-wide.txt
 USER agent
-ENV OMP_NUM_THREADS=2 \
+LABEL org.quantumrise.tcri.base-image-id="${BASE_IMAGE_ID}"
+ENV OMP_NUM_THREADS=${OMP_THREADS} \
     MPLCONFIGDIR=/tmp/matplotlib

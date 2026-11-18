@@ -64,10 +64,13 @@ def build_images(arm: str = "primary") -> dict[str, str]:
             for target, tag in config.SANDBOX_IMAGES.items():
                 _docker("build", "--quiet", "--target", target, "--tag", tag, str(context_dir), timeout=1800)
         elif arm == "wide-memory":
-            image_ids()  # refuses when a primary image is missing
+            base = image_ids()  # refuses when a primary image is missing
+            threads = {"runner": config.RUNNER_CPUS, "agent": config.AGENT_CPUS}
             for target in ("runner", "agent"):
                 _docker("build", "--quiet", "--file", str(context_dir / WIDE_DOCKERFILE), "--target", target,
                         "--build-arg", f"BASE_IMAGE={config.SANDBOX_IMAGES[target]}",
+                        "--build-arg", f"BASE_IMAGE_ID={base[target]}",
+                        "--build-arg", f"OMP_THREADS={threads[target]}",
                         "--tag", config.ARM_SANDBOX_IMAGES[arm][target], str(context_dir), timeout=1800)
         else:
             raise ValueError(f"unknown arm {arm!r}")
@@ -100,6 +103,29 @@ def build_hint(arm: str) -> str:
     return "`tcri sandbox-build`" if arm == "primary" else f"`tcri sandbox-build --arm {arm}`"
 
 
+BASE_LABEL = "org.quantumrise.tcri.base-image-id"
+
+
+def base_image_id(tag: str) -> str:
+    """The primary image id an arm image records in its label as the image it was built on."""
+    completed = _docker("image", "inspect", "--format", f'{{{{index .Config.Labels "{BASE_LABEL}"}}}}', tag,
+                        check=False)
+    return completed.stdout.strip() if completed.returncode == 0 else ""
+
+
+def require_current_base(arm: str, target: str) -> None:
+    """Refuse an arm image built on a primary image other than the current one.
+
+    The arm's images are the primary images plus libraries, so a rebuilt primary image
+    must be followed by a rebuilt arm image. The primary arm has no base to check.
+    """
+    if arm == "primary":
+        return
+    if base_image_id(config.ARM_SANDBOX_IMAGES[arm][target]) != image_ids()[target]:
+        raise SandboxError(f"the {arm} {target} image was not built on the current primary {target} image; "
+                           f"run {build_hint(arm)}")
+
+
 def require_current_runner(arm: str = "primary") -> None:
     """Refuse to score in a runner image built from an older runner.
 
@@ -108,6 +134,7 @@ def require_current_runner(arm: str = "primary") -> None:
     """
     if not runner_is_current(arm):
         raise SandboxError(f"the runner image does not hold this checkout's candidate_runner.py; run {build_hint(arm)}")
+    require_current_base(arm, "runner")
 
 
 # Files the agent image must hold byte for byte; a stale image would run sessions
@@ -123,6 +150,7 @@ def require_current_agent(arm: str = "primary") -> None:
     for inside, source in AGENT_IMAGE_FILES.items():
         if not _image_holds(config.ARM_SANDBOX_IMAGES[arm]["agent"], inside, source):
             raise SandboxError(f"the agent image does not hold this checkout's {source.name}; run {build_hint(arm)}")
+    require_current_base(arm, "agent")
 
 
 def ensure_egress() -> None:
@@ -411,7 +439,8 @@ def describe(arm: str = "primary") -> dict:
         "requirements_sha256": sha256_file(config.SANDBOX_DIR / "requirements.txt"),
     }
     if arm != "primary":
-        description["base_images"] = image_ids()
+        description["base_images"] = {target: base_image_id(config.ARM_SANDBOX_IMAGES[arm][target])
+                                      for target in ("runner", "agent")}
         description["wide_dockerfile_sha256"] = sha256_file(config.SANDBOX_DIR / WIDE_DOCKERFILE)
         description["wide_requirements_sha256"] = sha256_file(config.SANDBOX_DIR / WIDE_REQUIREMENTS)
     return description

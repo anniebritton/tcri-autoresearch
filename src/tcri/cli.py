@@ -108,8 +108,9 @@ def agent_loop_settings(args: argparse.Namespace) -> tuple[int, int]:
     """The run's attempt budget and patience, after the arm's defaults and refusals.
 
     The wide-memory arm defaults to its declared rule (at most 50 attempts, patience
-    10) and refuses a larger budget; its null replicates are 100-104 and the primary
-    arm's are 0-19, so a null run of one arm cannot reuse the other's labels.
+    10) and refuses a larger budget or another patience; its null replicates are
+    100-104 and the primary arm's are 0-19, so a null run of one arm cannot reuse the
+    other's labels.
     """
     wide = args.arm == "wide-memory"
     iterations = args.iterations if args.iterations is not None else (config.WIDE_MEMORY_MAX_ROUNDS if wide else 10)
@@ -117,10 +118,18 @@ def agent_loop_settings(args: argparse.Namespace) -> tuple[int, int]:
         config.WIDE_MEMORY_PATIENCE_ROUNDS if wide else config.PATIENCE_ROUNDS)
     if wide and iterations > config.WIDE_MEMORY_MAX_ROUNDS:
         raise SystemExit(f"the wide-memory arm runs at most {config.WIDE_MEMORY_MAX_ROUNDS} attempts")
-    if args.null_replicate is not None and wide != (args.null_replicate in nulls.WIDE_MEMORY_NULL_REPLICATES):
-        allowed = nulls.WIDE_MEMORY_NULL_REPLICATES if wide else range(nulls.NULL_REPLICATES)
-        raise SystemExit(f"the {args.arm} arm's null replicates are {allowed.start}-{allowed.stop - 1}")
+    if wide and patience != config.WIDE_MEMORY_PATIENCE_ROUNDS:
+        raise SystemExit(f"the wide-memory arm's patience is {config.WIDE_MEMORY_PATIENCE_ROUNDS}")
+    check_null_replicate(args.arm, args.null_replicate)
     return iterations, patience
+
+
+def check_null_replicate(arm: str, null_replicate: int | None) -> None:
+    """Refuse a null replicate that belongs to the other arm."""
+    wide = arm == "wide-memory"
+    if null_replicate is not None and wide != (null_replicate in nulls.WIDE_MEMORY_NULL_REPLICATES):
+        allowed = nulls.WIDE_MEMORY_NULL_REPLICATES if wide else range(nulls.NULL_REPLICATES)
+        raise SystemExit(f"the {arm} arm's null replicates are {allowed.start}-{allowed.stop - 1}")
 
 
 def cmd_agent_loop(args: argparse.Namespace) -> None:
@@ -247,6 +256,7 @@ def cmd_score_final(args: argparse.Namespace) -> None:
     def run() -> dict:
         # Before the unlock, so a session that could not complete, or a refused
         # repeat, leaves no unlock record.
+        final_scoring.check_arm(candidates, arm, null)
         final_scoring.check_ready(Evaluator, args.partition, null, arm=arm)
         if locked:
             final_scoring.check_locked(candidates, args.partition, args.fit_variant, label_set, out_dir)

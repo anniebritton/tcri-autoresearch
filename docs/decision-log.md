@@ -1349,7 +1349,7 @@ scored.
 `src/tcri/agent_loop.py`, `src/tcri/headless.py`, `src/tcri/sandbox.py`, `src/tcri/config.py`, `src/tcri/nulls.py`,
 `src/tcri/evaluator.py`, `src/tcri/final_scoring.py`, `src/tcri/artifacts.py`, `src/tcri/cli.py`,
 `sandbox/Dockerfile.wide`, `sandbox/requirements-wide.txt`, `pyproject.toml`, `uv.lock`,
-`docs/agent-inputs.md`, `docs/protocol.md` (Compute And Budget, Decisions Of 2026-11-18), and
+`docs/agent-inputs.md`, `docs/safeguards.md`, `docs/protocol.md` (Compute And Budget, Decisions Of 2026-11-18), and
 `tests/test_wide_memory_arm.py`, `tests/test_agent_inputs.py`, and `tests/test_final_scoring.py`.
 
 **Heads-up for reviewers.**

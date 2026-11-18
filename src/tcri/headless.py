@@ -115,7 +115,9 @@ WIDE_MEMORY_LIBRARIES = """You may
 use numpy, pandas, scipy, scikit-learn, statsmodels, lightgbm, xgboost, and catboost,
 which are installed and run on the CPU. No other modeling library is installed and
 nothing can be installed. The file may not read or write files, use the network, or
-execute code dynamically."""
+execute code dynamically. It may also not access `dump_model`, `load_model`,
+`save_binary`, or `save_model` as an attribute, or import them by name, or pass
+`model_file` or `train_dir` as a keyword argument."""
 assert CONTRACT.count(PRIMARY_LIBRARIES) == 1
 WIDE_MEMORY_CONTRACT = CONTRACT.replace(PRIMARY_LIBRARIES, WIDE_MEMORY_LIBRARIES)
 CONTRACTS = {"primary": CONTRACT, "wide-memory": WIDE_MEMORY_CONTRACT}
