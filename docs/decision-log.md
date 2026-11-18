@@ -1365,3 +1365,42 @@ The number of attempts that repeat an earlier idea is a judgment made from the r
 mechanical count.
 Scoring the arm's candidates on the locked test partition reuses a partition whose results the study team has already
 seen for the primary arm.
+
+## 2026-11-18: Pauses, Host Restarts, and Run Order in the Wide-Memory Arm
+
+**Status.** Decided by Annie Britton, study lead, on 18 November 2026, after the
+[wide-memory arm](#2026-11-18-exploratory-wide-memory-arm) was declared and before any of its runs started.
+
+**Raised by.** The assistant preparing the arm's runs, because the disk-pause and host-restart rules were written for
+the primary null-label runs only, and the arm's declaration does not set the order of its runs.
+
+**Question.**
+While colima runs, it holds host disk that only a restart of colima releases, so an agent run of the arm's length is
+expected to reach the disk-pause threshold; under the 2026-11-06 pause rule, each such stop would otherwise need its
+own dated entry.
+The arm's ten runs (five real-label runs and null-label replicates 100 to 104) are made one at a time, and their order
+was not set.
+
+**Evidence consulted.**
+The [disk-pause entry of 2026-11-09](#2026-11-09-pauses-for-host-disk-space-during-the-null-label-runs), the
+[host-restart entry of 2026-11-10](#2026-11-10-resumption-of-null-label-replicate-0-after-a-host-restart),
+`runs/chain-nulls.log` (how both rules were applied during the primary null-label runs), and the arm's declaration.
+
+**Decision.**
+The disk-pause rule and the host-restart rule apply unchanged to the wide-memory arm's ten runs, with the commit, image,
+and free-disk checks against each run's own first manifest, the arm's images included; this entry covers every such
+stop, each logged with its time in `runs/chain-wide.log`.
+The runs are made in the alternating order real-label run 1 (`runs/wide-01`), null-label replicate 100
+(`runs/wide-null-100`), real-label run 2, replicate 101, and so on to real-label run 5 and replicate 104.
+
+**Alternatives rejected.**
+A dated entry for each pause, which adds records without adding a decision; running the five real-label runs before
+the five null-label replicates, under which a change partway through (the agent model's serving, the Claude Code
+version, or a usage limit) would fall on one kind of run only.
+
+**Files changed.**
+`docs/protocol.md` (Decisions Of 2026-11-18).
+
+**Heads-up for reviewers.**
+The study lead had seen the primary arm's validation and locked-test results, and those of the primary null-label
+replicates, when deciding; the decision concerns how the runs are made, not what they measure.
