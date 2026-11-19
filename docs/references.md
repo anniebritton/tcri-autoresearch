@@ -30,6 +30,8 @@ context only.
 * **Predictor documentation review (2026-10-26).** Kaplan & DeMaria 2003; DeMaria et al. 2005; Kaplan et al. 2010,
   2015; CIRA SHIPS predictor-file documentation.
 * **Candidate measures and leave-one-cyclone-out check (2026-11-05).** Askarbekuly et al. 2026.
+* **Exploratory AutoML comparison (2026-11-18).** Erickson et al. 2020; AutoGluon 1.4.0 `TabularPredictor`
+  documentation.
 
 ## Peer-Reviewed Sources
 
@@ -118,6 +120,8 @@ These are not peer reviewed; they are cited as documented operational practice.
   https://platform.claude.com/docs/en/models/opus-5-5/overview; lists a reliable knowledge cutoff and a training data
   cutoff of June 2026.
 * ATCF a-deck and b-deck format documentation. Naval Research Laboratory and NHC; cited for identifier number ranges.
+* AutoGluon, 2025: `TabularPredictor` documentation for AutoGluon 1.4.0 (`groups`, which splits bagging folds by
+  leave-one-group-out, `presets`, `dynamic_stacking`, and `eval_metric`), consulted 2026-11-18, https://auto.gluon.ai/1.4.0/api/autogluon.tabular.TabularPredictor.html.
 * Blake, E. S., E. J. Gibney, D. P. Brown, M. Mainelli, J. L. Franklin, T. B. Kimberlain, and G. R. Hammer, 2009:
   Tropical cyclones of the eastern North Pacific basin, 1949-2006. NOAA Historical Climatology Series 6-5.
 * Cangialosi, J. P., 2017: National Hurricane Center forecast verification report: 2016 hurricane season. NOAA/NHC,
@@ -126,6 +130,9 @@ These are not peer reviewed; they are cited as documented operational practice.
   https://www.nhc.noaa.gov/verification/pdfs/Verification_2022.pdf.
 * CIRA, 2023: SHIPS predictor file description (last updated 2 October 2023). Colorado State University,
   `data/format-docs/ships_predictor_file.pdf`.
+* Erickson, N., J. Mueller, A. Shirkov, H. Zhang, P. Larroy, M. Li, and A. Smola, 2020: AutoGluon-Tabular: Robust
+  and accurate AutoML for structured data. arXiv:2003.06505; the developers' description of the AutoGluon system,
+  relied on for its bagging and stacking.
 * Franklin, J. L., 2009: 2008 National Hurricane Center forecast verification report. NOAA/NHC.
 * Gahtan, J., and Coauthors, 2024: International Best Track Archive for Climate Stewardship (IBTrACS) project, version 4r01. NOAA NCEI, doi:10.25921/82ty-9e16.
 * JMA: RSMC Tokyo-Typhoon Center best track data format.
