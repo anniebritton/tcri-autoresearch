@@ -236,8 +236,22 @@ def test_release_importance_describes_only_the_ladder_releases(tmp_path):
     try:
         artifacts.permutation_importance = lambda ev, path, *a, **k: original(
             ev, path, "process", versions_per_batch=3, timeout_seconds=120)
-        result = artifacts.release_importance(tmp_path, evaluator, isolation="process")
+        result = artifacts.release_importance(tmp_path, evaluator, isolation="process", out=tmp_path / "out.json")
     finally:
         artifacts.permutation_importance = original
     assert [row["index"] for row in result["releases"]] == [0, 2] and result["selected_index"] == 2
     assert result["releases"][1]["importance"]["importance"]["B_h+000"]["mean"] > 0.01
+    assert json.loads((tmp_path / "out.json").read_text())["release_indices"] == [0, 2]
+
+
+def test_release_importance_checks_every_release_file_before_fitting_anything(tmp_path):
+    stub = (config.REPO_ROOT / "candidates" / "start.py").read_text()
+    records = [
+        Attempt(index=0, status="ok", score=0.06, rationale="", wall_seconds=1.0, ladder_improved=True,
+                code_sha256=code_sha256(stub)),
+        Attempt(index=1, status="ok", score=0.05, rationale="", wall_seconds=1.0, ladder_improved=True),
+    ]
+    (tmp_path / "candidate_0000.py").write_text(stub)
+    (tmp_path / "attempts.jsonl").write_text("".join(json.dumps(asdict(r)) + "\n" for r in records))
+    with pytest.raises(ValueError, match=r"without a kept candidate file: \[1\]"):
+        artifacts.release_importance(tmp_path, evaluator=None)  # no evaluator: any fit would fail first

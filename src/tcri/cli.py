@@ -189,9 +189,10 @@ def cmd_artifacts(args: argparse.Namespace) -> None:
     if args.importance:
         if evaluator is None:
             raise SystemExit("--importance fits candidates in the runner container; drop --static-only")
-        if evaluator.null_replicate is not None:
-            raise SystemExit("--importance describes real-label runs only")
-        result = artifacts.release_importance(workdir, evaluator, runner_image=runner)
+        if evaluator.null_replicate is not None or arm != "primary":
+            raise SystemExit("--importance describes the primary arm's real-label runs only")
+        out = Path(args.out) if args.out else None
+        result = artifacts.release_importance(workdir, evaluator, runner_image=runner, out=out)
     else:
         result = artifacts.run_measures(workdir, evaluator, every_iteration=args.every_iteration, runner_image=runner)
     artifacts.write(result, Path(args.out) if args.out else None)

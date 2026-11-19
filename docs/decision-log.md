@@ -1581,9 +1581,11 @@ permutation importance was computed.
 step as declared does not fit in the time before AGU.
 
 **Question.**
-The [2026-11-09 entry](#2026-11-09-predictor-importance-a-lag-based-baseline-and-the-order-of-scoring) declares
+The protocol (Run-To-Run Variation, and the predictor-importance row of the decisions of 2026-11-09) declares
 permutation importance for every scored candidate of every primary run, predicted in the runner container in batches
-of one case per cyclone.
+of one case per cyclone (the [2026-11-09
+entry](#2026-11-09-predictor-importance-a-lag-based-baseline-and-the-order-of-scoring) gives the reasons for the
+measure).
 For each candidate this predicts the 2011-2015 cases in two unchanged copies and one copy per predictor and
 permutation, and the longest 2011-2015 cyclone has enough cases that one-case-per-cyclone batches need tens of
 thousands of runner containers per candidate; with the number of scored candidates, the declared step would take far
@@ -1599,10 +1601,12 @@ scored candidates and of Ladder releases per run).
 The second step describes the Ladder releases of each primary run (each attempt whose score was a Ladder
 improvement, the selected candidate included) and no other scored candidate.
 The releases are chosen by the Ladder's record alone, before any importance is computed.
-Every version of the 2011-2015 cases is predicted in one call, in batches holding up to 13 versions of each case
+Every version of the 2011-2015 cases is predicted in one call, in batches holding up to four versions of each case
 (`config.IMPORTANCE_VERSIONS_PER_BATCH`), instead of one case per cyclone; the two unchanged copies of each case
-always fall in different batches with different companions, and a candidate whose two copies differ is reported as
-batch-dependent and given no importance.
+always fall in different batches with different companions, and a candidate whose two copies differ by more than
+1e-9 in any case (`config.IMPORTANCE_COPY_TOLERANCE`) is reported as batch-dependent and given no importance, with
+the largest difference recorded.
+Every release's candidate file is checked before any fit, and each run's output is rewritten after each release.
 The fit and the prediction phase each get one hour of wall time (`config.IMPORTANCE_TIMEOUT_SECONDS`).
 Everything else in the 2026-11-09 declaration is unchanged.
 
@@ -1618,15 +1622,21 @@ still takes several days for the releases and loses the per-predictor descriptio
 (Run-To-Run Variation, Decisions Of 2026-11-19), and `AGENTS.md` (Running It).
 
 **Heads-up for reviewers.**
-The Ladder releases are the candidates whose validation scores improved on every earlier candidate of their run, so
-the description is of the chain of improvements, not of the search as a whole; candidates the Ladder did not release
-are not described.
+A Ladder release is a candidate whose validation-partition (2016-2020) score was a significant paired improvement
+over the best score released so far in its run, so the description is of the chain of improvements, not of the search
+as a whole; candidates the Ladder did not release are not described.
 One case per cyclone per batch prevents a candidate from linking a case to a later case of the same cyclone in its
 batch and reading that later case's initial intensity, which is the earlier case's outcome; batches of several
 versions allow that link in principle.
 The duplicate-copy check detects a candidate whose prediction for a case depends on the rest of its batch only when
 the two copies' batches differ in a way that changes the prediction, so a dependence on batch members common to both
 copies' batches is not detected.
+A batch holds up to four versions of each 2011-2015 case, many times the rows of a scoring batch, so a candidate
+whose prediction memory or time grows with batch size may fail here although it predicted normally in scoring; such a
+failure is reported with its status, and none of the releases uses a nearest-neighbor, kernel, or pairwise-distance
+method, which are the usual causes.
+Predictions that differ between the two copies only by floating-point noise below the tolerance are treated as
+equal.
 The importance is descriptive, is computed on fitting-partition cases only, and returns to no agent and to no
 estimand.
 The study lead had seen the locked-test results when deciding.

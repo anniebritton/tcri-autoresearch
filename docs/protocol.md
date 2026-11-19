@@ -464,9 +464,9 @@ on the 1982-2010 seasons and predicts the 2011-2015 cases (split by season, so e
 runner container, and for each candidate-visible predictor the increase in mean Brier score on the 30 kt labels over
 the unpermuted predictions is averaged over five permutations of that predictor across those cases, seeded with
 `config.ARTIFACT_SEED` (`tcri artifacts --importance`).
-Every version of the cases is predicted in one call, in batches holding up to 13 versions of each case rather than
+Every version of the cases is predicted in one call, in batches holding up to four versions of each case rather than
 one case per cyclone; the two unchanged copies of each case fall in different batches, and a candidate whose two
-copies differ is reported as batch-dependent with no importance, as is a candidate whose refit or prediction fails
+copies differ by more than 1e-9 is reported as batch-dependent with no importance, as is a candidate whose refit or prediction fails
 with that status.
 No validation-partition label or locked-partition row enters either step.
 The per-iteration measures show whether candidates grow in size or complexity as a run proceeds; they are
@@ -831,7 +831,7 @@ The reasons and the heads-up for reviewers are in [`decision-log.md`](decision-l
 | --- | --- |
 | Denominator of the null false-claim count | Null-label replicate 0, whose selected candidate timed out at the fit step in its one-time locked null scoring, is reported as failed and is not counted; the false-claim count is reported over the nineteen replicates that were scored, with its Clopper-Pearson interval, and no candidate or replicate is substituted (decision-log entry "Denominator of the Null False-Claim Count" of 19 November 2026). |
 | 2001-2015 refit and performance by era | The repetition of the primary analysis with a 2001-2015 refit (`tcri score-final --fit-variant modern`) and the report of performance by era are dropped and not run; the time dependence of missingness is reported as a limitation (decision-log entry "Dropping the 2001-2015 Refit and Performance by Era" of 19 November 2026). |
-| Predictor importance for the Ladder releases | The second step of the predictors-across-iterations analysis describes each primary run's Ladder releases only, not every scored candidate, and predicts the 2011-2015 cases in batches of up to 13 versions of each case instead of one case per cyclone, with the two unchanged copies of each case in different batches and a candidate whose copies differ reported as batch-dependent (decision-log entry "Predictor Importance for the Ladder Releases" of 19 November 2026). |
+| Predictor importance for the Ladder releases | The second step of the predictors-across-iterations analysis describes each primary run's Ladder releases only, not every scored candidate, and predicts the 2011-2015 cases in batches of up to four versions of each case instead of one case per cyclone, with the two unchanged copies of each case in different batches and a candidate whose copies differ by more than 1e-9 reported as batch-dependent (decision-log entry "Predictor Importance for the Ladder Releases" of 19 November 2026). |
 
 ## Freeze Gates
 

@@ -229,7 +229,8 @@ def permutation_importance(evaluator, candidate_path: Path, isolation: str = "do
     permutation) is predicted in one call, in batches of up to `versions_per_batch`
     versions of each case rather than in batches of one case per cyclone (decision of
     2026-11-19). The two unchanged copies of each case fall in different batches with
-    different companions; if they differ, the candidate's predictions depend on more
+    different companions; if they differ by more than `config.IMPORTANCE_COPY_TOLERANCE`
+    (the largest difference is recorded), the candidate's predictions depend on more
     than the row (randomness, or the rest of the batch, which reading another case of the
     same cyclone would require), no importance is defined, and the status is
     `batch_dependent`. A predictor whose target column has fewer than two distinct values,
@@ -237,6 +238,8 @@ def permutation_importance(evaluator, candidate_path: Path, isolation: str = "do
     """
     fit_x, fit_y, meta = evaluator.matrices("fit")
     seasons = meta["season"].to_numpy()
+    if (meta.groupby("physical_id")["season"].nunique() > 1).any():
+        raise ValueError("a physical cyclone spans two seasons; the season split would divide it")
     inner, target = seasons <= last_fit_season, seasons > last_fit_season
     if not inner.any() or not target.any():
         raise ValueError(f"no fitting-partition seasons on one side of {last_fit_season}")
@@ -265,7 +268,8 @@ def permutation_importance(evaluator, candidate_path: Path, isolation: str = "do
     if failure is not None:
         return {"status": failure.status, "detail": failure.detail, **out}
     copies = predictions.reshape(n_versions, n)
-    if not np.array_equal(copies[0], copies[1]):
+    out["max_copy_difference"] = float(np.max(np.abs(copies[0] - copies[1])))
+    if out["max_copy_difference"] > config.IMPORTANCE_COPY_TOLERANCE:
         return {"status": "batch_dependent", **out}
     brier = float(np.mean((copies[0] - y) ** 2))
     increases = (np.mean((copies[2:] - y) ** 2, axis=1) - brier).reshape(p, n_permutations)
@@ -277,26 +281,31 @@ def permutation_importance(evaluator, candidate_path: Path, isolation: str = "do
 
 
 def release_importance(workdir: Path, evaluator, isolation: str = "docker",
-                       runner_image: str | None = None) -> dict:
+                       runner_image: str | None = None, out: Path | None = None) -> dict:
     """Permutation importance for every Ladder release of one agent run, in release order.
 
     Restricted to the releases (attempts whose score was a Ladder improvement) by the
-    decision of 2026-11-19; the other scored candidates are not described.
+    decision of 2026-11-19; the other scored candidates are not described. Every
+    release's file is checked before any fit, and with `out` the result is rewritten
+    after each release, so a later failure keeps the releases already described.
     """
     workdir = Path(workdir)
     attempts = read_attempts(workdir)
     codes = check_kept_candidates(workdir, attempts)
-    rows = []
-    for attempt in attempts:
-        if not attempt.ladder_improved:
-            continue
-        if attempt.index not in codes:
-            raise ValueError(f"Ladder release {attempt.index} has no kept candidate file")
-        rows.append({"index": attempt.index, **static_measures(codes[attempt.index]),
-                     "importance": permutation_importance(
-                         evaluator, workdir / f"candidate_{attempt.index:04d}.py", isolation, runner_image)})
+    releases = [a.index for a in attempts if a.ladder_improved]
+    missing = [i for i in releases if i not in codes]
+    if missing:
+        raise ValueError(f"Ladder releases without a kept candidate file: {missing}")
     selected = ladder_best(attempts)
-    return {"workdir": str(workdir), "selected_index": selected.index if selected else None, "releases": rows}
+    result = {"workdir": str(workdir), "selected_index": selected.index if selected else None,
+              "release_indices": releases, "releases": []}
+    for index in releases:
+        result["releases"].append({"index": index, **static_measures(codes[index]),
+                                   "importance": permutation_importance(
+                                       evaluator, workdir / f"candidate_{index:04d}.py", isolation, runner_image)})
+        if out is not None:
+            write(result, out)
+    return result
 
 
 def read_attempts(workdir: Path) -> list[Attempt]:
