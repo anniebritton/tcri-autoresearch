@@ -185,8 +185,15 @@ def cmd_artifacts(args: argparse.Namespace) -> None:
         sandbox.require_current_runner(arm)
         evaluator = Evaluator(null_replicate=artifacts.null_replicate_of(workdir))
         evaluator.prepare()
-    result = artifacts.run_measures(workdir, evaluator, every_iteration=args.every_iteration,
-                                    runner_image=config.ARM_SANDBOX_IMAGES[arm]["runner"])
+    runner = config.ARM_SANDBOX_IMAGES[arm]["runner"]
+    if args.importance:
+        if evaluator is None:
+            raise SystemExit("--importance fits candidates in the runner container; drop --static-only")
+        if evaluator.null_replicate is not None:
+            raise SystemExit("--importance describes real-label runs only")
+        result = artifacts.release_importance(workdir, evaluator, runner_image=runner)
+    else:
+        result = artifacts.run_measures(workdir, evaluator, every_iteration=args.every_iteration, runner_image=runner)
     artifacts.write(result, Path(args.out) if args.out else None)
 
 
@@ -449,6 +456,8 @@ def build_parser() -> argparse.ArgumentParser:
     measures.add_argument("--every-iteration", action="store_true",
                           help="count predictors used for every scored candidate, not only the selected one")
     measures.add_argument("--static-only", action="store_true", help="skip the predictor count; no container runs")
+    measures.add_argument("--importance", action="store_true",
+                          help="permutation importance within the fitting partition for every Ladder release")
     measures.add_argument("--out", default=None)
     measures.set_defaults(func=cmd_artifacts)
 

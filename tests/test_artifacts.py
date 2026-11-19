@@ -169,3 +169,75 @@ def test_null_replicate_comes_from_records_and_manifest_that_agree(tmp_path):
     _write_log(tmp_path, [record], {"null_replicate": None})
     with pytest.raises(ValueError, match="disagree"):
         artifacts.null_replicate_of(tmp_path)
+
+
+class SeasonsEvaluator(TinyEvaluator):
+    """TinyEvaluator's cases spread over 2008-2012, four cases per cyclone, one season per cyclone."""
+
+    def prepare(self) -> pd.DataFrame:
+        frame = super().prepare()
+        frame["season"] = 2008 + (np.arange(len(frame)) // 4) % 5
+        frame["physical_id"] = [f"AL{i // 4:03d}{2008 + (i // 4) % 5}" for i in range(len(frame))]
+        return frame
+
+
+def _importance(candidate: Path, **kwargs) -> dict:
+    evaluator = SeasonsEvaluator()
+    evaluator.prepare()
+    return artifacts.permutation_importance(evaluator, candidate, isolation="process", last_fit_season=2010,
+                                            versions_per_batch=3, timeout_seconds=120, **kwargs)
+
+
+def test_version_groups_keep_the_two_unchanged_copies_in_different_batches():
+    from tcri.evaluator import cyclone_batches
+    n, versions = 7, 2 + 4 * 5
+    groups = artifacts.version_groups(n, versions, 3)
+    for batch in cyclone_batches(groups):
+        rows, version = batch % n, batch // n
+        unchanged = rows[version < 2]
+        assert len(unchanged) == len(set(unchanged))  # copy 0 and copy 1 of a row never share a batch
+        assert np.bincount(rows, minlength=n).max() <= 3
+
+
+def test_permutation_importance_is_positive_only_for_the_predictor_the_candidate_uses(tmp_path):
+    candidate = tmp_path / "candidate.py"
+    candidate.write_text(USES_B)
+    out = _importance(candidate)
+    assert out["status"] == "ok"
+    assert out["fit_seasons"] == [2008, 2010] and out["target_seasons"] == [2011, 2012]
+    assert out["target_cases"] == 160 and out["target_cyclones"] == 40
+    importance = out["importance"]
+    assert importance["B_h+000"]["mean"] > 0.01
+    assert all(importance[name]["mean"] == 0.0 for name in ("A_h+000", "C_h+000", "D_h+000"))
+    assert out["untestable"] == ["D_h+000"]
+
+
+def test_permutation_importance_is_undefined_for_a_candidate_that_reads_the_rest_of_its_batch(tmp_path):
+    candidate = tmp_path / "candidate.py"
+    candidate.write_text(USES_B.replace("return clf.predict_proba(x[:, [j]])[:, 1]",
+                                        "return np.clip(clf.predict_proba(x[:, [j]])[:, 1] + 1e-3 * np.nanmean(x[:, 0]), 0, 1)"))
+    assert _importance(candidate)["status"] == "batch_dependent"
+
+
+def test_release_importance_describes_only_the_ladder_releases(tmp_path):
+    stub = (config.REPO_ROOT / "candidates" / "start.py").read_text()
+    records = [
+        Attempt(index=0, status="ok", score=0.06, rationale="", wall_seconds=1.0, ladder_improved=True),
+        Attempt(index=1, status="ok", score=0.07, rationale="", wall_seconds=1.0),
+        Attempt(index=2, status="ok", score=0.05, rationale="", wall_seconds=1.0, ladder_improved=True),
+    ]
+    for record, code in zip(records, [stub, stub, USES_B]):
+        (tmp_path / f"candidate_{record.index:04d}.py").write_text(code)
+        record.code_sha256 = code_sha256(code)
+    (tmp_path / "attempts.jsonl").write_text("".join(json.dumps(asdict(r)) + "\n" for r in records))
+    evaluator = SeasonsEvaluator()
+    evaluator.prepare()
+    original = artifacts.permutation_importance
+    try:
+        artifacts.permutation_importance = lambda ev, path, *a, **k: original(
+            ev, path, "process", versions_per_batch=3, timeout_seconds=120)
+        result = artifacts.release_importance(tmp_path, evaluator, isolation="process")
+    finally:
+        artifacts.permutation_importance = original
+    assert [row["index"] for row in result["releases"]] == [0, 2] and result["selected_index"] == 2
+    assert result["releases"][1]["importance"]["importance"]["B_h+000"]["mean"] > 0.01

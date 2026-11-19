@@ -1570,3 +1570,63 @@ Both analyses were declared at the freeze and are dropped after the locked resul
 those results when deciding.
 A selected candidate that relies on predictors observed only in later seasons, or on missing-value indicators whose
 meaning changes over the fitting partition, is not examined by any remaining analysis.
+
+## 2026-11-19: Predictor Importance for the Ladder Releases
+
+**Status.** Decided by Annie Britton, study lead, on 19 November 2026, after the primary arm's selected candidates
+had been scored on the validation partition (2016-2020) and the locked test partition (2021-2023), and before any
+permutation importance was computed.
+
+**Raised by.** The assistant preparing the second step of the predictors-across-iterations analysis, because the
+step as declared does not fit in the time before AGU.
+
+**Question.**
+The [2026-11-09 entry](#2026-11-09-predictor-importance-a-lag-based-baseline-and-the-order-of-scoring) declares
+permutation importance for every scored candidate of every primary run, predicted in the runner container in batches
+of one case per cyclone.
+For each candidate this predicts the 2011-2015 cases in two unchanged copies and one copy per predictor and
+permutation, and the longest 2011-2015 cyclone has enough cases that one-case-per-cyclone batches need tens of
+thousands of runner containers per candidate; with the number of scored candidates, the declared step would take far
+longer than the time to the meeting.
+
+**Evidence consulted.**
+`src/tcri/evaluator.py` (`cyclone_batches`, one runner container per batch), `src/tcri/artifacts.py`
+(`predictors_used`, which already batches several versions of each case together), the timing of the
+`tcri artifacts --every-iteration` run of 9 November 2026, and the run logs under `runs/primary-*` (the number of
+scored candidates and of Ladder releases per run).
+
+**Decision.**
+The second step describes the Ladder releases of each primary run (each attempt whose score was a Ladder
+improvement, the selected candidate included) and no other scored candidate.
+The releases are chosen by the Ladder's record alone, before any importance is computed.
+Every version of the 2011-2015 cases is predicted in one call, in batches holding up to 13 versions of each case
+(`config.IMPORTANCE_VERSIONS_PER_BATCH`), instead of one case per cyclone; the two unchanged copies of each case
+always fall in different batches with different companions, and a candidate whose two copies differ is reported as
+batch-dependent and given no importance.
+The fit and the prediction phase each get one hour of wall time (`config.IMPORTANCE_TIMEOUT_SECONDS`).
+Everything else in the 2026-11-09 declaration is unchanged.
+
+**Alternatives rejected.**
+Every scored candidate as declared, which does not finish before the meeting.
+Ladder releases plus a fixed sample of the other scored candidates (every tenth attempt), at about three times the
+cost.
+Keeping one-case-per-cyclone batches with one permutation per predictor group instead of five per predictor, which
+still takes several days for the releases and loses the per-predictor description.
+
+**Files changed.**
+`src/tcri/artifacts.py`, `src/tcri/config.py`, `src/tcri/cli.py`, `tests/test_artifacts.py`, `docs/protocol.md`
+(Run-To-Run Variation, Decisions Of 2026-11-19), and `AGENTS.md` (Running It).
+
+**Heads-up for reviewers.**
+The Ladder releases are the candidates whose validation scores improved on every earlier candidate of their run, so
+the description is of the chain of improvements, not of the search as a whole; candidates the Ladder did not release
+are not described.
+One case per cyclone per batch prevents a candidate from linking a case to a later case of the same cyclone in its
+batch and reading that later case's initial intensity, which is the earlier case's outcome; batches of several
+versions allow that link in principle.
+The duplicate-copy check detects a candidate whose prediction for a case depends on the rest of its batch only when
+the two copies' batches differ in a way that changes the prediction, so a dependence on batch members common to both
+copies' batches is not detected.
+The importance is descriptive, is computed on fitting-partition cases only, and returns to no agent and to no
+estimand.
+The study lead had seen the locked-test results when deciding.
