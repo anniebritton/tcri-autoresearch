@@ -1506,6 +1506,9 @@ false-claim rule (Constrained Null Labels).
 **Decision.**
 Replicate 0 is reported as failed and is not counted; the false-claim count is reported over the nineteen replicates
 whose selected candidates were scored, with the Clopper-Pearson interval for that denominator.
+A failed primary run stays among the ten runs as reported, marked failed (Run-To-Run Variation), because those runs
+are read side by side and are not counted; a failed replicate cannot enter a count of false claims, because whether
+it would have made one is unknown, so it is reported as failed beside the count rather than in it.
 No other candidate from replicate 0 is scored, and no replicate is added in its place.
 The same rule applies to any later replicate whose locked null scoring fails.
 
@@ -1520,8 +1523,7 @@ a substitute after the other replicates' results were known.
 
 **Heads-up for reviewers.**
 The denominator was chosen after the count was known.
-The count is the same under either choice, so the decision changes only the denominator and the width of the
-interval; the nineteen-replicate denominator gives the wider interval.
+The count is the same under either choice; the two denominators give intervals of different width.
 The failure is a property of replicate 0's selected candidate under the runner's time limit, so a selected candidate
 that is slow to fit is less likely to be represented in the count; whether a slow fit is related to a false claim is
 not known.
@@ -1561,7 +1563,7 @@ the locked results were known.
 
 **Files changed.**
 `docs/protocol.md` (Structured Missingness And Empty Columns, Evaluation Metrics, Limitations, the Modern-era subset
-row, Decisions Of 2026-11-19, and Expected Outputs).
+row, Decisions Of 2026-11-19, and Expected Outputs) and `docs/methods-basis.md` (SHIPS developmental predictors).
 
 **Heads-up for reviewers.**
 Both analyses were declared at the freeze and are dropped after the locked results were seen; the study lead had seen

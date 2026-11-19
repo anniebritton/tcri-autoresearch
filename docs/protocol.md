@@ -470,7 +470,8 @@ This variation is specific to the recorded agent and protocol, not a property of
 
 ### Constrained Null Labels
 
-Twenty null replicates give a descriptive frequency, not a precise or general false-positive rate.
+Twenty null replicates, of which those whose selected candidates were scored form the denominator, give a descriptive
+frequency, not a precise or general false-positive rate.
 The generator (`src/tcri/nulls.py`) reassigns outcome labels as contiguous, time-ordered sequences between
 cyclones of the same basin (the basin of each cyclone's first eligible case), within one partition, so that
 individual forecast cases are never permuted on their own.
@@ -677,8 +678,9 @@ model may suit the locked test partition (2021-2023) through what the agent reca
 search found; this would make the locked-test result, and the primary estimand, look better than the search alone
 warrants, and only the prospective test is free of it.
 Sixth, satellite and ocean predictors entered the record at different dates within the fitting partition
-(1982-2015), and the study neither refits on 2001-2015 nor reports performance by era, so how much a candidate's skill
-depends on predictors observed only in later seasons is not measured.
+(1982-2015), CIRA's analysis source changed in 2001, and the most recent developmental years were built with
+preliminary best tracks; the study neither refits on 2001-2015 nor reports performance by era, so how much a
+candidate's skill depends on these changes over time is not measured.
 Lastly, the null count, the ten per-run estimands, and the prospective test rest on few replicates or events and are
 interpreted descriptively.
 
