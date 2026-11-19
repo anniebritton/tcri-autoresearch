@@ -337,8 +337,10 @@ exposed in any case.
 The evaluator drops every feature with no observed value in the fitting partition, which never inspects validation
 or locked data.
 Missingness is also time-dependent, because satellite and ocean predictors entered the record at different dates.
-Missing-value indicators are permitted, so the report shows performance by era and repeats the primary analysis
-with a 2001-2015 refit.
+Missing-value indicators are permitted.
+The report of performance by era and the repetition of the primary analysis with a 2001-2015 refit, declared here at
+the freeze, were dropped on 19 November 2026 (decision log), so the time dependence of missingness is reported as a
+limitation and not analyzed.
 
 Stored values are not rescaled; many are the physical value times a power of ten.
 That is harmless for standardized or tree-based models and wrong for any candidate that hard-codes a physical
@@ -422,8 +424,9 @@ Pooled results weight every case equally, as the agent's score does, and are alw
 The report also gives reliability on frozen probability bins with cyclone-resampled uncertainty (Bröcker & Smith
 2007; Wilks 2010), average precision beside the event rate, event counts, and ROC area as a secondary measure.
 
-Pre-declared sensitivity analyses repeat the primary analysis at 25 kt and 35 kt, with a 2001-2015 refit, and
-without the eastern-Pacific 2023 cases whose best-track version differs from the retrieved HURDAT2 revision.
+Pre-declared sensitivity analyses repeat the primary analysis at 25 kt and 35 kt and without the eastern-Pacific
+2023 cases whose best-track version differs from the retrieved HURDAT2 revision; the 2001-2015 refit declared with
+them was dropped on 19 November 2026.
 
 ## Historical Controls
 
@@ -467,7 +470,8 @@ This variation is specific to the recorded agent and protocol, not a property of
 
 ### Constrained Null Labels
 
-Twenty null replicates give a descriptive frequency, not a precise or general false-positive rate.
+Twenty null replicates, of which those whose selected candidates were scored form the denominator, give a descriptive
+frequency, not a precise or general false-positive rate.
 The generator (`src/tcri/nulls.py`) reassigns outcome labels as contiguous, time-ordered sequences between
 cyclones of the same basin (the basin of each cyclone's first eligible case), within one partition, so that
 individual forecast cases are never permuted on their own.
@@ -499,6 +503,8 @@ A false claim is a paired Brier difference against the null base-rate reference 
 cyclone-cluster 95 percent interval excludes zero in the favourable direction (Freedman 1983).
 The report gives the count, the denominator, and an exact binomial interval (Clopper & Pearson 1934), conditional on
 the agent, task text, model version, generator, query budget, and decision rule.
+A replicate whose selected candidate fails its locked null scoring is reported as failed, is not counted in the
+denominator, and is not replaced by another candidate or replicate (decision of 19 November 2026).
 
 ### Temporal-Leakage Positive Test
 
@@ -657,7 +663,7 @@ the one-time scoring of 9 November 2026.
 
 ## Limitations
 
-There are six main limitations.
+There are seven main limitations.
 First, developmental predictors are analyses along the final best track while real-time predictors use operational
 tracks and forecast fields, so the prospective result cannot by itself isolate overfitting.
 Second, the agent's model and system prompt cannot be pinned exactly, so results describe a time-bounded evaluation
@@ -671,6 +677,10 @@ cyclones, such as NHC tropical cyclone reports, published RI case studies, and S
 model may suit the locked test partition (2021-2023) through what the agent recalls rather than through what the
 search found; this would make the locked-test result, and the primary estimand, look better than the search alone
 warrants, and only the prospective test is free of it.
+Sixth, satellite and ocean predictors entered the record at different dates within the fitting partition
+(1982-2015), CIRA's analysis source changed in 2001, and the most recent developmental years were built with
+preliminary best tracks; the study neither refits on 2001-2015 nor reports performance by era, so how much a
+candidate's skill depends on these changes over time is not measured.
 Lastly, the null count, the ten per-run estimands, and the prospective test rest on few replicates or events and are
 interpreted descriptively.
 
@@ -707,7 +717,7 @@ Values the code reads are frozen in `src/tcri/config.py`.
 | Sequential hand-offs | Cesar (`AL031996`) and Douglas (`EP071996`) are one physical cyclone; Alma (`EP012008`) and Arthur (`AL012008`) stay separate. |
 | Subtropical stages | Excluded at initialization; the mismatch with SHIPS-RII is reported on the matched subset. |
 | Central Pacific | `CP`-identifier initializations excluded as a scope decision; `EP`-identifier cases west of 140°W stay in. |
-| Modern-era subset | Refit on 2001-2015, after CIRA's switch from CFSR to operational GFS analyses. |
+| Modern-era subset | Refit on 2001-2015, after CIRA's switch from CFSR to operational GFS analyses; dropped on 19 November 2026 and not run. |
 | Eastern-Pacific 2023 vintage | The primary analysis keeps every locked-test case; a sensitivity analysis drops the eastern-Pacific 2023 cases that differ from the retrieved HURDAT2. |
 | Interval method | Cyclone-cluster bootstrap, 10,000 resamples, 95 percent percentile interval, fixed seed. |
 | Basin weighting | Equal case weights pooled; Atlantic and eastern Pacific always also reported separately. |
@@ -806,6 +816,17 @@ The reasons and the heads-up for reviewers are in [`decision-log.md`](decision-l
 | Pauses, host restarts, and run order in the wide-memory arm | The disk-pause rule (decision-log entry of 9 November 2026) and the host-restart rule (decision-log entry of 10 November 2026) apply unchanged to the arm's ten runs, each stop logged in `runs/chain-wide.log`; a run ended by three consecutive provider failures stops the chain until the cause has cleared and the study lead records the stopped run's treatment; the runs are made one at a time in the alternating order real-label run 1, null-label replicate 100, real-label run 2, replicate 101, and so on to real-label run 5 and replicate 104 (`runs/wide-0N` and `runs/wide-null-10N`) (decision-log entry "Pauses, Host Restarts, and Run Order in the Wide-Memory Arm" of 18 November 2026). |
 | Exploratory AutoML comparison | A post-freeze comparison outside the preregistered analysis, within the fitting partition (1982-2015) only: AutoGluon 1.4.0 (`best_quality`, one hour, log loss, eight bagging folds grouped by physical cyclone) fitted on 1982-2008, and the frozen baseline, the ten primary runs' selected candidates, and the scripted search's selected candidate refit on the same years in the runner container, all scored on 2009-2015 by mean Brier score and paired Brier differences with the cyclone-cluster bootstrap; the validation and locked test partitions are not used for fitting or scoring, and the code and results are kept in the private findings repository (decision-log entry "Exploratory AutoML Comparison Within the Fitting Partition" of 18 November 2026). |
 
+## Decisions Of 2026-11-19
+
+Made by Annie Britton, study lead, on 19 November 2026, after the primary arm's selected candidates and the primary
+null-label replicates' selected candidates were scored on their locked test partitions (2021-2023).
+The reasons and the heads-up for reviewers are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| Denominator of the null false-claim count | Null-label replicate 0, whose selected candidate timed out at the fit step in its one-time locked null scoring, is reported as failed and is not counted; the false-claim count is reported over the nineteen replicates that were scored, with its Clopper-Pearson interval, and no candidate or replicate is substituted (decision-log entry "Denominator of the Null False-Claim Count" of 19 November 2026). |
+| 2001-2015 refit and performance by era | The repetition of the primary analysis with a 2001-2015 refit (`tcri score-final --fit-variant modern`) and the report of performance by era are dropped and not run; the time dependence of missingness is reported as a limitation (decision-log entry "Dropping the 2001-2015 Refit and Performance by Era" of 19 November 2026). |
+
 ## Freeze Gates
 
 The study lead decided the protocol freeze at 22 UTC on 5 November 2026 (`config.PROSPECTIVE_FREEZE_UTC`), after the
@@ -852,7 +873,7 @@ The prospective boundary is set by the agent model's training-data cutoff and mo
 The historical analysis reports validation and locked-test scores and the primary estimand for each agent run and
 for the scripted arm, cyclone-clustered intervals, per-season and jackknife checks, null false-claim counts with
 exact binomial intervals, pass or fail for the temporal-leakage and seeded-defect checks, the split demonstration,
-observed evaluator defects and agent failure modes, and results by data era.
+and observed evaluator defects and agent failure modes; results by data era were dropped on 19 November 2026.
 
 The 2026 analysis reports eligible cyclone, case, and event counts, paired Brier differences with qualified
 intervals, SHIPS-RII results on the matched subset only, developmental-versus-real-time field comparisons when a
