@@ -196,6 +196,118 @@ def predictors_used(evaluator, candidate_path: Path, isolation: str = "docker",
     return {"status": "ok", "n_predictors_used": len(used), **out, "used": [names[j] for j in used]}
 
 
+def version_groups(n_rows: int, n_versions: int, versions_per_batch: int) -> np.ndarray:
+    """Group labels for `cyclone_batches` over `n_versions` stacked copies of `n_rows` rows.
+
+    `cyclone_batches` puts the members of a group in different batches. Version b of
+    row i joins group i + n_rows * (b % k), except the two unchanged copies (b = 0, 1),
+    which share group i with every version b where b % k = 0, so that they never meet in
+    one batch; a batch then holds up to k versions of each row.
+    """
+    k = max(1, int(versions_per_batch))
+    version = np.repeat(np.arange(n_versions), n_rows)
+    slot = np.where(version < 2, 0, version % k)
+    return np.tile(np.arange(n_rows), n_versions) + n_rows * slot
+
+
+def permutation_importance(evaluator, candidate_path: Path, isolation: str = "docker",
+                           runner_image: str | None = None, seed: int = config.ARTIFACT_SEED,
+                           last_fit_season: int = config.IMPORTANCE_LAST_FIT_SEASON,
+                           n_permutations: int = config.IMPORTANCE_PERMUTATIONS,
+                           versions_per_batch: int = config.IMPORTANCE_VERSIONS_PER_BATCH,
+                           timeout_seconds: int = config.IMPORTANCE_TIMEOUT_SECONDS) -> dict:
+    """Permutation importance of every candidate-visible predictor, within the fitting partition.
+
+    The candidate is fitted on the fitting-partition seasons through `last_fit_season`
+    and predicts the later fitting-partition seasons (the split is by season, so each
+    physical cyclone is on one side). For each predictor, its column is permuted across
+    those target cases `n_permutations` times, and the predictor's importance is the
+    mean, over the permutations, of the increase in mean Brier score on the 30 kt labels
+    over the unpermuted predictions. No validation or locked case is read.
+
+    Every version of the target cases (two unchanged copies and one per predictor and
+    permutation) is predicted in one call, in batches of up to `versions_per_batch`
+    versions of each case rather than in batches of one case per cyclone (decision of
+    2026-11-19). The two unchanged copies of each case fall in different batches with
+    different companions; if they differ by more than `config.IMPORTANCE_COPY_TOLERANCE`
+    (the largest difference is recorded), the candidate's predictions depend on more
+    than the row (randomness, or the rest of the batch, which reading another case of the
+    same cyclone would require), no importance is defined, and the status is
+    `batch_dependent`. A predictor whose target column has fewer than two distinct values,
+    a missing value counting as one, is untestable and has importance 0 by construction.
+    """
+    fit_x, fit_y, meta = evaluator.matrices("fit")
+    seasons = meta["season"].to_numpy()
+    if (meta.groupby("physical_id")["season"].nunique() > 1).any():
+        raise ValueError("a physical cyclone spans two seasons; the season split would divide it")
+    inner, target = seasons <= last_fit_season, seasons > last_fit_season
+    if not inner.any() or not target.any():
+        raise ValueError(f"no fitting-partition seasons on one side of {last_fit_season}")
+    x, y = fit_x[target], fit_y[target]
+    n, p = x.shape
+    rng = np.random.default_rng(seed)
+    n_versions = 2 + p * n_permutations
+    stacked = np.tile(x, (n_versions, 1))  # one preallocated array; each version then permutes one column
+    untestable = []
+    for j in range(p):
+        column = x[:, j]
+        observed = column[~np.isnan(column)]
+        if len(np.unique(observed)) + int(len(observed) < n) < 2:
+            untestable.append(j)
+        for r in range(n_permutations):
+            version = 2 + j * n_permutations + r
+            stacked[version * n:(version + 1) * n, j] = column[rng.permutation(n)]
+    groups = version_groups(n, n_versions, versions_per_batch)
+    predictions, failure = evaluator.predict(candidate_path, fit_x[inner], fit_y[inner], stacked, groups,
+                                             timeout_seconds=timeout_seconds, isolation=isolation,
+                                             runner_image=runner_image)
+    out = {"fit_seasons": [int(seasons[inner].min()), int(seasons[inner].max())],
+           "target_seasons": [int(seasons[target].min()), int(seasons[target].max())],
+           "target_cases": n, "target_cyclones": int(meta["physical_id"][target].nunique()),
+           "n_predictors": p, "n_permutations": n_permutations, "seed": seed}
+    if failure is not None:
+        return {"status": failure.status, "detail": failure.detail, **out}
+    copies = predictions.reshape(n_versions, n)
+    out["max_copy_difference"] = float(np.max(np.abs(copies[0] - copies[1])))
+    if out["max_copy_difference"] > config.IMPORTANCE_COPY_TOLERANCE:
+        return {"status": "batch_dependent", **out}
+    brier = float(np.mean((copies[0] - y) ** 2))
+    increases = (np.mean((copies[2:] - y) ** 2, axis=1) - brier).reshape(p, n_permutations)
+    names = evaluator.features
+    return {"status": "ok", **out, "brier_unpermuted": brier,
+            "untestable": [names[j] for j in untestable],
+            "importance": {names[j]: {"mean": float(increases[j].mean()), "sd": float(increases[j].std(ddof=1))
+                                      if n_permutations > 1 else 0.0} for j in range(p)}}
+
+
+def release_importance(workdir: Path, evaluator, isolation: str = "docker",
+                       runner_image: str | None = None, out: Path | None = None) -> dict:
+    """Permutation importance for every Ladder release of one agent run, in release order.
+
+    Restricted to the releases (attempts whose score was a Ladder improvement) by the
+    decision of 2026-11-19; the other scored candidates are not described. Every
+    release's file is checked before any fit, and with `out` the result is rewritten
+    after each release, so a later failure keeps the releases already described.
+    """
+    workdir = Path(workdir)
+    attempts = read_attempts(workdir)
+    codes = check_kept_candidates(workdir, attempts)
+    releases = [a.index for a in attempts if a.ladder_improved]
+    missing = [i for i in releases if i not in codes]
+    if missing:
+        raise ValueError(f"Ladder releases without a kept candidate file: {missing}")
+    selected = ladder_best(attempts)
+    result = {"workdir": str(workdir), "selected_index": selected.index if selected else None,
+              "release_indices": releases, "releases": []}
+    for index in releases:
+        result["releases"].append({"index": index, **static_measures(codes[index]),
+                                   "importance": permutation_importance(
+                                       evaluator, workdir / f"candidate_{index:04d}.py", isolation, runner_image)})
+        if out is not None:
+            write(result, out)
+    return result
+
+
 def read_attempts(workdir: Path) -> list[Attempt]:
     """The run's attempt records, refusing a log too old to identify its candidates."""
     records = read_jsonl(Path(workdir) / "attempts.jsonl")

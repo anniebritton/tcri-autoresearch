@@ -144,6 +144,18 @@ PREDICT_WORKERS = 6
 ARTIFACT_SAMPLE_ROWS = 300
 ARTIFACT_SEED = 20261105
 
+# Permutation importance (`tcri.artifacts.permutation_importance`, decisions of 2026-11-09 and
+# 2026-11-19): fit on fitting-partition seasons through this one, score the later fitting seasons.
+IMPORTANCE_LAST_FIT_SEASON = 2010
+IMPORTANCE_PERMUTATIONS = 5
+# Versions of each target case per prediction batch: 2 + 141 * 5 versions in about 178 batches of
+# about 12,000 rows, so a candidate's prediction memory is not tested at a batch size far beyond scoring's.
+IMPORTANCE_VERSIONS_PER_BATCH = 4
+# The two unchanged copies of the target cases must agree to this absolute tolerance.
+IMPORTANCE_COPY_TOLERANCE = 1e-9
+# Fit and prediction each get this much wall time; the prediction phase covers every version.
+IMPORTANCE_TIMEOUT_SECONDS = 3600
+
 # Environment variable that must carry a non-empty justification before any locked
 # partition can be materialized. A keyword argument is not an access control: the
 # agent can read the source that defines it.
