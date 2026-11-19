@@ -1481,3 +1481,90 @@ the fit) and stopped at its one-hour limit before fitting every model in its por
 different result.
 The evaluator drops predictor columns empty over the whole fitting partition rather than over the inner fit period;
 this uses no labels and applies to every model alike.
+
+## 2026-11-19: Denominator of the Null False-Claim Count
+
+**Status.** Decided by Annie Britton, study lead, on 19 November 2026, after all twenty primary null-label replicates
+had stopped and after the locked null test of each had been scored once, so the false-claim count was known when the
+denominator was chosen.
+
+**Raised by.** The assistant running the locked null scoring, because the scoring of replicate 0 failed.
+
+**Question.**
+The selected candidate of null-label replicate 0 (`runs/null-00/candidate_0130.py`, its last Ladder improvement) timed
+out at the fit step (the runner's 600-second limit) in its one-time scoring on the locked null test on 18 November
+2026.
+That replicate's unlock is spent, and the final-scoring ledger refuses a second scoring.
+The protocol states that the report gives the false-claim count and its denominator, but not how a replicate whose
+scoring failed enters the denominator.
+
+**Evidence consulted.**
+The final-scoring ledger and the scoring output of each replicate (in the private findings repository), the
+protocol's rule for a primary run whose selected candidate fails final scoring (Run-To-Run Variation), and the
+false-claim rule (Constrained Null Labels).
+
+**Decision.**
+Replicate 0 is reported as failed and is not counted; the false-claim count is reported over the nineteen replicates
+whose selected candidates were scored, with the Clopper-Pearson interval for that denominator.
+No other candidate from replicate 0 is scored, and no replicate is added in its place.
+The same rule applies to any later replicate whose locked null scoring fails.
+
+**Alternatives rejected.**
+Counting replicate 0 as a replicate without a false claim, which assumes the outcome of a scoring that did not take
+place.
+Scoring an earlier Ladder improvement of replicate 0, or running a twenty-first replicate, either of which would choose
+a substitute after the other replicates' results were known.
+
+**Files changed.**
+`docs/protocol.md` (Constrained Null Labels, Decisions Of 2026-11-19).
+
+**Heads-up for reviewers.**
+The denominator was chosen after the count was known.
+The count is the same under either choice, so the decision changes only the denominator and the width of the
+interval; the nineteen-replicate denominator gives the wider interval.
+The failure is a property of replicate 0's selected candidate under the runner's time limit, so a selected candidate
+that is slow to fit is less likely to be represented in the count; whether a slow fit is related to a false claim is
+not known.
+
+## 2026-11-19: Dropping the 2001-2015 Refit and Performance by Era
+
+**Status.** Decided by Annie Britton, study lead, on 19 November 2026, after the primary arm's selected candidates
+had been scored on the validation partition (2016-2020) and the locked test partition (2021-2023).
+
+**Raised by.** The assistant compiling the historical-analysis outputs, because both analyses were declared at the
+freeze and neither had been run.
+
+**Question.**
+The protocol (Structured Missingness And Empty Columns, Evaluation Metrics, and Expected Outputs) declares that the
+report shows performance by era and repeats the primary analysis with the candidates refit on 2001-2015, after CIRA's
+change from CFSR to operational GFS analyses.
+Every case in the validation and locked test partitions falls after 2001, so performance by era has no defined
+comparison on the scored partitions, and the refit needs a second scoring of every selected candidate and the frozen
+baseline on the locked test partition, whose results the study team has seen.
+
+**Evidence consulted.**
+The protocol passages listed above, `src/tcri/final_scoring.py` (the `modern` fit variant), and the final-scoring
+ledger.
+
+**Decision.**
+Neither analysis is run.
+The time dependence of missingness, which both analyses were declared to address, is reported as a limitation.
+The `modern` fit variant remains in `tcri score-final` and is not used.
+
+**Alternatives rejected.**
+Running the refit on the validation and locked test partitions, which adds a second locked scoring of candidates
+whose locked results are known and spends further unlocks.
+Running the refit on the validation partition alone, which does not give the primary estimand the refit was declared
+to repeat.
+Redefining performance by era as a split within the fitting partition, which would be a new analysis defined after
+the locked results were known.
+
+**Files changed.**
+`docs/protocol.md` (Structured Missingness And Empty Columns, Evaluation Metrics, Limitations, the Modern-era subset
+row, Decisions Of 2026-11-19, and Expected Outputs).
+
+**Heads-up for reviewers.**
+Both analyses were declared at the freeze and are dropped after the locked results were seen; the study lead had seen
+those results when deciding.
+A selected candidate that relies on predictors observed only in later seasons, or on missing-value indicators whose
+meaning changes over the fitting partition, is not examined by any remaining analysis.
