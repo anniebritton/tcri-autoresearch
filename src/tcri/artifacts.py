@@ -86,8 +86,14 @@ ADDED_LIBRARY_MODELS = {
     "lightgbm": ("LGBMClassifier", "LGBMRegressor", "LGBMRanker", "train"),
     "xgboost": ("XGBClassifier", "XGBRegressor", "XGBRFClassifier", "XGBRFRegressor", "train"),
     "catboost": ("CatBoostClassifier", "CatBoostRegressor", "CatBoost", "train"),
-    "statsmodels": ("Logit", "Probit", "GLM", "MNLogit", "logit", "probit", "glm"),
+    "statsmodels": ("Logit", "Probit", "MNLogit", "GLM", "GEE", "OLS", "WLS", "Poisson", "NegativeBinomial",
+                    "BinomialBayesMixedGLM", "logit", "probit", "mnlogit", "glm", "gee", "ols", "wls", "poisson"),
 }
+# statsmodels reuses model names for link functions (`families.links.Logit`), so its models
+# count only when reached through a module that defines models.
+STATSMODELS_MODEL_MODULES = ("statsmodels.api", "statsmodels.formula.api", "statsmodels.discrete",
+                             "statsmodels.genmod.generalized_linear_model", "statsmodels.genmod.generalized_estimating_equations",
+                             "statsmodels.genmod.bayes_mixed_glm", "statsmodels.regression")
 
 
 def model_classes(tree: ast.Module) -> list[str]:
@@ -104,6 +110,8 @@ def model_classes(tree: ast.Module) -> list[str]:
     for root, names in ADDED_LIBRARY_MODELS.items():
         for path in library_references(tree, root):
             name = path.split(".")[-1]
+            if root == "statsmodels" and (".links." in path or not path.startswith(STATSMODELS_MODEL_MODULES)):
+                continue
             if name in names:
                 out.add(name if name[:1].isupper() else f"{root}.{name}")
     return sorted(out)

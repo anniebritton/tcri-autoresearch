@@ -277,3 +277,24 @@ def fit(X, y):
     assert m["model_classes"] == ["CatBoostClassifier", "LGBMClassifier", "LogisticRegression", "Logit",
                                   "lightgbm.train", "xgboost.train"]
     assert m["wide_memory_libraries"] == ["catboost", "lightgbm", "statsmodels", "xgboost"]
+
+
+def test_statsmodels_models_count_and_link_functions_do_not():
+    source = """
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
+from statsmodels.genmod.families.links import Probit
+
+def fit(df, X, y):
+    a = sm.GLM(y, X, family=sm.families.Binomial(link=sm.families.links.Logit()))
+    b = smf.logit("y ~ x", df)
+    c = Probit()
+    return a, b, c
+"""
+    assert artifacts.static_measures(source)["model_classes"] == ["GLM", "statsmodels.logit"]
+
+
+def test_a_loaded_booster_alone_is_not_a_model_class():
+    source = "import lightgbm as lgb\n\ndef fit(path):\n    return lgb.Booster(model_file=path)\n"
+    m = artifacts.static_measures(source)
+    assert m["model_family"] == "no model class" and m["wide_memory_libraries"] == ["lightgbm"]

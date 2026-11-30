@@ -446,7 +446,8 @@ The run shown in single-model diagnostic figures is primary run 1, fixed before 
 A run stopped by a host failure is not a primary run and is restarted,
 while a run paused by the study lead is resumed (decisions of 2026-11-06).
 `tcri artifacts` describes each run's candidates without running them on validation or locked data: for every kept
-candidate, the scikit-learn model classes it refers to (its model family), its lines of code excluding blanks,
+candidate, the model classes it refers to (its model family: scikit-learn estimators, and for the wide-memory arm
+the LightGBM, XGBoost, CatBoost, and statsmodels models it may also import), its lines of code excluding blanks,
 comments, and docstrings, and its count of numeric literals other than 0 and 1, which includes constants tuned
 against the released score; and for the selected candidate, the iteration that released it (counted from 0) and the
 number of predictors its predictions depend on.
