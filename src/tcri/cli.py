@@ -296,6 +296,13 @@ def cmd_reconcile_audit(args: argparse.Namespace) -> None:
     print(json.dumps(event, indent=2))
 
 
+def cmd_acknowledge_interrupted(args: argparse.Namespace) -> None:
+    from tcri import final_scoring
+
+    events = final_scoring.acknowledge_interrupted(args.unlock_utc, args.reason)
+    print(json.dumps(events, indent=2))
+
+
 def cmd_estimand(args: argparse.Namespace) -> None:
     from tcri import final_scoring
 
@@ -435,6 +442,15 @@ def build_parser() -> argparse.ArgumentParser:
     reconcile.add_argument("--entry-utc", required=True, help="the audit entry's utc value, exactly as recorded")
     reconcile.add_argument("--reason", required=True, help="why this unlock scored nothing")
     reconcile.set_defaults(func=cmd_reconcile_audit)
+
+    interrupted = subparsers.add_parser(
+        "acknowledge-interrupted",
+        help="record that a locked scoring session was killed before writing any output, so its open candidate "
+             "may be scored once more",
+    )
+    interrupted.add_argument("--unlock-utc", required=True, help="the session's unlock_utc, exactly as recorded")
+    interrupted.add_argument("--reason", required=True, help="how the session was killed and that no result was seen")
+    interrupted.set_defaults(func=cmd_acknowledge_interrupted)
 
     estimand = subparsers.add_parser("estimand", help="primary difference of differences from two score-final runs")
     estimand.add_argument("--validation", required=True, help="validation .npz from score-final")

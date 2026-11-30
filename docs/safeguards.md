@@ -90,6 +90,18 @@ where `<utc>` is the entry's `utc` value exactly as it appears in the audit; the
 no unlock or one already accounted for, appends an `audit_reconciled` event to the ledger, and leaves the audit
 untouched.
 `tcri score-final` holds the ledger lock from its pre-check through the unlock and the scoring.
+A locked session whose process is killed outright writes neither a scored nor a failed entry for the candidate it
+was fitting, so the ledger would refuse that candidate for good although it was never scored.
+Only the study lead may acknowledge such a session, with
+
+```sh
+uv run python -m tcri.cli acknowledge-interrupted --unlock-utc <utc> --reason <text>
+```
+
+where `<utc>` is the session's `unlock_utc` in the ledger; the command holds the ledger lock, so no session can still
+be running, refuses a session that completed, ended with an error, wrote an output file, or has no candidate left
+open, and appends one `final_scoring_interrupted` event per open candidate, after which that candidate may be scored
+once more.
 Running with a different `HOME` or `TCRI_UNLOCK_AUDIT_PATH` starts a separate audit, which the code cannot prevent
 but which is detectable, because every scoring output records the audit path, the ledger path, and the session's
 unlock time.

@@ -91,6 +91,7 @@ import json
 import os
 import re
 import threading
+from collections import Counter
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -232,6 +233,49 @@ def reconcile_audit(entry_utc: str, reason: str) -> dict:
     return event
 
 
+def acknowledge_interrupted(unlock_utc: str, reason: str) -> list[dict]:
+    """Record that a locked session was killed before it produced any output.
+
+    A process killed outright (for instance by the shell that started it) writes neither
+    a scored nor a failed entry for the candidate it was fitting, and no output file, so
+    that candidate stays `started` and `check_locked` refuses it forever. This records,
+    for each such candidate of the session with this unlock, that its scoring never
+    completed; `check_locked` then allows one further scoring of it. Holding the ledger
+    lock shows no session is still running. It refuses a session that completed, that
+    wrote an output, or that has no candidate left open. The investigator attests that
+    no result of the session was seen; the entry records who made it and erases nothing.
+    """
+    if not reason or not reason.strip():
+        raise ValueError("acknowledging an interrupted session requires a reason")
+    with ledger_lock():
+        ledger = read_jsonl(ledger_path())
+        sessions = [r for r in ledger if r.get("event") == "final_scoring_session" and r.get("unlock_utc") == unlock_utc]
+        if len(sessions) != 1:
+            raise LedgerError(f"the ledger has {len(sessions)} scoring sessions with unlock {unlock_utc}, not one")
+        output = sessions[0]["output"]
+        ended = [r for r in ledger if r.get("output") == output
+                 and r.get("event") in ("final_scoring_completed", "final_scoring_aborted")]
+        if ended:
+            raise LedgerError(f"the session {output} ended with {ended[0]['event']}; it was not interrupted")
+        for suffix in (".json", ".npz"):
+            if Path(output).with_suffix(suffix).exists():
+                raise LedgerError(f"the session wrote {output}{suffix}; it produced output, so it was not interrupted")
+        in_session = [r for r in ledger if r.get("output") == output and r.get("unlock_utc") == unlock_utc]
+        closed = {r["candidate"] for r in in_session
+                  if r.get("event") in ("final_scoring_scored", "final_scoring_failed", "final_scoring_interrupted")}
+        open_ = [r for r in in_session if r.get("event") == "final_scoring_started" and r["candidate"] not in closed]
+        if not open_:
+            raise LedgerError(f"the session {output} has no candidate left without a scored or failed entry")
+        events = [{
+            "event": "final_scoring_interrupted", "reason": reason.strip(), "user": getpass.getuser(), "utc": _utc(),
+            **{k: r[k] for k in ("candidate", "candidate_path", "code_hash", "unlock_utc", "partition",
+                                 "fit_variant", "label_set", "output") if k in r},
+            **({"arm": r["arm"]} if "arm" in r else {}),
+        } for r in open_]
+        _append(*events)
+    return events
+
+
 def _append(*events: dict) -> None:
     ledger_path().parent.mkdir(parents=True, exist_ok=True)
     with ledger_path().open("a") as handle:
@@ -299,10 +343,14 @@ def check_locked(
             "`tcri reconcile-audit --entry-utc <utc> --reason <text>` before scoring"
         )
     ledger = read_jsonl(ledger_path())
-    started = {
-        (r["code_hash"], r["partition"], r["fit_variant"], r["label_set"])
-        for r in ledger if r.get("event") == "final_scoring_started"
-    }
+    # A scoring killed before any output, and acknowledged with `acknowledge_interrupted`,
+    # does not count: a candidate is spent when it has more starts than acknowledgements.
+    def key_of(r: dict) -> tuple:
+        return (r["code_hash"], r["partition"], r["fit_variant"], r["label_set"])
+
+    starts = Counter(key_of(r) for r in ledger if r.get("event") == "final_scoring_started")
+    starts.subtract(Counter(key_of(r) for r in ledger if r.get("event") == "final_scoring_interrupted"))
+    started = {key for key, count in starts.items() if count > 0}
     failed = {
         (r["code_hash"], r["partition"], r["fit_variant"], r["label_set"]): r.get("output")
         for r in ledger if r.get("event") == "final_scoring_failed"

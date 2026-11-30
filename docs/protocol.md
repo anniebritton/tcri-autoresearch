@@ -652,7 +652,9 @@ The second is the investigators, who could otherwise choose metrics, subsets, or
 The estimand, metric, references, interval method, probability bins, basin weighting, sensitivity analyses, and
 prospective floors were fixed and dated before any locked outcome was computed, in the manner of a preregistration
 (Nosek et al. 2018).
-Each final candidate is scored on the locked test once, under an audited unlock and a ledger that refuses repeats.
+Each final candidate is scored on the locked test once, under an audited unlock and a ledger that refuses repeats;
+a scoring killed before it wrote any output is acknowledged in the ledger and does not count as that one scoring
+(decisions of 2026-11-30).
 Every iteration, including failed and audit-rejected sessions, stays in the append-only log, secondary analyses are
 descriptive, and 2026 storms that predate the agent model's training-data cutoff are labelled out-of-sample rather
 than prospective.
@@ -832,6 +834,16 @@ The reasons and the heads-up for reviewers are in [`decision-log.md`](decision-l
 | Denominator of the null false-claim count | Null-label replicate 0, whose selected candidate timed out at the fit step in its one-time locked null scoring, is reported as failed and is not counted; the false-claim count is reported over the nineteen replicates that were scored, with its Clopper-Pearson interval, and no candidate or replicate is substituted (decision-log entry "Denominator of the Null False-Claim Count" of 19 November 2026). |
 | 2001-2015 refit and performance by era | The repetition of the primary analysis with a 2001-2015 refit (`tcri score-final --fit-variant modern`) and the report of performance by era are dropped and not run; the time dependence of missingness is reported as a limitation (decision-log entry "Dropping the 2001-2015 Refit and Performance by Era" of 19 November 2026). |
 | Predictor importance for the Ladder releases | The second step of the predictors-across-iterations analysis describes each primary run's Ladder releases only, not every scored candidate, and predicts the 2011-2015 cases in batches of up to four versions of each case instead of one case per cyclone, with the two unchanged copies of each case in different batches and a candidate whose copies differ by more than 1e-9 reported as batch-dependent (decision-log entry "Predictor Importance for the Ladder Releases" of 19 November 2026). |
+
+## Decisions Of 2026-11-30
+
+Made by Annie Britton, study lead, on 30 November 2026, after the wide-memory arm's first locked scoring session was
+killed before it wrote any output.
+The reasons and the heads-up for reviewers are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| A locked scoring killed before any output | A locked session whose process was killed after its unlock, with a candidate recorded as started but neither scored nor failed and no output file written, is acknowledged by the study lead with `tcri acknowledge-interrupted`; that candidate may then be scored once more, and the original start, the session, and the acknowledgement stay in the ledger (decision-log entry "A Locked Scoring Session Killed Before Any Output" of 30 November 2026). |
 
 ## Freeze Gates
 

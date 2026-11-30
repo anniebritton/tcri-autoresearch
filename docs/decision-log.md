@@ -1640,3 +1640,53 @@ equal.
 The importance is descriptive, is computed on fitting-partition cases only, and returns to no agent and to no
 estimand.
 The study lead had seen the locked-test results when deciding.
+
+## 2026-11-30: A Locked Scoring Session Killed Before Any Output
+
+**Status.** Decided by Annie Britton, study lead, on 30 November 2026, after the wide-memory arm's first locked
+scoring session was killed and before any of the arm's candidates was scored on the locked test partition
+(2021-2023).
+
+**Raised by.** The assistant, on reading the final-scoring ledger after the session ended.
+
+**Question.**
+The study lead started the wide-memory arm's locked scoring (`~/.tcri/score_wide_locked.sh`, session 1: the selected
+candidates of `runs/wide-01` to `runs/wide-05` with the frozen baseline) through the coding assistant's shell, and
+interrupting the assistant ended the process.
+The unlock audit records the session's unlock at 17:03:47 UTC; the ledger records the session and the start of
+`wide-01`'s scoring at 17:03:57 UTC and nothing after, and the session wrote no output file.
+The process was killed without its exception handlers running, so `wide-01` has neither a scored nor a failed entry,
+and the ledger, which counts every start as the candidate's one locked scoring, refuses it for good.
+No prediction, score, or other value of the locked partition was written or shown.
+Should `wide-01` be scored, or reported as failed like null-label replicate 0?
+
+**Evidence consulted.**
+`~/.tcri/final-scoring-ledger.jsonl` and `~/.tcri/unlock-audit.jsonl` (the entries above), the final-scoring output
+directory (no file from the session), the process table and the container list (nothing left running), and
+`src/tcri/final_scoring.py` (`check_locked`, `_score_and_write`).
+
+**Decision.**
+A locked session whose process was killed after its unlock, leaving a candidate started but neither scored nor
+failed and no output file, is acknowledged by the study lead with `tcri acknowledge-interrupted`, which appends one
+`final_scoring_interrupted` event per open candidate; such a candidate may then be scored once more.
+The command holds the ledger lock, so no session can be running, and refuses a session that completed, ended with an
+error, wrote an output file, or has no open candidate.
+`wide-01` is acknowledged under this rule and scored in a new session with `wide-02` to `wide-05`.
+
+**Alternatives rejected.**
+Reporting `wide-01` as failed final scoring, as null-label replicate 0 was: that replicate's candidate ran and timed
+out at the fit step, whereas `wide-01`'s scoring was stopped by the harness's operator and says nothing about the
+candidate, and dropping it would cut the arm's five real-label runs to four.
+Editing the ledger to remove the start, which the append-only ledger exists to prevent.
+
+**Files changed.**
+`src/tcri/final_scoring.py`, `src/tcri/cli.py`, `tests/test_final_scoring.py`, `docs/protocol.md` (Decisions Of
+2026-11-30, and the rule that each final candidate is scored once), `docs/safeguards.md`, and `AGENTS.md`
+(Running It).
+
+**Heads-up for reviewers.**
+The rule rests on the study lead's attestation that no result of the killed session was seen; the ledger shows that
+no output was written, but it cannot show what a killed process held in memory, and the session had read the locked
+partition's labels into memory before it was killed.
+The rule was written after this one session needed it and applies to any later session in the same state.
+The wide-memory arm is exploratory and is not part of the preregistered analysis.
