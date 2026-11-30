@@ -91,7 +91,7 @@ def predict(model, x, feature_names):
 
 def test_static_measures_of_the_starting_stub_and_an_unparsable_file():
     stub = artifacts.static_measures((config.REPO_ROOT / "candidates" / "start.py").read_text())
-    assert stub["model_family"] == "no scikit-learn model class" and stub["numeric_literals"] == 0
+    assert stub["model_family"] == "no model class" and stub["numeric_literals"] == 0
     assert artifacts.static_measures("def fit(:\n")["parsed"] is False
 
 
@@ -255,3 +255,46 @@ def test_release_importance_checks_every_release_file_before_fitting_anything(tm
     (tmp_path / "attempts.jsonl").write_text("".join(json.dumps(asdict(r)) + "\n" for r in records))
     with pytest.raises(ValueError, match=r"without a kept candidate file: \[1\]"):
         artifacts.release_importance(tmp_path, evaluator=None)  # no evaluator: any fit would fail first
+
+
+def test_model_family_names_the_added_libraries_models_and_not_their_data_containers():
+    source = """
+import lightgbm as lgb
+import xgboost
+from catboost import CatBoostClassifier, Pool
+import statsmodels.api as sm
+from sklearn.linear_model import LogisticRegression
+
+def fit(X, y):
+    a = lgb.LGBMClassifier(n_estimators=10)
+    b = lgb.train({}, lgb.Dataset(X, y), callbacks=[lgb.early_stopping(5)])
+    c = xgboost.train({}, xgboost.DMatrix(X, y))
+    d = CatBoostClassifier().fit(Pool(X, y))
+    e = sm.Logit(y, X).fit()
+    return a, b, c, d, e, LogisticRegression()
+"""
+    m = artifacts.static_measures(source)
+    assert m["model_classes"] == ["CatBoostClassifier", "LGBMClassifier", "LogisticRegression", "Logit",
+                                  "lightgbm.train", "xgboost.train"]
+    assert m["wide_memory_libraries"] == ["catboost", "lightgbm", "statsmodels", "xgboost"]
+
+
+def test_statsmodels_models_count_and_link_functions_do_not():
+    source = """
+import statsmodels.api as sm
+import statsmodels.formula.api as smf
+from statsmodels.genmod.families.links import Probit
+
+def fit(df, X, y):
+    a = sm.GLM(y, X, family=sm.families.Binomial(link=sm.families.links.Logit()))
+    b = smf.logit("y ~ x", df)
+    c = Probit()
+    return a, b, c
+"""
+    assert artifacts.static_measures(source)["model_classes"] == ["GLM", "statsmodels.logit"]
+
+
+def test_a_loaded_booster_alone_is_not_a_model_class():
+    source = "import lightgbm as lgb\n\ndef fit(path):\n    return lgb.Booster(model_file=path)\n"
+    m = artifacts.static_measures(source)
+    assert m["model_family"] == "no model class" and m["wide_memory_libraries"] == ["lightgbm"]

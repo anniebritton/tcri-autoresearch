@@ -79,13 +79,41 @@ def library_references(tree: ast.Module, root: str) -> list[str]:
     return sorted(p for p in found if not any(q.startswith(p + ".") for q in found))
 
 
+# The models the wide-memory arm's added libraries offer: a class by its name, and a
+# training function as `library.function`. Data containers (`lightgbm.Dataset`,
+# `xgboost.DMatrix`, `catboost.Pool`), callbacks, and loaded `Booster` objects are not models.
+ADDED_LIBRARY_MODELS = {
+    "lightgbm": ("LGBMClassifier", "LGBMRegressor", "LGBMRanker", "train"),
+    "xgboost": ("XGBClassifier", "XGBRegressor", "XGBRFClassifier", "XGBRFRegressor", "train"),
+    "catboost": ("CatBoostClassifier", "CatBoostRegressor", "CatBoost", "train"),
+    "statsmodels": ("Logit", "Probit", "MNLogit", "GLM", "GEE", "OLS", "WLS", "Poisson", "NegativeBinomial",
+                    "BinomialBayesMixedGLM", "logit", "probit", "mnlogit", "glm", "gee", "ols", "wls", "poisson"),
+}
+# statsmodels reuses model names for link functions (`families.links.Logit`), so its models
+# count only when reached through a module that defines models.
+STATSMODELS_MODEL_MODULES = ("statsmodels.api", "statsmodels.formula.api", "statsmodels.discrete",
+                             "statsmodels.genmod.generalized_linear_model", "statsmodels.genmod.generalized_estimating_equations",
+                             "statsmodels.genmod.bayes_mixed_glm", "statsmodels.regression")
+
+
 def model_classes(tree: ast.Module) -> list[str]:
-    """scikit-learn model classes the source refers to, such as `LogisticRegression`."""
+    """Model classes the source refers to, such as `LogisticRegression` or `LGBMClassifier`.
+
+    scikit-learn estimators by class name, and the models of the wide-memory arm's added
+    libraries (`ADDED_LIBRARY_MODELS`), a training function named with its library.
+    """
     out = set()
     for path in library_references(tree, "sklearn"):
         parts = path.split(".")
         if len(parts) >= 3 and parts[1] in ESTIMATOR_MODULES and parts[-1][:1].isupper():
             out.add(parts[-1])
+    for root, names in ADDED_LIBRARY_MODELS.items():
+        for path in library_references(tree, root):
+            name = path.split(".")[-1]
+            if root == "statsmodels" and (".links." in path or not path.startswith(STATSMODELS_MODEL_MODULES)):
+                continue
+            if name in names:
+                out.add(name if name[:1].isupper() else f"{root}.{name}")
     return sorted(out)
 
 
@@ -130,10 +158,9 @@ def static_measures(source: str) -> dict:
     return {
         "parsed": True,
         "model_classes": classes,
-        "model_family": "+".join(classes) if classes else "no scikit-learn model class",
+        "model_family": "+".join(classes) if classes else "no model class",
         "uses_scipy_optimize": any(p.startswith("scipy.optimize") for p in library_references(tree, "scipy")),
-        # The wide-memory arm's added libraries the source refers to; their classes are
-        # not in `model_family`, which names scikit-learn classes only.
+        # The wide-memory arm's added libraries the source refers to, models or not.
         "wide_memory_libraries": [root for root in WIDE_MEMORY_LIBRARIES if library_references(tree, root)],
         "lines_of_code": lines_of_code(source, tree),
         "numeric_literals": len(literals),
