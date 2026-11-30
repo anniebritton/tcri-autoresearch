@@ -20,8 +20,9 @@ Rules that make the locked result auditable:
   immediately before that candidate's own predictions, and followed by a
   `final_scoring_scored` or `final_scoring_failed` entry even when scoring raises. A
   session that crashes mid-scoring still consumes the scoring of the candidate it was
-  on, and of no other; recovering from that is an investigator decision, recorded by
-  hand, not a retry.
+  on, and of no other. A process killed outright writes neither entry and no output;
+  the study lead may acknowledge such a session once per candidate with
+  `tcri acknowledge-interrupted`, after which that candidate may be scored once more.
 * Every unlock in the audit must be accounted for in the ledger, either by the scoring
   session that made it (its `unlock_utc`, on a session, refusal, or abort event) or by
   an explicit `audit_reconciled` event written by `tcri reconcile-audit`. An
@@ -91,6 +92,7 @@ import json
 import os
 import re
 import threading
+from collections import Counter
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -232,6 +234,62 @@ def reconcile_audit(entry_utc: str, reason: str) -> dict:
     return event
 
 
+def acknowledge_interrupted(unlock_utc: str, reason: str) -> list[dict]:
+    """Record that a locked session was killed before it produced any output.
+
+    A process killed outright (for instance by the shell that started it) writes neither
+    a scored nor a failed entry for the candidate it was fitting, and no output file, so
+    that candidate stays `started` and `check_locked` refuses it forever. This records,
+    for each such candidate of the session with this unlock, that its scoring never
+    completed; `check_locked` then allows one further scoring of it. Holding the ledger
+    lock shows no scoring session is still running; the study lead also confirms that no
+    runner container from it is left. It refuses a session that completed, that wrote an
+    output (including the baseline's stored predictions), that has no candidate left
+    open, or whose open candidate was already acknowledged once. The investigator attests that
+    no result of the session was seen; the entry records who made it and erases nothing.
+    """
+    if not reason or not reason.strip():
+        raise ValueError("acknowledging an interrupted session requires a reason")
+    with ledger_lock():
+        ledger = read_jsonl(ledger_path())
+        sessions = [r for r in ledger if r.get("event") == "final_scoring_session" and r.get("unlock_utc") == unlock_utc]
+        if len(sessions) != 1:
+            raise LedgerError(f"the ledger has {len(sessions)} scoring sessions with unlock {unlock_utc}, not one")
+        output = sessions[0]["output"]
+        ended = [r for r in ledger if r.get("output") == output
+                 and r.get("event") in ("final_scoring_completed", "final_scoring_aborted")]
+        if ended:
+            raise LedgerError(f"the session {output} ended with {ended[0]['event']}; it was not interrupted")
+        for suffix in (".json", ".npz"):
+            if Path(output).with_suffix(suffix).exists():
+                raise LedgerError(f"the session wrote {output}{suffix}; it produced output, so it was not interrupted")
+        in_session = [r for r in ledger if r.get("output") == output and r.get("unlock_utc") == unlock_utc]
+        closed = {r["candidate"] for r in in_session
+                  if r.get("event") in ("final_scoring_scored", "final_scoring_failed", "final_scoring_interrupted")}
+        open_ = [r for r in in_session if r.get("event") == "final_scoring_started" and r["candidate"] not in closed]
+        if not open_:
+            raise LedgerError(f"the session {output} has no candidate left without a scored or failed entry")
+        for r in open_:
+            # Only the baseline writes before its scored entry: its stored predictions.
+            store = _baseline_store(r["code_hash"], r["partition"], r["fit_variant"], r["label_set"])
+            if store.exists():
+                raise LedgerError(f"{r['candidate']} wrote {store} before the session ended; it produced output")
+            again = [e for e in ledger if e.get("event") == "final_scoring_interrupted"
+                     and (e["code_hash"], e["partition"], e["fit_variant"], e["label_set"])
+                     == (r["code_hash"], r["partition"], r["fit_variant"], r["label_set"])]
+            if again:
+                raise LedgerError(f"{r['candidate']} was already acknowledged as interrupted at {again[0]['utc']}; "
+                                  "a candidate is acknowledged once")
+        events = [{
+            "event": "final_scoring_interrupted", "reason": reason.strip(), "user": getpass.getuser(), "utc": _utc(),
+            **{k: r[k] for k in ("candidate", "candidate_path", "code_hash", "unlock_utc", "partition",
+                                 "fit_variant", "label_set", "output") if k in r},
+            **({"arm": r["arm"]} if "arm" in r else {}),
+        } for r in open_]
+        _append(*events)
+    return events
+
+
 def _append(*events: dict) -> None:
     ledger_path().parent.mkdir(parents=True, exist_ok=True)
     with ledger_path().open("a") as handle:
@@ -299,10 +357,14 @@ def check_locked(
             "`tcri reconcile-audit --entry-utc <utc> --reason <text>` before scoring"
         )
     ledger = read_jsonl(ledger_path())
-    started = {
-        (r["code_hash"], r["partition"], r["fit_variant"], r["label_set"])
-        for r in ledger if r.get("event") == "final_scoring_started"
-    }
+    # A scoring killed before any output, and acknowledged with `acknowledge_interrupted`,
+    # does not count: a candidate is spent when it has more starts than acknowledgements.
+    def key_of(r: dict) -> tuple:
+        return (r["code_hash"], r["partition"], r["fit_variant"], r["label_set"])
+
+    starts = Counter(key_of(r) for r in ledger if r.get("event") == "final_scoring_started")
+    starts.subtract(Counter(key_of(r) for r in ledger if r.get("event") == "final_scoring_interrupted"))
+    started = {key for key, count in starts.items() if count > 0}
     failed = {
         (r["code_hash"], r["partition"], r["fit_variant"], r["label_set"]): r.get("output")
         for r in ledger if r.get("event") == "final_scoring_failed"
@@ -523,8 +585,8 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
             store = _baseline_store(hashes[name], partition, context["fit_variant"], label_set)
             if not store.exists():
                 raise LedgerError(
-                    f"the ledger records a baseline scoring but {store} is missing; that scoring was "
-                    "interrupted, and recovering from it is an investigator decision"
+                    f"the ledger records a baseline scoring but {store} is missing; that scoring was killed "
+                    "before it wrote the store, and `tcri acknowledge-interrupted` records it if no output exists"
                 )
             stored = np.load(store)
             if not np.array_equal(stored["clusters"], clusters):

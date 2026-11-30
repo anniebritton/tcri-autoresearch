@@ -78,6 +78,7 @@ uv run python -m tcri.cli build-realtime   # the locked 2026 tables, from the ca
 uv run python -m tcri.cli score-final --partition validation --candidate NAME=PATH
 uv run python -m tcri.cli estimand --validation <npz> --locked <npz>
 uv run python -m tcri.cli reconcile-audit --entry-utc <utc> --reason <text>
+uv run python -m tcri.cli acknowledge-interrupted --unlock-utc <utc> --reason <text>
 ```
 
 Scripted search, the agent loop, and final scoring run every candidate in the runner container and refuse to run
