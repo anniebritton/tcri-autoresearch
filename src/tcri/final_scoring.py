@@ -585,8 +585,8 @@ def _score_and_write(evaluator, candidates, hashes, plan, data, stem, locked, un
             store = _baseline_store(hashes[name], partition, context["fit_variant"], label_set)
             if not store.exists():
                 raise LedgerError(
-                    f"the ledger records a baseline scoring but {store} is missing; that scoring was "
-                    "interrupted while writing it, and recovering from that is an investigator decision"
+                    f"the ledger records a baseline scoring but {store} is missing; that scoring was killed "
+                    "before it wrote the store, and `tcri acknowledge-interrupted` records it if no output exists"
                 )
             stored = np.load(store)
             if not np.array_equal(stored["clusters"], clusters):
