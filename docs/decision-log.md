@@ -1662,15 +1662,19 @@ Should `wide-01` be scored, or reported as failed like null-label replicate 0?
 
 **Evidence consulted.**
 `~/.tcri/final-scoring-ledger.jsonl` and `~/.tcri/unlock-audit.jsonl` (the entries above), the final-scoring output
-directory (no file from the session), the process table and the container list (nothing left running), and
-`src/tcri/final_scoring.py` (`check_locked`, `_score_and_write`).
+directory (no file from the session), the process table and the container list (nothing left running), the
+temporary directories the session left (an empty prediction-batch directory and the staged fitting-partition data of
+`wide-01`'s fit, both deleted), and `src/tcri/final_scoring.py` (`check_locked`, `_score_and_write`).
 
 **Decision.**
 A locked session whose process was killed after its unlock, leaving a candidate started but neither scored nor
 failed and no output file, is acknowledged by the study lead with `tcri acknowledge-interrupted`, which appends one
 `final_scoring_interrupted` event per open candidate; such a candidate may then be scored once more.
-The command holds the ledger lock, so no session can be running, and refuses a session that completed, ended with an
-error, wrote an output file, or has no open candidate.
+The command holds the ledger lock, so no scoring session can still hold it, and refuses a session that completed,
+ended with an error, wrote an output file (including the baseline's stored predictions), or has no open candidate,
+and a candidate already acknowledged once, so a candidate killed a second time is spent.
+Before acknowledging, the study lead confirms that no runner container from the session is left and deletes the
+temporary directories the killed process could not clean up.
 `wide-01` is acknowledged under this rule and scored in a new session with `wide-02` to `wide-05`.
 
 **Alternatives rejected.**

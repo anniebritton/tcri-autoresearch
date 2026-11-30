@@ -98,10 +98,14 @@ Only the study lead may acknowledge such a session, with
 uv run python -m tcri.cli acknowledge-interrupted --unlock-utc <utc> --reason <text>
 ```
 
-where `<utc>` is the session's `unlock_utc` in the ledger; the command holds the ledger lock, so no session can still
-be running, refuses a session that completed, ended with an error, wrote an output file, or has no candidate left
-open, and appends one `final_scoring_interrupted` event per open candidate, after which that candidate may be scored
-once more.
+where `<utc>` is the session's `unlock_utc` in the ledger.
+The command holds the ledger lock, so no scoring session can still hold it, and the study lead confirms beforehand
+that no runner container from the session is left.
+It refuses a session that completed, ended with an error, or wrote an output file (including the baseline's stored
+predictions), a session with no candidate left open, and a candidate already acknowledged once; otherwise it appends
+one `final_scoring_interrupted` event per open candidate, after which that candidate may be scored once more.
+A killed process also skips the cleanup of its temporary directories, which can hold the partition's features, so
+the study lead deletes any `tcri-batches-*` and `tcri-candidate-*` directories the session left in `$TMPDIR`.
 Running with a different `HOME` or `TCRI_UNLOCK_AUDIT_PATH` starts a separate audit, which the code cannot prevent
 but which is detectable, because every scoring output records the audit path, the ledger path, and the session's
 unlock time.

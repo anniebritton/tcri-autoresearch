@@ -954,3 +954,57 @@ def test_a_scored_or_failed_candidate_is_never_reopened(tmp_path, monkeypatch):
     _score(evaluator, candidates, "locked_test")
     with pytest.raises(final_scoring.LedgerError, match="ended with"):
         final_scoring.acknowledge_interrupted(evaluator.unlock_utc, "test")
+
+
+def test_only_the_killed_candidate_of_a_session_is_reopened(tmp_path, monkeypatch):
+    """A candidate scored earlier in the killed session stays spent."""
+    candidates, unlock, output = _killed_session(tmp_path, monkeypatch)
+    first = _candidates(tmp_path, "agent_run0")["agent_run0"]
+    entry = {"candidate": "agent_run0", "candidate_path": str(first), "code_hash": final_scoring.code_hash(first),
+             "unlock_utc": unlock, "partition": "locked_test", "fit_variant": "full", "label_set": "real",
+             "output": output}
+    final_scoring._append({"event": "final_scoring_started", **entry},
+                          {"event": "final_scoring_scored", "status": "ok", **entry})
+    events = final_scoring.acknowledge_interrupted(unlock, "test")
+    assert [e["candidate"] for e in events] == ["agent_run1"]
+
+
+def test_a_killed_baseline_that_stored_its_predictions_is_not_acknowledged(tmp_path, monkeypatch):
+    unlock = "2026-11-30T17:03:47.339077Z"
+    output = str(final_scoring.default_out_dir() / "locked_test-full-real-KILLED")
+    sha = final_scoring.code_hash(BASELINE)
+    store = final_scoring._baseline_store(sha, "locked_test", "full", "real")
+    store.parent.mkdir(parents=True, exist_ok=True)
+    store.write_bytes(b"partial")
+    context = {"partition": "locked_test", "fit_variant": "full", "label_set": "real", "output": output}
+    final_scoring._append(
+        {"event": "final_scoring_session", "unlock_utc": unlock, **context},
+        {"event": "final_scoring_started", "candidate": "baseline", "candidate_path": str(BASELINE),
+         "code_hash": sha, "unlock_utc": unlock, **context},
+    )
+    with pytest.raises(final_scoring.LedgerError, match="produced output"):
+        final_scoring.acknowledge_interrupted(unlock, "test")
+
+
+def test_a_candidate_is_acknowledged_once_and_a_second_kill_spends_it(tmp_path, monkeypatch):
+    candidates, unlock, _ = _killed_session(tmp_path, monkeypatch)
+    final_scoring.acknowledge_interrupted(unlock, "test")
+    second, output = "2026-11-30T18:00:00.000000Z", str(final_scoring.default_out_dir() / "locked_test-full-real-K2")
+    context = {"partition": "locked_test", "fit_variant": "full", "label_set": "real", "output": output}
+    final_scoring._append(
+        {"event": "final_scoring_session", "unlock_utc": second, **context},
+        {"event": "final_scoring_started", "candidate": "agent_run1", "candidate_path": str(candidates["agent_run1"]),
+         "code_hash": final_scoring.code_hash(candidates["agent_run1"]), "unlock_utc": second, **context},
+    )
+    with pytest.raises(final_scoring.LedgerError, match="acknowledged once"):
+        final_scoring.acknowledge_interrupted(second, "test")
+    with pytest.raises(final_scoring.AlreadyScoredError):
+        _score(_unlocked(monkeypatch), candidates, "locked_test")
+
+
+def test_the_cli_acknowledges_an_interrupted_session(tmp_path, monkeypatch, capsys):
+    _, unlock, _ = _killed_session(tmp_path, monkeypatch)
+    cli.cmd_acknowledge_interrupted(argparse.Namespace(unlock_utc=unlock, reason="test via the CLI"))
+    assert json.loads(capsys.readouterr().out)[0]["event"] == "final_scoring_interrupted"
+    parsed = cli.build_parser().parse_args(["acknowledge-interrupted", "--unlock-utc", unlock, "--reason", "x"])
+    assert parsed.func is cli.cmd_acknowledge_interrupted
