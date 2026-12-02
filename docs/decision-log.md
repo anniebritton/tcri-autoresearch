@@ -1747,6 +1747,45 @@ Both the 2026 candidates and SHIPS-RII use real-time inputs, whereas in 2016-202
 predictors (perfect prognosis) against operational SHIPS-RII, so the 2026 comparison and the historical one are not
 measured on equal terms.
 
+## 2026-12-02: Influence of Single Cyclones and Discrimination Intervals on the 2026 Partitions
+
+**Status.** Decided by Annie Britton, study lead, on 2 December 2026, after both 2026 analyses were scored and found
+below the prospective floors.
+
+**Raised by.** The assistant, asked by the study lead what the 2026 scores can still show although they support no
+skill claim.
+
+**Question.**
+With fewer cyclones than the floors require, the 2026 paired Brier differences are descriptive.
+Which checks describe them without adding a claim the protocol does not allow?
+
+**Evidence consulted.**
+The two 2026 scoring outputs, `tcri.analysis` (the leave-one-cyclone-out check of the primary estimand, the
+cyclone-cluster bootstrap, `roc_area`, and `average_precision`), and the protocol's 2026 Season Handling.
+
+**Decision.**
+Two exploratory checks are added for each frozen candidate against the frozen baseline at 30 kt, on both 2026
+partitions, from the saved per-case outputs without a further unlock.
+First, the paired Brier difference is recomputed with each physical cyclone removed in turn, and the range, the number
+of removals that make the difference unfavorable, and the most influential cyclone are reported, as the existing
+leave-one-cyclone-out check does for the primary estimand.
+Second, the differences in ROC area and in average precision are given 95% percentile intervals from the same
+cyclone-cluster bootstrap draws (10,000 resamples, seed 20261015).
+The script, `scripts/robustness_2026.py`, and its result are kept in the private findings repository, and neither check
+is used to make a skill claim.
+
+**Alternatives rejected.**
+Pooling the locked test partition (2021-2023) and 2026 into one estimate, which would narrow the interval but would
+combine best-track and real-time inputs, which the protocol keeps apart.
+
+**Files changed.**
+None in this repository; the script and its result are in the findings repository.
+
+**Heads-up for reviewers.**
+Both checks were chosen after the 2026 scores were seen, and the discrimination check was chosen because ROC area and
+average precision appeared to differ more than the Brier score did, so its intervals are not a confirmatory test and
+are not adjusted for multiplicity across candidates, metrics, or partitions.
+
 ## 2026-12-03: Repository Made Public, With Unrelated Files Removed From History
 
 **Status.** Decided on 2026-12-03 by the study lead, after every run and both one-time locked scorings were complete.
