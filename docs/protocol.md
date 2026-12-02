@@ -846,6 +846,16 @@ The reasons and the heads-up for reviewers are in [`decision-log.md`](decision-l
 | --- | --- |
 | A locked scoring killed before any output | A locked session whose process was killed after its unlock, with a candidate recorded as started but neither scored nor failed and no output file written, is acknowledged by the study lead with `tcri acknowledge-interrupted`; that candidate may then be scored once more, and the original start, the session, and the acknowledgement stay in the ledger (decision-log entry "A Locked Scoring Session Killed Before Any Output" of 30 November 2026). |
 
+## Decisions Of 2026-12-02
+
+Made by Annie Britton, study lead, on 2 December 2026, after both 2026 analyses were scored once against the frozen
+working b-deck capture.
+The reasons and the heads-up for reviewers are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| SHIPS-RII on the 2026 partitions | The one-time 2026 scorings attached no SHIPS-RII probability, because `tcri.shipsrii` matches 2016-2023 only; the comparison promised under Expected Outputs is added afterward, without a further unlock and without reading the locked 2026 table, from the saved per-case outputs of those scorings, the label-free case index of the build they used, and every `stext` file in the 2 December capture, matched with `tcri.shipsrii.match` and described and compared with `tcri.final_scoring.shipsrii_subset` and `shipsrii_comparison`, the functions used for 2016-2023, and the cyclone-cluster bootstrap; the code and results are kept in the private findings repository, and the comparison is reported as exploratory (decision-log entry "SHIPS-RII on the 2026 Partitions, Added After Scoring" of 2 December 2026). |
+
 ## Decisions Of 2026-12-03
 
 Made by Annie Britton, study lead, on 3 December 2026, before the repository was made public.

@@ -1695,6 +1695,58 @@ partition's labels into memory before it was killed.
 The rule was written after this one session needed it and applies to any later session in the same state.
 The wide-memory arm is exploratory and is not part of the preregistered analysis.
 
+## 2026-12-02: SHIPS-RII on the 2026 Partitions, Added After Scoring
+
+**Status.** Decided by Annie Britton, study lead, on 2 December 2026, after the prospective test and the full-season
+2026 secondary were each scored once against the frozen working b-deck capture of 2 December 2026.
+
+**Raised by.** The assistant, on reading the two scoring outputs.
+
+**Question.**
+The protocol's Expected Outputs list "SHIPS-RII results on the matched subset only" for the 2026 analysis, but
+`tcri.shipsrii.SCORED_PARTITIONS` holds only the validation (2016-2020) and locked test (2021-2023) partitions, so the
+two 2026 scorings carry no SHIPS-RII probability and no comparison with it.
+The gap was not caught before the scoring.
+Should the comparison be added afterward, and from which source of operational SHIPS-RII files?
+
+**Evidence consulted.**
+`src/tcri/shipsrii.py` and `src/tcri/final_scoring.py` (where the SHIPS-RII probability is attached, matched, and
+compared), the 2 December capture's manifest, which lists the `stext` files beside `lsdiag`, the public a-decks, and
+the working b-decks, the live NHC `stext` directory listing on 2 December 2026, and the manual `rt2026/` snapshot,
+which ends on 14 October 2026 and which no scored path reads.
+
+**Decision.**
+The comparison is added afterward, as an exploratory analysis.
+The source is every `stext` file in the versioned capture as it stood at the build the scorings used, which holds
+the whole season; the manual snapshot is not used.
+The comparison reads the saved per-case outputs of the two scorings (labels, predictions, physical cyclones, basins),
+which no further unlock is needed to read, and the build's label-free case index, which gives each case's identifier
+and time in the order final scoring used; the locked 2026 table is not read.
+Matching (`tcri.shipsrii.match`), the description of the matched subset, and the paired Brier comparison
+(`tcri.final_scoring.shipsrii_subset` and `shipsrii_comparison`) are the functions used for 2016-2023, with the same
+cyclone-cluster bootstrap; the step that turns matched files into one probability per case is written in the script
+and follows `tcri.shipsrii.aligned` (a usable probability only where the file's status is `ok`).
+The case order is right by construction (the index and the locked table are written from one frame, and final scoring
+sorts by physical cyclone and time); the saved outputs hold no case identifiers or times, so the script can check the
+order of cyclones and basins but not of times within a cyclone.
+The script, `scripts/shipsrii_2026.py`, and its result are kept in the private findings repository.
+
+**Alternatives rejected.**
+Reporting the 2026 analyses without SHIPS-RII, which would leave an expected output missing.
+Adding 2026 to `SCORED_PARTITIONS` and scoring again, which would need a second locked scoring of every candidate on
+2026 cases, which the protocol allows once.
+Using the manual snapshot, which ends in mid-October and is outside the versioned capture.
+
+**Files changed.**
+`docs/protocol.md` (Decisions Of 2026-12-02); the script and its result are in the findings repository.
+
+**Heads-up for reviewers.**
+The method was fixed after the 2026 scores had been seen, although only the reference, not the candidates or the
+cases, is new; the matching and comparison rules are the 2016-2023 rules, applied unchanged.
+Both the 2026 candidates and SHIPS-RII use real-time inputs, whereas in 2016-2023 the candidates used best-track
+predictors (perfect prognosis) against operational SHIPS-RII, so the 2026 comparison and the historical one are not
+measured on equal terms.
+
 ## 2026-12-03: Repository Made Public, With Unrelated Files Removed From History
 
 **Status.** Decided on 2026-12-03 by the study lead, after every run and both one-time locked scorings were complete.
