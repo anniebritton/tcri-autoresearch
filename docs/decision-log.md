@@ -1743,3 +1743,6 @@ registration, names a commit of the original history and must be looked up in `d
 The archive registered on OSF, not the rewritten tag, is the byte-exact frozen artifact: the rewritten freeze commit
 differs from it only by the removed six-line paragraph of `AGENTS.md`, and the archive repository allows every
 other tree to be compared in the same way.
+The public history keeps two early reports, `agu-26/reports/pilot-report.md` and `agu-26/reports/rii-coverage.md`,
+that state the locked test partition's case counts and event frequency; they were written before any run, are
+derivable from the public HURDAT2 record, and were left in place because every run is complete.

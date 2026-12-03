@@ -72,10 +72,12 @@ Raw data payloads are not tracked in Git; each collection's URLs and checksums a
 
 ## Status
 
-The agent runs, the scripted run, and the null-label control are complete, and each selected model has been scored
-once on the locked test partition (2021-2023) and on the 2026 season.
-Measured results are reported in the AGU 2026 talk and the paper, not in this repository: AI coding agents working
-here auto-load this README, so it holds rules, methods, and decisions only, and each number comes from a CLI command.
+The agent runs, the scripted run, and the null-label control are complete.
+Each selected model was scored once on the locked test partition (2021-2023) on 9 November 2026 and on the 2026
+season on 2 December 2026; the 2026 analysis is repeated once NHC releases the final 2026 best track.
+Measured results are presented in the AGU 2026 talk and will be published in the paper, not in this repository:
+AI coding agents working here may read this README, so it holds rules, methods, and decisions only, and each number
+comes from a CLI command.
 
 ## Study Design
 
@@ -121,7 +123,7 @@ is scored once, no earlier than 2 December 2026.*
 ![Tracks of the 2016-2020 named Atlantic and eastern Pacific storms, with the start of rapid intensification marked where the agent model recalled it and where it did not](docs/figures/memorization-map.png)
 
 *Figure 2. What the agent model remembers about the validation period (2016-2020).
-Grey lines are the tracks of the named Atlantic and eastern Pacific storms in the NHC best track (HURDAT2).
+Gray lines are the tracks of the named Atlantic and eastern Pacific storms in the NHC best track (HURDAT2).
 Each marker is the start of rapid intensification in that record: filled red where the agent model, asked in a
 fresh session with no tools for a storm's name, basin, and year, placed the start within 24 hours and 250 km, and
 open where it did not.

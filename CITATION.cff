@@ -6,7 +6,9 @@ authors:
     given-names: Annie
     affiliation: Quantum Rise
 repository-code: "https://github.com/anniebritton/tcri-autoresearch"
-license: MIT
+license:
+  - MIT
+  - CC-BY-4.0
 date-released: 2026-12-03
 keywords:
   - autoresearch
