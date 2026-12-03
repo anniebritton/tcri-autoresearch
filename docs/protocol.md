@@ -846,6 +846,15 @@ The reasons and the heads-up for reviewers are in [`decision-log.md`](decision-l
 | --- | --- |
 | A locked scoring killed before any output | A locked session whose process was killed after its unlock, with a candidate recorded as started but neither scored nor failed and no output file written, is acknowledged by the study lead with `tcri acknowledge-interrupted`; that candidate may then be scored once more, and the original start, the session, and the acknowledgement stay in the ledger (decision-log entry "A Locked Scoring Session Killed Before Any Output" of 30 November 2026). |
 
+## Decisions Of 2026-12-03
+
+Made by Annie Britton, study lead, on 3 December 2026, before the repository was made public.
+The reasons and the heads-up for reviewers are in [`decision-log.md`](decision-log.md).
+
+| Topic | Decision |
+| --- | --- |
+| Public repository and its history | Files unrelated to the study, from the repository's earlier use as a proposal folder, are removed from every commit, which changes every commit hash; `docs/commit-map.txt` gives each original hash and its new one, and the original history is kept unchanged in a private archive (decision-log entry "Repository Made Public, With Unrelated Files Removed From History" of 3 December 2026). |
+
 ## Freeze Gates
 
 The study lead decided the protocol freeze at 22 UTC on 5 November 2026 (`config.PROSPECTIVE_FREEZE_UTC`), after the
@@ -853,6 +862,8 @@ methods review and her review of the predictor allowlist and case rules; the fro
 the merge commit tagged `protocol-freeze-2026-11-05`.
 An archive of that commit was registered on OSF on 5 November 2026 as an OSF Preregistration
 ([osf.io/wz4k2](https://osf.io/wz4k2/)).
+Since the history rewrite of 3 December 2026, the tag names the rewritten commit, which differs from the registered
+archive only by a six-line paragraph of `AGENTS.md`; [`commit-map.txt`](commit-map.txt) gives both hashes.
 
 No 2026 case is scored until every gate below is met.
 The prospective boundary is set by the agent model's training-data cutoff and moves only if the agent model changes.

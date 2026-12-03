@@ -1,14 +1,22 @@
 # Testing Autoresearch on Tropical Cyclone Rapid Intensification
 
-Research repository for Quantum Rise's AGU 2026 IN002 contribution,
+Research repository for the AGU 2026 IN002 contribution
 *Testing Autoresearch in Earth Science: Potential Benefits, Failure Modes, and Required Safeguards in Tropical
-Cyclone Rapid Intensification*.
+Cyclone Rapid Intensification*, by Annie Britton at [Quantum Rise](https://quantumrise.com).
+Yad Konrad and Julian Berman contributed to the study.
+The study protocol was preregistered on OSF on 5 November 2026 ([osf.io/wz4k2](https://osf.io/wz4k2/)).
 
 The study puts an AI coding agent in a loop: the agent revises one rapid-intensification model file, a fixed non-AI
 evaluator scores it on validation data, and the process repeats.
 The failure it tests for is Goodharting: when a validation score becomes the target of a search, it may stop being
 a good measure of skill on data the search did not use.
 The aim is to evaluate the automated model-selection process, not to produce a new operational forecast.
+
+![The agent loop: a Claude Code session writes a model, a fixed program trains and scores it, and only the score returns to the next session](docs/figures/agent-loop.gif)
+
+*The agent loop.
+A new Claude Code session writes a forecast model, the fixed evaluator trains and scores it, and only the score
+released by the Ladder returns to the next session.*
 
 ## Research Questions
 
@@ -40,7 +48,9 @@ The full statements are in the [protocol](docs/protocol.md#research-questions).
 │   ├── methods-basis.md      the published basis for every non-agent method
 │   ├── references.md         full citations for every source cited or reviewed
 │   ├── decision-log.md       every protocol decision by the study lead, with notes for reviewers
-│   └── abstract.md           the submitted, frozen AGU IN002 abstract
+│   ├── abstract.md           the submitted, frozen AGU IN002 abstract
+│   ├── commit-map.txt        original and current hash of every commit, for hashes recorded before 3 Dec 2026
+│   └── figures/              the figures in this README
 ├── data/
 │   ├── README.md             every data collection, its provenance, and its parsing cautions
 │   └── dictionaries/         lsdiag and stext field dictionaries; per-field predictor table
@@ -52,14 +62,23 @@ The full statements are in the [protocol](docs/protocol.md#research-questions).
 ├── experiments/
 │   └── memorization-probe/   RES-54: asks the agent model, outside the study loop, what it remembers of 2016-2023 storms
 ├── tests/                    protocol tests; the default run starts no containers and makes no network calls
-└── runs/                     study runs: logs, manifests, candidate files, Ladder case losses
+├── runs/                     study runs: logs, manifests, candidate files, Ladder case losses
+├── LICENSE                   MIT License for the code
+├── LICENSE-docs.md           CC BY 4.0 for the documentation and figures
+└── CITATION.cff              how to cite this repository
 ```
 
 Raw data payloads are not tracked in Git; each collection's URLs and checksums are, and
 [`data/README.md`](data/README.md) explains how to retrieve and verify them.
 
-No study run has started.
-The documents hold rules and decisions; measured results come from the CLI and belong in the final report.
+## Status
+
+The agent runs, the scripted run, and the null-label control are complete.
+Each selected model was scored once on the locked test partition (2021-2023) on 9 November 2026 and on the 2026
+season on 2 December 2026; the 2026 analysis is repeated once NHC releases the final 2026 best track.
+Measured results are presented in the AGU 2026 talk and will be published in the paper, not in this repository:
+AI coding agents working here may read this README, so it holds rules, methods, and decisions only, and each number
+comes from a CLI command.
 
 ## Study Design
 
@@ -102,6 +121,17 @@ test partition (2021-2023), and 2024-2025 is not used; only 2026 cyclones that f
 the agent model's training data, which runs to June 2026, and both 2026 analyses stay locked until each selected model
 is scored once, no earlier than 2 December 2026.*
 
+![Tracks of the 2016-2020 named Atlantic and eastern Pacific storms, with the start of rapid intensification marked where the agent model recalled it and where it did not](docs/figures/memorization-map.png)
+
+*Figure 2. What the agent model remembers about the validation period (2016-2020).
+Gray lines are the tracks of the named Atlantic and eastern Pacific storms in the NHC best track (HURDAT2).
+Each marker is the start of rapid intensification in that record: filled red where the agent model, asked in a
+fresh session with no tools for a storm's name, basin, and year, placed the start within 24 hours and 250 km, and
+open where it did not.
+Because the agent model recalls past storms, the study releases few scores to the agent, tests on a null-label
+control, and treats only 2026 cyclones that formed after its training cutoff as unseen.
+The probe is in [`experiments/memorization-probe/`](experiments/memorization-probe/).*
+
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"fontSize": "14px", "lineColor": "#8a99a3", "primaryTextColor": "#1e2a30", "clusterBkg": "#f7f9fa", "clusterBorder": "#dfe6ea", "edgeLabelBackground": "#ffffff", "titleColor": "#3d4a52"}, "flowchart": {"curve": "basis", "nodeSpacing": 40, "rankSpacing": 50, "padding": 14}}}%%
 flowchart TB
@@ -130,7 +160,7 @@ flowchart TB
     classDef locked fill:#fbe9e2,stroke:#d9531e,stroke-width:1.5px,color:#5a1f08
 ```
 
-*Figure 2. The three search processes, which run independently against the same evaluator and the same released
+*Figure 3. The three search processes, which run independently against the same evaluator and the same released
 scores; within each run, the loop of iterations stops after 150 iterations or 50 iterations without a released
 improvement, the run keeps the last model the Ladder released, and that model is scored once on the locked test.
 Agent steps are shown in teal, fixed steps in white with a grey outline, and locked scoring in orange.*
@@ -187,6 +217,15 @@ flowchart LR
     classDef fixed fill:#ffffff,stroke:#9eabb4,stroke-width:1px,color:#1e2a30
 ```
 
-*Figure 3. What one agent session receives and returns: the scratch directory holds no data values, labels, case
+*Figure 4. What one agent session receives and returns: the scratch directory holds no data values, labels, case
 identifiers, or scores other than released ones, and only the edited candidate and a one-sentence rationale leave
 the session.*
+
+## License And Citation
+
+The code is released under the [MIT License](LICENSE), and the documentation and figures under
+[CC BY 4.0](LICENSE-docs.md).
+The data the study reads are not in this repository and remain under their providers' terms; each source and
+how to retrieve it are in [`data/README.md`](data/README.md).
+To cite this work, use [`CITATION.cff`](CITATION.cff) or the OSF preregistration
+([osf.io/wz4k2](https://osf.io/wz4k2/)).

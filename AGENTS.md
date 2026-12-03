@@ -33,6 +33,8 @@ It evaluates the automated model-selection process, not a new operational foreca
 * [`docs/abstract.md`](docs/abstract.md): the submitted AGU IN002 abstract.
   Frozen: do not revise its title, abstract, plain-language summary, or submission metadata unless the submission is
   formally reopened and the user explicitly requests a change.
+* [`docs/commit-map.txt`](docs/commit-map.txt): the original and current hash of every commit; a hash recorded
+  before 3 December 2026 names the original history and is looked up here.
 * [`data/README.md`](data/README.md): every collection, its provenance, and its parsing cautions;
   `data/dictionaries/` holds the `lsdiag` and `stext` field dictionaries and `predictor-table.csv`, the per-field
   table of every candidate-visible feature, which must change with the feature list.

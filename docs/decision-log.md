@@ -1694,3 +1694,55 @@ no output was written, but it cannot show what a killed process held in memory, 
 partition's labels into memory before it was killed.
 The rule was written after this one session needed it and applies to any later session in the same state.
 The wide-memory arm is exploratory and is not part of the preregistered analysis.
+
+## 2026-12-03: Repository Made Public, With Unrelated Files Removed From History
+
+**Status.** Decided on 2026-12-03 by the study lead, after every run and both one-time locked scorings were complete.
+
+**Raised by.** Annie Britton, study lead.
+
+**Question.**
+The repository moved from the Quantum Rise GitHub organization to the study lead's account, with Quantum Rise's
+permission, so that it can be made public and linked from the AGU 2026 talk.
+Its history held files unrelated to the study from before 18 August 2026, when the repository was a proposal
+working folder: proposal documents, meeting transcripts, and partnership notes.
+The question was whether those files should stay in the public history, and, if they are removed, how a commit hash
+recorded during the study stays traceable.
+
+**Evidence consulted.**
+A listing of every path the history has tracked; a search of every file version and commit message reachable from
+`main` and the protocol-freeze tag for terms that name the earlier material, with a positive control that confirmed
+the search reads every file version; and a comparison of the original and rewritten protocol-freeze commits.
+
+**Decision.**
+The unrelated files were removed from every commit with `git filter-repo`: the proposal folders and drafts, the
+meeting transcripts, a reference HTML page, `CLAUDE.md`, and the versions of `README.md` written before
+18 August 2026.
+A paragraph describing that material was removed from every later version of `README.md` and `AGENTS.md`, and the
+commit messages that described it were shortened.
+Every commit hash changed; [`commit-map.txt`](commit-map.txt) gives each original hash and its new one.
+The original history is kept unchanged in a private archive repository and a Git bundle, available to reviewers on
+request.
+The public repository holds `main` and the tag `protocol-freeze-2026-11-05`; other branches stay in the archive only.
+The code is released under the MIT License and the documentation and figures under CC BY 4.0.
+
+**Alternatives rejected.**
+Publishing the history unchanged, which would make the unrelated proposal and partnership material public.
+Publishing the current files as a single commit, which would remove the commit-by-commit record of the protocol's
+decisions and of the runs.
+
+**Files changed.**
+The whole history (above); `docs/commit-map.txt`, `LICENSE`, `LICENSE-docs.md`, and `CITATION.cff` (new);
+`README.md`, `AGENTS.md` (Where Things Are), `pyproject.toml` (license), `docs/protocol.md` (Freeze Gates, and
+Decisions Of 2026-12-03); and `.claude/launch.json`, a leftover editor configuration (removed from the current
+files).
+
+**Heads-up for reviewers.**
+A commit hash recorded before 3 December 2026, in a run manifest, a scoring ledger, a findings file, or the OSF
+registration, names a commit of the original history and must be looked up in `docs/commit-map.txt`.
+The archive registered on OSF, not the rewritten tag, is the byte-exact frozen artifact: the rewritten freeze commit
+differs from it only by the removed six-line paragraph of `AGENTS.md`, and the archive repository allows every
+other tree to be compared in the same way.
+The public history keeps two early reports, `agu-26/reports/pilot-report.md` and `agu-26/reports/rii-coverage.md`,
+that state the locked test partition's case counts and event frequency; they were written before any run, are
+derivable from the public HURDAT2 record, and were left in place because every run is complete.
