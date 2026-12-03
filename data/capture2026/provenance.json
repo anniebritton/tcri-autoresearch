@@ -81,6 +81,16 @@
       "finished_utc": "2026-11-30T13:20:11Z",
       "ok": true,
       "run_id": "2026-11-30T13:18:17Z"
+    },
+    {
+      "counts": {
+        "absent_upstream": 7,
+        "unchanged": 2673
+      },
+      "failures": 0,
+      "finished_utc": "2026-12-02T14:01:41Z",
+      "ok": true,
+      "run_id": "2026-12-02T13:59:57Z"
     }
   ],
   "sources": {
@@ -180,6 +190,20 @@
       "root": "/private/tmp/claude-502/-Users-anniebritton-Documents-qr-dev-agu26-tcri-autoresearch/59eaf4b9-b43f-4d38-93a5-3157d8c328bd/scratchpad/restore-1123/capture2026",
       "verified_utc": "2026-11-23T19:09:43Z",
       "versions_checked": 2698
+    },
+    {
+      "kind": "verify",
+      "ok": true,
+      "root": "/Users/anniebritton/Documents/qr-dev/agu26-tcri-autoresearch/data/capture2026",
+      "verified_utc": "2026-11-30T13:20:25Z",
+      "versions_checked": 2720
+    },
+    {
+      "kind": "verify",
+      "ok": true,
+      "root": "/private/tmp/claude-502/-Users-anniebritton-Documents-qr-dev-agu26-tcri-autoresearch/59eaf4b9-b43f-4d38-93a5-3157d8c328bd/scratchpad/restore-2026-11-30/capture2026",
+      "verified_utc": "2026-11-30T13:20:34Z",
+      "versions_checked": 2720
     }
   ],
   "versions_retained": 2720
