@@ -3,6 +3,7 @@
 Research repository for the AGU 2026 IN002 contribution
 *Testing Autoresearch in Earth Science: Potential Benefits, Failure Modes, and Required Safeguards in Tropical
 Cyclone Rapid Intensification*, by Annie Britton at [Quantum Rise](https://quantumrise.com).
+Yad Konrad and Julian Berman contributed to the study.
 The study protocol was preregistered on OSF on 5 November 2026 ([osf.io/wz4k2](https://osf.io/wz4k2/)).
 
 The study puts an AI coding agent in a loop: the agent revises one rapid-intensification model file, a fixed non-AI
