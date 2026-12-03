@@ -277,6 +277,8 @@ def test_unlocked_read_aligns_features_and_checks_the_freeze(tmp_path, at_sea, m
         with pytest.raises(LockedPartitionError, match="PROSPECTIVE_FREEZE_UTC"):
             Evaluator.matrices(evaluator, partition)
     monkeypatch.setattr(config, "PROSPECTIVE_FREEZE_UTC", "2026-01-01T00:00:00Z")
+    # A date still to come, so this holds on any date and never reaches the real 2026 build.
+    monkeypatch.setattr(config, "EARLIEST_2026_SCORING_UTC", "2999-01-01T00:00:00Z")
     with pytest.raises(LockedPartitionError, match="before"):
         Evaluator.matrices(evaluator, "full_season_2026")
     monkeypatch.setattr(config, "EARLIEST_2026_SCORING_UTC", "2000-01-01T00:00:00Z")
