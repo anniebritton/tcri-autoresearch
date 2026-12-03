@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use this code or its documentation, please cite it as below."
+title: "Testing Autoresearch on Tropical Cyclone Rapid Intensification"
+authors:
+  - family-names: Britton
+    given-names: Annie
+    affiliation: Quantum Rise
+repository-code: "https://github.com/anniebritton/tcri-autoresearch"
+license: MIT
+date-released: 2026-12-03
+keywords:
+  - autoresearch
+  - AI agents
+  - tropical cyclones
+  - rapid intensification
+  - machine learning
+  - overfitting
+references:
+  - type: generic
+    title: "Study protocol (OSF Preregistration)"
+    authors:
+      - family-names: Britton
+        given-names: Annie
+    url: "https://osf.io/wz4k2/"
+    year: 2026

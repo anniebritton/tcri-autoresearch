@@ -2,6 +2,8 @@
 name = "tcri-autoresearch"
 version = "0.1.0"
 description = "Evaluator and autoresearch harness for the AGU 2026 tropical-cyclone rapid-intensification study"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy>=2.1",
